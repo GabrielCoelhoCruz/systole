@@ -182,6 +182,7 @@ fn note_home(me: Obj) needs { Rt } {
     for name in shelf_names() { if count(mo(my(me, c"home"), c"objectForKey:", k(name))) > 0 { any = true } }
     let narrow = my_n(me, c"narrow") == 1
     let _ = mb(my(me, c"allow"), c"setHidden:", !narrow)
+    let _ = mb(my(me, c"header"), c"setHidden:", !narrow)
     status(me, if !my(me, c"refresh").ok() { k(c"Choose Connect Spotify to see your suggestions.") } else if narrow { k(c"Spotify needs your OK before Systole can save songs, change playlists and choose devices.") } else if any { k(c"") } else { k(c"Loading…") })
 }
 
@@ -190,11 +191,13 @@ fn note_home(me: Obj) needs { Rt } {
 fn shelf(me: Obj, name: std.ffi.CStr, title: std.ffi.CStr) -> Obj needs { Rt } {
     let s = keep(me, name, stack(true, 6.0))
     let top = stack(false, 8.0)
-    let head = label(17.0, 0.4, foam())
+    pad(top, 0.0, 8.0)
+    let head = label(15.0, 0.4, foam())
     write(head, k(title))
     let _ = Rt.send_pri(head, Rt.sel(c"setContentHuggingPriority:forOrientation:"), 1.0, 0)
     let all = words(me, c"Show all", 35)
     let _ = keep(all, c"shelf", s)
+    let _ = keep(s, c"all", all)
     add(top, keep(s, c"head", head))
     add(top, all)
     add(s, top)
@@ -231,24 +234,63 @@ fn fill_shelf(me: Obj, s: Obj, rows: Obj) needs { Rt } {
         add(cards, c)
         let _ = Rt.send_vis(cards, Rt.sel(c"setVisibilityPriority:forView:"), (900 - i * 10).to_f64().to_f32(), c)
     }
+    fit_shelf(me, s)
 }
 
+/// The least a card is wide. Cards grow from here until a row of them fills the page.
 const CARD: f64 = 148.0
+
+/// How many cards a shelf has room for.
+fn cards_across(me: Obj) -> i64 needs { Rt } { std.num.clamp(((shelf_width(me) + 4.0) / (CARD + 4.0)).to_i64(), 1, 10) }
+/// Home's width is what its scroller leaves; the shelf on other pages has the whole middle, less its edges.
+fn shelf_width(me: Obj) -> f64 needs { Rt } {
+    let home = my_n(me, c"section") == 10
+    let from = if home { m(my(me, c"homePage"), c"contentView") } else { my(me, c"middle") }
+    std.num.max(part(mo(from, c"valueForKey:", k(c"frame")), 2) - if home { 0.0 } else { 24.0 }, CARD)
+}
+
+fn fit_card(me: Obj, c: Obj) needs { Rt } {
+    let n = cards_across(me)
+    let wide = ((shelf_width(me) - (n - 1).to_f64() * 4.0) / n.to_f64()).floor()
+    let _ = mf(my(c, c"wide"), c"setConstant:", wide)
+    for name in [c"artWide", c"artHigh"] { let _ = mf(my(c, name), c"setConstant:", wide - 16.0) }
+    if at(my(c, c"row"), c"singer").ok() { let _ = mf(m(my(c, c"pic"), c"layer"), c"setCornerRadius:", (wide - 16.0) / 2.0) }
+}
+fn fit_shelf(me: Obj, s: Obj) needs { Rt } {
+    let cards = m(my(s, c"cards"), c"views")
+    for i in 0..count(cards) { fit_card(me, item(cards, i)) }
+    // Nothing more to show, nothing to press.
+    let _ = mb(my(s, c"all"), c"setHidden:", count(my(s, c"rows")) <= cards_across(me) && !my(s, c"next").ok())
+}
+/// A scroller that the Mac always shows takes its room after the window opens.
+fn tick_shelves(me: Obj) needs { Rt } { if my_n(me, c"fitted") != shelf_width(me).to_i64() { fit_shelves(me) } }
+fn fit_shelves(me: Obj) needs { Rt } {
+    let _ = m(m(my(me, c"window"), c"contentView"), c"layoutSubtreeIfNeeded")
+    for name in shelf_names() { fit_shelf(me, my(me, name)) }
+    fit_shelf(me, my(me, c"strip"))
+    keep_n(me, c"fitted", shelf_width(me).to_i64())
+}
+@c_fn("systole_resized")
+pub fn on_resized(this: Obj, cmd: Sel, note: Obj) needs { Rt } { fit_shelves(this) }
 
 fn card(me: Obj, s: Obj, row: Obj, i: i64) -> Obj needs { Rt } {
     let c = stack(true, 3.0)
     pad(c, 8.0, 8.0)
-    size(c, c"widthAnchor", CARD)
+    let _ = keep(c, c"wide", sized(c, c"widthAnchor", CARD))
     paint(c, clear(), 10.0)
     let _ = keep(c, c"row", row)
     let side = CARD - 16.0
-    let art = picture(side, if at(row, c"singer").ok() { side / 2.0 } else { 8.0 })
+    let art = keep(c, c"pic", m(new(c"NSView"), c"autorelease"))
+    paint(art, lift(), if at(row, c"singer").ok() { side / 2.0 } else { 8.0 })
+    let _ = mo(m(art, c"layer"), c"setContentsGravity:", k(c"resizeAspectFill"))
+    let _ = keep(c, c"artWide", sized(art, c"widthAnchor", side))
+    let _ = keep(c, c"artHigh", sized(art, c"heightAnchor", side))
     add(c, art)
     let _ = Rt.send_of(c, Rt.sel(c"setCustomSpacing:afterView:"), art, 8.0)
-    let title = label(13.0, 0.3, foam())
-    let under = label(11.5, 0.0, mist())
+    let title = label(13.0, 0.23, foam())
+    let under = label(12.0, 0.0, mist())
     write(title, at(row, c"title"))
-    write(under, at(row, c"artist"))
+    write(under, before_text(at(row, c"artist"), c" · Spotify"))
     add(c, title)
     add(c, under)
     for t in [title, under] { track_width(t, c, 16.0) }
@@ -311,7 +353,7 @@ fn home_page(me: Obj) -> Obj needs { Rt } {
     for edge in [c"topAnchor", c"leadingAnchor"] {
         let _ = mb(mo(m(page, edge), c"constraintEqualToAnchor:", m(clip, edge)), c"setActive:", true)
     }
-    track_width(page, clip, 12.0)
+    track_width(page, clip, 0.0)
     scroll
 }
 

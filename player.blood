@@ -556,6 +556,7 @@ pub fn on_tick(this: Obj, cmd: Sel, timer: Obj) needs { Rt } {
     tick_spotify(this)
     tick_again(this)
     tick_covers(this)
+    tick_shelves(this)
     tick_more(this)
     tick_missed(this)
     tick_sleep(this)

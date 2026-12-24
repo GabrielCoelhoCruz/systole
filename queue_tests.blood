@@ -36,8 +36,8 @@ test "a dropped row lands above the row it was dropped on" {
 }
 
 test "tally counts songs and their time" {
-    assert tally(1, 200.0, "song") == "1 song · 3 min"
-    assert tally(214, 47100.0, "song") == "214 songs · 13 hr 5 min"
+    assert tally(1, 200.0, "song") == "1 song, 3 min"
+    assert tally(214, 47100.0, "song") == "214 songs, 13 hr 5 min"
     assert tally(2, 0.0, "playlist") == "2 playlists"
 }
 

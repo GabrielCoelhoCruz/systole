@@ -160,11 +160,11 @@ fn words_view(me: Obj) -> Obj needs { Rt } {
     let all = keep(me, c"wordsView", stack(true, 12.0))
     pad(all, 10.0, 12.0)
     for i in 0..LINES {
-        let line = twin(me, c"wordLines", label(if i == 1 { 19.0 } else { 14.5 }, if i == 1 { 0.4 } else { 0.23 }, if i == 1 { foam() } else { mist() }))
+        let line = twin(me, c"wordLines", label(if i == 1 { 17.0 } else { 15.0 }, if i == 1 { 0.4 } else { 0.23 }, if i == 1 { foam() } else { mist() }))
         let _ = mi(line, c"setLineBreakMode:", 0)
         let _ = mi(line, c"setMaximumNumberOfLines:", 3)
         let _ = mf(line, c"setPreferredMaxLayoutWidth:", 256.0)
-        if i != 1 { let _ = mf(line, c"setAlphaValue:", if i == 0 { 0.45 } else { 1.0 - (i - 2).to_f64() * 0.14 }) }
+        if i != 1 { let _ = mf(line, c"setAlphaValue:", if i == 0 { 0.55 } else { 1.0 - (i - 2).to_f64() * 0.1 }) }
         add(all, line)
     }
     // Takes the room that is left, which keeps the lines at the top.
@@ -178,7 +178,8 @@ fn show_lyrics(me: Obj, on: bool) needs { Rt } {
     save(c"lyrics", num(my_n(me, c"lyrics")))
     let _ = mb(my(me, c"wordsView"), c"setHidden:", !on)
     let _ = mb(m(my(me, c"tableNext"), c"enclosingScrollView"), c"setHidden:", on)
-    let _ = mo(my(me, c"lyricsKey"), c"setContentTintColor:", if on { red() } else { mist() })
+    let _ = mo(my(me, c"lyricsKey"), c"setContentTintColor:", if on { foam() } else { mist() })
+    let _ = mo(my(me, c"nextHead"), c"setContentTintColor:", if on { mist() } else { foam() })
     if on {
         if current(me).ok() { want_lyrics(me) } else { say_words(me, k(c"Play a song to see its lyrics.")) }
         keep_n(me, c"line", -2)
