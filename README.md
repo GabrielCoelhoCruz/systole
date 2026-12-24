@@ -45,13 +45,18 @@ check on your own Mac.
 - **Forgotten music.** Home brings back songs you used to love and likes you forgot.
 - **Lyrics in time** (Cmd-L), with the line being sung in the menu bar.
 - **A sleep timer**: 15, 30 or 60 minutes with a fade, or after this song.
-- Make, rename and delete playlists; right-click a song for everything you can do with it.
+- **Your playlists, all of them yours to change.** Drag songs into a new order, or onto a playlist in the sidebar. The pencil
+  changes the name, description, cover and who sees it.
+- **Many songs at once.** Command-click or Shift-click to pick them, then right-click to like, queue, add or remove them all.
+- **Search that doesn't stop at ten**, with podcast episodes too, and every album, single and compilation an artist has.
+- **Your speakers, your loudness.** Send the sound to any output on this Mac, and keep every Spotify song equally loud.
 - Paste a Spotify link in the search field to open it, playlists by Spotify included.
 - Space plays and pauses, Cmd-F searches, Cmd-J opens the menu bar player. Scroll over the menu bar icon for the volume.
 
-This is a young app, made in a day. Following and showing what plays on Spotify, and changing your library, were
-tried on a real account. Starting a Spotify song from Systole and switching devices are built but not
-tried yet. Expect rough edges, and please open an issue when you find one.
+This is a young app, made in two days. Playing Spotify songs, going on from one to the next and past the end of the
+queue, and changing your library were tried on a real account. Reordering and editing playlists were tried against a stand-in
+for Spotify, and switching devices and choosing an output while Spotify plays aren't tried yet.
+Expect rough edges, and please open an issue when you find one.
 
 ## Connect Spotify
 
@@ -69,7 +74,7 @@ keychain. The Client ID isn't a secret.
 ## What it can't do
 
 Spotify's public tools for other apps leave these out: downloads for offline, crossfade, the equalizer,
-music videos, DJ, Blend, Jam, friends' activity and radio.
+music videos, DJ, Blend, Jam, friends' activity, radio and podcast speed.
 
 Spotify also keeps Discover Weekly, Daily Mix, its recommendations and related artists from personal
 apps, so Home works its suggestions out from your recent plays, top songs and top artists.
@@ -94,7 +99,8 @@ open Systole.app
 `cocoa.blood` calls the Objective-C runtime directly, with no C or Swift. `player.blood` has the
 catalogue, the local scan and playback, `spotify.blood` runs Soloist and talks to the Web API, `home.blood`
 has Home and the album and artist pages, `extras.blood` the listening memory, lyrics and sleep timer, `library.blood`
-everything that changes your Spotify library, `view.blood` the window and the popover, and `queue.blood`
+everything that changes your Spotify library, `edit.blood` picking songs and editing a playlist, `sound.blood` this Mac's
+outputs and loudness, `view.blood` the window and the popover, and `queue.blood`
 the queue rules, which `blood test` checks.
 
 The idea of a tiny native player in the menu bar comes from [busic](https://github.com/maria-rcks/busic).

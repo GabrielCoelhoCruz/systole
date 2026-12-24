@@ -116,6 +116,7 @@ fn start_soloist(me: Obj) needs { Rt } {
     let _ = mo(args, c"addObject:", m(num((loudness() * 100.0).to_i64()), c"stringValue"))
     let _ = mo(args, c"addObject:", k(c"--data-dir"))
     let _ = mo(args, c"addObject:", soloist_data())
+    sound_options(args)
     let _ = mo(task, c"setLaunchPath:", soloist())
     let _ = mo(task, c"setArguments:", args)
     let quiet = m(cls(c"NSFileHandle"), c"fileHandleWithNullDevice")
@@ -213,9 +214,14 @@ fn soloist_says(me: Obj, json: Obj) needs { Rt } {
     let kind = at(json, c"type")
     if same(kind, k(c"auth_state")) {
         keep_n(me, c"linked", if number(at(json, c"logged_in")) > 0.0 { 1 } else { 0 })
-        if my_n(me, c"linked") == 1 { say(me, c"get_state") }
+        if my_n(me, c"linked") == 1 {
+            say(me, c"get_state")
+            go_on(me)
+        }
         show_link(me)
     }
+    // Whether the sound comes out here or on another of your devices.
+    if at(json, c"is_active").ok() { keep_n(me, c"spHere", if number(at(json, c"is_active")) > 0.0 { 1 } else { 0 }) }
     if same(kind, k(c"playback_state")) || same(kind, k(c"playback_changed")) {
         let state = at(json, c"status")
         let idle = same(state, k(c"idle"))
@@ -224,6 +230,7 @@ fn soloist_says(me: Obj, json: Obj) needs { Rt } {
         spotify_item(me, at(json, c"item"))
         follow_options(me, at(json, c"options"))
         let _ = keep(me, c"tier", at(at(json, c"audio_quality"), c"tier"))
+        go_there(me)
         if idle && my_n(me, c"spNear") == 1 && my_n(me, c"follow") == 0 && is_spotify(current(me)) {
             keep_n(me, c"spNear", 0)
             advance(me, true)
@@ -381,7 +388,9 @@ fn tick_spotify(me: Obj) needs { Rt } {
 fn token_place() -> Obj needs { Rt } {
     let q = dict()
     put(q, c"class", k(c"genp"))
-    put(q, c"svce", k(c"Systole Spotify"))
+    // A copy with another identity, as tests use, keeps a sign-in of its own.
+    let id = m(m(cls(c"NSBundle"), c"mainBundle"), c"bundleIdentifier")
+    put(q, c"svce", if !id.ok() || same(id, k(c"local.systole")) { k(c"Systole Spotify") } else { join(k(c"Systole Spotify "), id) })
     put(q, c"acct", k(c"refresh"))
     q
 }
@@ -436,7 +445,7 @@ fn sign_in(me: Obj) needs { Rt } {
         status(me, k(c"Port 8989 is in use, so Spotify can't answer. Close the app that uses it and try again."))
         return
     }
-    let address = join(site(c"spotifyAccounts", c"https://accounts.spotify.com"), k(c"/authorize?response_type=code&code_challenge_method=S256&redirect_uri=http%3A%2F%2F127.0.0.1%3A8989%2Flogin&scope=user-library-read%20user-top-read%20user-read-recently-played%20user-library-modify%20user-follow-read%20user-follow-modify%20playlist-modify-private%20playlist-modify-public%20user-read-playback-state%20user-modify-playback-state%20playlist-read-private%20playlist-read-collaborative&client_id="))
+    let address = join(site(c"spotifyAccounts", c"https://accounts.spotify.com"), k(c"/authorize?response_type=code&code_challenge_method=S256&redirect_uri=http%3A%2F%2F127.0.0.1%3A8989%2Flogin&scope=user-library-read%20user-top-read%20user-read-recently-played%20user-library-modify%20user-follow-read%20user-follow-modify%20playlist-modify-private%20playlist-modify-public%20ugc-image-upload%20user-read-playback-state%20user-modify-playback-state%20playlist-read-private%20playlist-read-collaborative&client_id="))
     address = join(join(join(join(join(address, escaped(client)), k(c"&code_challenge=")), mark), k(c"&state=")), state)
     status(me, k(c"Allow Systole in your browser…"))
     let _ = mo(m(cls(c"NSWorkspace"), c"sharedWorkspace"), c"openURL:", mo(cls(c"NSURL"), c"URLWithString:", address))
@@ -538,6 +547,7 @@ fn token_arrived(me: Obj, json: Obj) needs { Rt } {
     // An older sign-in allowed less than Systole can do now.
     let allowed = at(json, c"scope")
     keep_n(me, c"narrow", if text_of(allowed) && !Rt.get_bo(allowed, Rt.sel(c"containsString:"), k(c"user-modify-playback-state")) { 1 } else { 0 })
+    keep_n(me, c"covers_ok", if text_of(allowed) && Rt.get_bo(allowed, Rt.sel(c"containsString:"), k(c"ugc-image-upload")) { 1 } else { 0 })
     let _ = keep(me, c"tokenEnds", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.now() + number(at(json, c"expires_in")) - 60.0))
     if text_of(at(json, c"refresh_token")) {
         // Signing in again also counts: it may have allowed more than before.
@@ -559,6 +569,7 @@ fn token_arrived(me: Obj, json: Obj) needs { Rt } {
     let later = my(me, c"later")
     let _ = keep(me, c"later", list())
     for i in 0..count(later) { ask_spotify(me, at(item(later, i), c"how"), at(item(later, i), c"path"), at(item(later, i), c"body"), at(item(later, i), c"what")) }
+    cover_goes_on(me)
 }
 
 fn api(me: Obj, path: Obj, what: Obj) needs { Rt } { ask_spotify(me, k(c"GET"), path, nil(), what) }
@@ -581,7 +592,11 @@ fn ask_spotify(me: Obj, how: Obj, path: Obj, body: Obj, what: Obj) needs { Rt } 
     let r = mo(cls(c"NSMutableURLRequest"), c"requestWithURL:", url)
     let _ = moo(r, c"setValue:forHTTPHeaderField:", join(k(c"Bearer "), my(me, c"token")), k(c"Authorization"))
     let _ = mo(r, c"setHTTPMethod:", how)
-    if body.ok() {
+    if text_of(body) {
+        // Words are a picture in base64, the way Spotify takes a cover.
+        let _ = moo(r, c"setValue:forHTTPHeaderField:", k(c"image/jpeg"), k(c"Content-Type"))
+        let _ = mo(r, c"setHTTPBody:", mi(body, c"dataUsingEncoding:", 4))
+    } else if body.ok() {
         let _ = moo(r, c"setValue:forHTTPHeaderField:", k(c"application/json"), k(c"Content-Type"))
         let _ = mo(r, c"setHTTPBody:", Rt.send_oio(cls(c"NSJSONSerialization"), Rt.sel(c"dataWithJSONObject:options:error:"), body, 0, nil()))
     }
@@ -618,7 +633,7 @@ fn tick_again(me: Obj) needs { Rt } {
 }
 
 /// Songs out of a search, the likes or a playlist; each has its song one level deeper.
-fn spotify_tracks(rows: Obj) -> Obj needs { Rt } {
+fn spotify_tracks(rows: Obj, first: i64 = 0) -> Obj needs { Rt } {
     let out = list()
     if !is_a(rows, c"NSArray") { return out }
     for i in 0..count(rows) {
@@ -639,6 +654,8 @@ fn spotify_tracks(rows: Obj) -> Obj needs { Rt } {
             put(t, c"albumId", at(at(song, c"album"), c"id"))
             put(t, c"albumName", at(at(song, c"album"), c"name"))
             put(t, c"secs", mf(cls(c"NSNumber"), c"numberWithDouble:", number(at(song, c"duration_ms")) / 1000.0))
+            // Its place in the playlist, which skips what can't be shown here.
+            put(t, c"spot", num(first + i))
             let _ = mo(out, c"addObject:", t)
         }
     }
@@ -677,7 +694,12 @@ fn spotify_section(me: Obj, section: i64) needs { Rt } {
     let what = keep(me, c"wantPage", join(k(c"page "), m(num(n), c"stringValue")))
     let path = if section == 5 { k(c"/me/tracks?limit=50") } else if section == 6 { k(c"/me/playlists?limit=50") } else if section == 12 { k(c"/me/shows?limit=50") } else if section == 13 { join(join(k(c"/shows/"), my(me, c"openList")), k(c"/episodes?limit=50")) } else if section == 8 { join(join(k(c"/albums/"), my(me, c"openList")), k(c"/tracks?limit=50")) } else if section == 9 { songs_by(my(me, c"openTitle")) } else { join(join(k(c"/playlists/"), my(me, c"openList")), k(c"/items?limit=50")) }
     if section == 12 { api(me, k(c"/me/episodes?limit=50"), join(k(c"strip "), what)) }
-    if section == 9 { api(me, join(join(k(c"/artists/"), my(me, c"openList")), k(c"/albums?include_groups=album,single&limit=10")), join(k(c"strip "), what)) }
+    if section == 7 { api(me, about_path(my(me, c"openList")), join(k(c"about "), my(me, c"openList"))) }
+    if section == 9 {
+        let albums = join(join(k(c"/artists/"), my(me, c"openList")), k(c"/albums?include_groups=album,single,compilation&limit=10"))
+        let _ = keep(my(me, c"strip"), c"next", pages(albums))
+        api(me, albums, join(k(c"strip "), what))
+    }
     api(me, path, what)
 }
 
@@ -686,7 +708,7 @@ fn spotify_page(me: Obj, what: Obj, json: Obj) needs { Rt } {
     let rows = my(me, c"rowsAll")
     let section = my_n(me, c"section")
     let part = if section == 9 { at(json, c"tracks") } else { json }
-    let more = if section == 6 { spotify_lists(at(part, c"items")) } else if section == 12 { show_rows(at(part, c"items")) } else if section == 13 { episode_rows(at(part, c"items"), my(me, c"openTitle")) } else { spotify_tracks(at(part, c"items")) }
+    let more = if section == 6 { spotify_lists(at(part, c"items")) } else if section == 12 { show_rows(at(part, c"items")) } else if section == 13 { episode_rows(at(part, c"items"), my(me, c"openTitle")) } else { spotify_tracks(at(part, c"items"), number(at(part, c"offset")).to_i64()) }
     if section == 9 { more = by_artist(more, my(me, c"openTitle")) }
     if section == 8 {
         // An album's songs come without the album they are on.
@@ -697,6 +719,7 @@ fn spotify_page(me: Obj, what: Obj, json: Obj) needs { Rt } {
         }
     }
     let _ = mo(rows, c"addObjectsFromArray:", more)
+    keep_n(me, c"loaded", if text_of(at(part, c"next")) { 0 } else { 1 })
     let problem = at(at(json, c"error"), c"message")
     let closed = section == 7 && count(rows) == 0 && (problem.ok() || !is_a(at(json, c"items"), c"NSArray"))
     keep_n(me, c"closed", if closed { 1 } else { 0 })

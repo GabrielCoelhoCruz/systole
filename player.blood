@@ -65,7 +65,12 @@ fn search(me: Obj, text: Obj, small: bool) needs { Rt } {
     let _ = keep(me, if small { c"openSmall" } else { c"openLarge" }, nil())
     let what = ask(me, address, small)
     // Spotify answers the same question on its own; the results meet in `show_found`.
-    api(me, join(if small { k(c"/search?type=track&limit=10&q=") } else { k(c"/search?type=track,artist,album,playlist,show&limit=10&q=") }, escaped(text)), join(k(c"spot "), what))
+    let songs = join(k(c"/search?type=track&limit=10&q="), escaped(text))
+    if !small {
+        let _ = keep(me, c"openNext", pages(songs))
+        let _ = keep(my(me, c"strip"), c"next", pages(join(k(c"/search?type=artist,album,playlist,show,episode&limit=10&q="), escaped(text))))
+    }
+    api(me, if small { songs } else { join(k(c"/search?type=track,artist,album,playlist,show,episode&limit=10&q="), escaped(text)) }, join(k(c"spot "), what))
 }
 
 /// Search results: this Mac first, then Spotify, then the open catalogue.
@@ -178,6 +183,18 @@ pub fn on_done(this: Obj, cmd: Sel, session: Obj, task: Obj, problem: Obj) needs
         if same(mi(what, c"substringFromIndex:", 6), my(this, c"wantPage")) { strip_arrived(this, json) }
         return
     }
+    if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"more ")) {
+        if same(what, my(this, c"wantMore")) { more_arrived(this, json) }
+        return
+    }
+    if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"about ")) {
+        about_arrived(this, mi(what, c"substringFromIndex:", 6), json)
+        return
+    }
+    if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"change ")) {
+        edit_list(this, mi(what, c"substringFromIndex:", 7), json)
+        return
+    }
     if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"page ")) {
         spotify_page(this, what, json)
         return
@@ -188,7 +205,10 @@ pub fn on_done(this: Obj, cmd: Sel, session: Obj, task: Obj, problem: Obj) needs
     if !small && !same(question, my(this, c"wantLarge")) { return }
     if from_spotify {
         let _ = keep(this, if small { c"spotSmall" } else { c"spotLarge" }, spotify_tracks(at(at(json, c"tracks"), c"items")))
-        if !small && my_n(this, c"section") == 4 { strip_arrived(this, json) }
+        if !small && my_n(this, c"section") == 4 {
+            turn_page(this, at(json, c"tracks"))
+            strip_arrived(this, json)
+        }
         show_found(this, small, false)
         return
     }
@@ -418,13 +438,19 @@ fn choose(me: Obj, rows: Obj, row: i64) needs { Rt } {
     }
     own_options(me)
     keep_n(me, c"follow", 0)
-    let queue = copy_list(rows)
+    // Episodes can sit among albums and artists, which don't play from a queue.
+    let queue = list()
+    let where: i64 = 0
+    for i in 0..count(rows) {
+        if i == row { where = count(queue) }
+        if !opens(item(rows, i)) { let _ = mo(queue, c"addObject:", item(rows, i)) }
+    }
     let _ = keep(me, c"queue", queue)
-    let _ = keep(me, c"straight", copy_list(rows))
-    keep_n(me, c"index", row)
+    let _ = keep(me, c"straight", copy_list(queue))
+    keep_n(me, c"index", where)
     keep_n(me, c"skips", 0)
     if my_n(me, c"shuffle") == 1 {
-        let _ = Rt.send_ii(queue, Rt.sel(c"exchangeObjectAtIndex:withObjectAtIndex:"), 0, row)
+        let _ = Rt.send_ii(queue, Rt.sel(c"exchangeObjectAtIndex:withObjectAtIndex:"), 0, where)
         keep_n(me, c"index", 0)
         mix(me)
     }

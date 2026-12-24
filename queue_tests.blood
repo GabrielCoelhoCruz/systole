@@ -55,3 +55,44 @@ test "a shuffle of one artist still plays every song" {
     assert arrange(1, [1, 1, 1], [false, true, false]) == [0, 2, 1]
     assert arrange(1, [], []).len() == 0
 }
+
+test "the next page starts after this one and ends with the list" {
+    assert next_offset(0, 10, 25) == 10
+    assert next_offset(10, 10, 25) == 20
+    assert next_offset(20, 10, 25) == -1
+    assert next_offset(0, 10, 10) == -1
+    assert next_offset(0, 10, 0) == -1
+}
+
+test "search has no page past its thousandth result" {
+    assert next_offset(980, 10, 5000) == 990
+    assert next_offset(990, 10, 5000) == -1
+}
+
+test "moving a song down shifts the ones it passes up" {
+    // The second of five goes above the fifth: a b c d e becomes a c d b e.
+    let after: Vec<i64> = []
+    for i in 0..5i64 { after.push(moved(i, 1, 1, 4)) }
+    assert after == [0, 3, 1, 2, 4]
+}
+
+test "moving two songs up shifts the ones they pass down" {
+    // d and e go to the top: a b c d e becomes d e a b c.
+    let after: Vec<i64> = []
+    for i in 0..5i64 { after.push(moved(i, 3, 2, 0)) }
+    assert after == [2, 3, 4, 0, 1]
+}
+
+test "a block dropped on itself stays" {
+    for i in 0..5i64 {
+        assert moved(i, 1, 2, 1) == i
+        assert moved(i, 1, 2, 3) == i
+    }
+}
+
+test "only songs that follow each other move as one" {
+    assert side_by_side([4, 5, 6])
+    assert side_by_side([2])
+    assert !side_by_side([4, 6])
+    assert !side_by_side([])
+}

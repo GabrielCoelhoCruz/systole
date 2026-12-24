@@ -56,6 +56,7 @@ pub fn on_act(this: Obj, cmd: Sel, sender: Obj) needs { Rt } {
     if tag == 35 {
         let s = my(sender, c"shelf")
         let _ = keep(this, c"nextShelf", my(s, c"rows"))
+        let _ = keep(this, c"nextPages", my(s, c"next"))
         open_page(this, 11, nil(), m(my(s, c"head"), c"stringValue"), nil())
     }
     if tag == 36 { choose(this, my(my(sender, c"shelf"), c"rows"), my_n(sender, c"n")) }
@@ -67,11 +68,18 @@ pub fn on_act(this: Obj, cmd: Sel, sender: Obj) needs { Rt } {
         open_window(this)
         let _ = mo(my(this, c"window"), c"makeFirstResponder:", my(this, c"searchLarge"))
     }
-    if tag == 30 { choose(this, rows_of(this, sender), gi(sender, c"clickedRow")) }
+    // Only the big list can hold more than one pick.
+    if tag == 30 && !(is_picking() && is_table(this, sender, c"tableLarge")) {
+        let _ = mo(sender, c"deselectAll:", nil())
+        choose(this, rows_of(this, sender), gi(sender, c"clickedRow"))
+    }
     if tag == 31 || tag == 32 {
-        let from = my(sender, c"table")
-        let track = item(rows_of(this, from), gi(from, c"clickedRow"))
-        if tag == 31 { like(this, track) } else { play_next(this, track) }
+        let songs = picked(this, sender)
+        if tag == 31 { like_all(this, songs) } else {
+            // Last first, so they play in the order they are in.
+            for i in 0..count(songs) { play_next(this, item(songs, count(songs) - 1 - i)) }
+            if count(songs) > 1 { say_briefly(this, join(k(c"Plays next: "), name_of(songs))) }
+        }
     }
     if tag == 52 { show_lyrics(this, !lyrics_on(this)) }
     if tag == 53 { sleep_menu(this, sender) }
@@ -172,6 +180,7 @@ fn build_menu(me: Obj) needs { Rt } {
         wire(me, line, pair.2)
     }
     wire(me, menu_item(play, c"Keep playing when the queue ends", c"act:", c""), 101)
+    wire(me, menu_item(play, c"Same loudness for every Spotify song", c"act:", c""), 120)
     wire(me, menu_item(play, c"Mini player", c"act:", c"j"), 26)
     wire(me, menu_item(play, c"Lyrics", c"act:", c"l"), 52)
     let window = m(mo(m(cls(c"NSMenu"), c"alloc"), c"initWithTitle:", k(c"Window")), c"autorelease")
@@ -203,6 +212,7 @@ pub fn on_ready(this: Obj, cmd: Sel, note: Obj) needs { Rt } {
     let volume = if loud.ok() { gf(loud, c"doubleValue") } else { 0.8 }
     let _ = Rt.send_f32(player, Rt.sel(c"setVolume:"), (volume * volume).to_f32())
 
+    let _ = mo(player, c"setAudioOutputDeviceUniqueID:", output())
     let _ = keep(this, c"savedIds", dict())
     // The mask is for keys going down.
     let _ = keep(this, c"space", Rt.send_io(cls(c"NSEvent"), Rt.sel(c"addLocalMonitorForEventsMatchingMask:handler:"), 1024, make_block(Rt.press_cb().raw())))
@@ -249,6 +259,7 @@ fn delegate() -> Obj needs { Rt } {
     let _ = Rt.method_o(c, Rt.sel(c"scan:"), Rt.scan_cb(), c"v@:@")
     let _ = Rt.method_o(c, Rt.sel(c"ended:"), Rt.ended_cb(), c"v@:@")
     for name in [c"mouseMoved:", c"mouseEntered:", c"mouseExited:"] { let _ = Rt.method_o(c, Rt.sel(name), Rt.point_cb(), c"v@:@") }
+    let _ = Rt.method_o(c, Rt.sel(c"tableViewSelectionDidChange:"), Rt.picked_cb(), c"v@:@")
     let _ = Rt.method_fits(c, Rt.sel(c"validateMenuItem:"), Rt.fits_cb(), c"B@:@")
     let _ = Rt.method_n(c, Rt.sel(c"key:"), Rt.key_cb(), c"q@:@")
     let _ = Rt.method_n(c, Rt.sel(c"numberOfRowsInTableView:"), Rt.count_cb(), c"q@:@")

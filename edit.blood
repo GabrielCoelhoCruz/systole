@@ -1,0 +1,290 @@
+/// Working on several songs at once, and on a playlist itself: its order, name, words, cover and who sees it.
+namespace systole
+
+// ---- Picking songs. A plain click plays; with Command or Shift held it picks.
+
+/// Whether the click that is being handled only picks rows.
+fn is_picking() -> bool needs { Rt } {
+    // Shift and command.
+    Rt.get_i(m(m(cls(c"NSApplication"), c"sharedApplication"), c"currentEvent"), Rt.sel(c"modifierFlags")) & 1179648 != 0
+}
+fn is_picked(table: Obj, row: i64) -> bool needs { Rt } { row >= 0 && Rt.get_bi(table, Rt.sel(c"isRowSelected:"), row) }
+
+/// The songs a menu line is about: all the picked ones when the click was on one of them.
+fn picked(me: Obj, line: Obj) -> Obj needs { Rt } {
+    let table = my(line, c"table")
+    let rows = rows_of(me, table)
+    let row = gi(table, c"clickedRow")
+    let out = list()
+    if !is_picked(table, row) {
+        if is_song(item(rows, row)) { let _ = mo(out, c"addObject:", item(rows, row)) }
+        return out
+    }
+    for i in 0..count(rows) { if is_picked(table, i) && is_song(item(rows, i)) { let _ = mo(out, c"addObject:", item(rows, i)) } }
+    out
+}
+/// The ids of the Spotify songs among these.
+fn uris_of(songs: Obj) -> Obj needs { Rt } {
+    let out = list()
+    for i in 0..count(songs) { if is_spotify(item(songs, i)) { let _ = mo(out, c"addObject:", at(item(songs, i), c"id")) } }
+    out
+}
+/// Up to `n` things from a list, starting at `from`; Spotify takes only so many at a time.
+fn some_of(all: Obj, from: i64, n: i64) -> Obj needs { Rt } {
+    let out = list()
+    for i in from..std.num.min(from + n, count(all)) { let _ = mo(out, c"addObject:", item(all, i)) }
+    out
+}
+/// "Blue Receipt", or "4 songs".
+fn name_of(songs: Obj) -> Obj needs { Rt } { if count(songs) == 1 { at(item(songs, 0), c"title") } else { ns(tally(count(songs), 0.0, "song")) } }
+
+@c_fn("systole_picked")
+pub fn on_picked(this: Obj, cmd: Sel, note: Obj) needs { Rt } {
+    let table = m(note, c"object")
+    for r in 0..gi(table, c"numberOfRows") { dress(table, Rt.view_at(table, Rt.sel(c"viewAtColumn:row:makeIfNecessary:"), 0, r, false), r) }
+    if is_table(this, table, c"tableLarge") { head_line(this) }
+}
+
+fn like_all(me: Obj, songs: Obj) needs { Rt } {
+    if count(songs) == 1 {
+        like(me, item(songs, 0))
+        return
+    }
+    let on = false
+    for i in 0..count(songs) { if !is_liked(me, item(songs, i)) { on = true } }
+    let change_these = list()
+    for i in 0..count(songs) {
+        let song = item(songs, i)
+        if is_liked(me, song) != on { if is_spotify(song) && place(my(me, c"liked"), at(song, c"id")) < 0 { let _ = mo(change_these, c"addObject:", at(song, c"id")) } else { like(me, song) } }
+    }
+    // Spotify takes 40 at a time.
+    let from: i64 = 0
+    while from < count(change_these) {
+        let uris = mo(some_of(change_these, from, 40), c"componentsJoinedByString:", k(c","))
+        change(me, if on { c"PUT" } else { c"DELETE" }, library_path(uris), nil(), join(k(c"like "), uris))
+        if my(me, c"refresh").ok() { flip_saved(me, uris) }
+        from += 40
+    }
+    say_briefly(me, join(if on { k(c"Liked: ") } else { k(c"No longer liked: ") }, name_of(songs)))
+}
+
+// ---- Moving songs in one of your playlists.
+
+/// Only while the list is whole and in its own order does a row's place mean the same to Spotify.
+fn can_move(me: Obj) -> bool needs { Rt } {
+    my_n(me, c"section") == 7 && my_n(me, c"loaded") == 1 && my_n(me, c"order") == 0 && gi(m(my(me, c"filter"), c"stringValue"), c"length") == 0 && is_mine(me, my(me, c"openList"))
+}
+/// The rows being dragged, first to last. Each carries its number.
+fn dragged(info: Obj) -> Vec<i64> needs { Rt } {
+    let out: Vec<i64> = []
+    let parts = m(m(info, c"draggingPasteboard"), c"pasteboardItems")
+    for i in 0..count(parts) {
+        let words = mo(item(parts, i), c"stringForType:", k(c"public.utf8-plain-text"))
+        if words.ok() { out.push(gi(words, c"integerValue")) }
+    }
+    out.sort()
+    out
+}
+fn move_songs(me: Obj, rows: Vec<i64>, to: i64) needs { Rt } {
+    let all = my(me, c"rowsAll")
+    let spots: Vec<i64> = []
+    let songs = list()
+    for r in rows {
+        spots.push(number(at(item(all, r), c"spot")).to_i64())
+        let _ = mo(songs, c"addObject:", item(all, r))
+    }
+    if !side_by_side(spots) {
+        say_briefly(me, k(c"Pick songs that follow each other to move them together."))
+        return
+    }
+    let n = spots.len().to_i64()
+    let start = spots[0]
+    let before = if to < count(all) { number(at(item(all, to), c"spot")).to_i64() } else { number(at(m(all, c"lastObject"), c"spot")).to_i64() + 1 }
+    if before >= start && before <= start + n { return }
+    let body = json_of(c"range_start", num(start))
+    put(body, c"insert_before", num(before))
+    put(body, c"range_length", num(n))
+    change(me, c"PUT", join(join(k(c"/playlists/"), my(me, c"openList")), k(c"/items")), body, k(c"order"))
+    let _ = mo(all, c"removeObjectsInArray:", songs)
+    for i in 0..count(all) { put(item(all, i), c"spot", num(moved(number(at(item(all, i), c"spot")).to_i64(), start, n, before))) }
+    let first = if to > rows[0] { to - n } else { to }
+    for i in 0..n {
+        put(item(songs, i), c"spot", num(moved(start + i, start, n, before)))
+        let _ = Rt.send_oi(all, Rt.sel(c"insertObject:atIndex:"), item(songs, i), first + i)
+    }
+    let _ = mo(my(me, c"tableLarge"), c"deselectAll:", nil())
+    tidy(me)
+}
+
+// ---- What a playlist says about itself.
+
+/// Spotify sends a description the way a web page writes it.
+fn plain(text: Obj) -> Obj needs { Rt } {
+    let out = text
+    for pair in [(c"&#x27;", c"'"), (c"&#39;", c"'"), (c"&quot;", c"\""), (c"&#x2F;", c"/"), (c"&lt;", c"<"), (c"&gt;", c">"), (c"&amp;", c"&")] {
+        out = moo(out, c"stringByReplacingOccurrencesOfString:withString:", k(pair.0), k(pair.1))
+    }
+    out
+}
+fn about_path(id: Obj) -> Obj needs { Rt } { join(join(k(c"/playlists/"), id), k(c"?fields=id,name,description,public,collaborative,images,owner(id)")) }
+
+/// Who sees a playlist: 0 only you, 1 anyone, 2 friends with the link, who can add songs.
+fn seen_by(json: Obj) -> i64 needs { Rt } { if number(at(json, c"collaborative")) > 0.0 { 2 } else if number(at(json, c"public")) > 0.0 { 1 } else { 0 } }
+
+fn about_arrived(me: Obj, id: Obj, json: Obj) needs { Rt } {
+    if my_n(me, c"section") != 7 || !same(id, my(me, c"openList")) || !text_of(at(json, c"name")) { return }
+    let _ = keep(me, c"openTitle", at(json, c"name"))
+    let art = small_art(at(json, c"images"))
+    if gi(art, c"length") > 0 { let _ = keep(me, c"openArt", art) }
+    let words = if text_of(at(json, c"description")) { plain(at(json, c"description")) } else { k(c"") }
+    let who = seen_by(json)
+    let seen = if !same(at(at(json, c"owner"), c"id"), my(me, c"meId")) { k(c"") } else if who == 2 { k(c"Shared") } else if who == 1 { k(c"Public") } else { k(c"Private") }
+    let both = gi(words, c"length") > 0 && gi(seen, c"length") > 0
+    write(my(me, c"about"), join(join(seen, if both { k(c" · ") } else { k(c"") }), words))
+    page_art(me)
+    head_line(me)
+}
+/// The cover beside the title of an album, a playlist or a podcast.
+fn page_art(me: Obj) needs { Rt } {
+    let section = my_n(me, c"section")
+    let art = my(me, c"openArt")
+    let shows = (section == 7 || section == 8 || section == 13) && art.ok() && gi(art, c"length") > 0
+    let _ = mb(my(me, c"pageArt"), c"setHidden:", !shows)
+    if shows {
+        let d = dict()
+        put(d, c"art", art)
+        cover(me, my(me, c"pageArt"), d)
+    }
+}
+
+/// Everything about a playlist in one window. It opens once Spotify has said how the playlist is now.
+fn edit_list(me: Obj, id: Obj, json: Obj) needs { Rt } {
+    if !text_of(at(json, c"name")) {
+        say_briefly(me, k(c"Spotify didn't say how this playlist is now. Try again."))
+        return
+    }
+    let form = stack(false, 16.0)
+    let left = stack(true, 8.0)
+    let art = keep(me, c"newArt", picture(120.0, 8.0))
+    let d = dict()
+    put(d, c"art", small_art(at(json, c"images")))
+    cover(me, art, d)
+    let _ = keep(me, c"newCover", nil())
+    let pick = m(moo(cls(c"NSButton"), c"buttonWithTitle:target:action:", k(c"Change cover…"), nil()), c"self")
+    wire(me, pick, 122)
+    add(left, art)
+    add(left, pick)
+    let right = stack(true, 6.0)
+    let ink_now = m(cls(c"NSColor"), c"labelColor")
+    let name = m(new(c"NSTextField"), c"autorelease")
+    write(name, at(json, c"name"))
+    let words = m(new(c"NSTextField"), c"autorelease")
+    write(words, if text_of(at(json, c"description")) { plain(at(json, c"description")) } else { k(c"") })
+    let who = m(new(c"NSPopUpButton"), c"autorelease")
+    for text in [c"Only you", c"Anyone, on your profile", c"Friends with the link, who can add songs"] { let _ = mo(who, c"addItemWithTitle:", k(text)) }
+    let was = seen_by(json)
+    let _ = mi(who, c"selectItemAtIndex:", was)
+    let fields = [name, words, who]
+    let captions = [c"Name", c"Description", c"Who sees it"]
+    for i in 0..3 {
+        let head = label(11.5, 0.23, ink_now)
+        write(head, k(captions[i]))
+        add(right, head)
+        add(right, fields[i])
+        size(fields[i], c"widthAnchor", 290.0)
+        let _ = mo(fields[i], c"setAccessibilityLabel:", k(captions[i]))
+        let _ = Rt.send_of(right, Rt.sel(c"setCustomSpacing:afterView:"), fields[i], 10.0)
+    }
+    add(form, left)
+    add(form, right)
+    let _ = Rt.send_ff(form, Rt.sel(c"setFrameSize:"), 430.0, 160.0)
+    let alert = m(new(c"NSAlert"), c"autorelease")
+    let _ = mo(alert, c"setMessageText:", k(c"Edit playlist"))
+    let _ = mo(alert, c"setAccessoryView:", form)
+    for title in [c"Save", c"Cancel"] { let _ = mo(alert, c"addButtonWithTitle:", k(title)) }
+    let _ = mo(m(alert, c"window"), c"setInitialFirstResponder:", name)
+    let yes = gi(alert, c"runModal") == 1000
+    let picture_now = my(me, c"newCover")
+    let _ = keep(me, c"newArt", nil())
+    let _ = keep(me, c"newCover", nil())
+    if !yes { return }
+    let body = dict()
+    let blank = m(cls(c"NSCharacterSet"), c"whitespaceAndNewlineCharacterSet")
+    let new_name = mo(m(name, c"stringValue"), c"stringByTrimmingCharactersInSet:", blank)
+    let new_words = mo(m(words, c"stringValue"), c"stringByTrimmingCharactersInSet:", blank)
+    if gi(new_name, c"length") > 0 && !same(new_name, at(json, c"name")) { put(body, c"name", new_name) }
+    let old_words = if text_of(at(json, c"description")) { plain(at(json, c"description")) } else { k(c"") }
+    if !same(new_words, old_words) { put(body, c"description", new_words) }
+    let now = gi(who, c"indexOfSelectedItem")
+    if now != was {
+        // Spotify shares a playlist for adding songs only while it is off the profile.
+        put(body, c"public", flag(now == 1))
+        put(body, c"collaborative", flag(now == 2))
+    }
+    if count(body) > 0 { change(me, c"PUT", join(k(c"/playlists/"), id), body, join(k(c"edit "), id)) }
+    if picture_now.ok() { send_cover(me, id, picture_now) }
+}
+
+// ---- A playlist's cover.
+
+fn pick_cover(me: Obj) needs { Rt } {
+    let panel = m(cls(c"NSOpenPanel"), c"openPanel")
+    let _ = mo(panel, c"setAllowedContentTypes:", mo(cls(c"NSArray"), c"arrayWithObject:", mo(cls(c"UTType"), c"typeWithIdentifier:", k(c"public.image"))))
+    if gi(panel, c"runModal") != 1 { return }
+    let image = m(mo(m(cls(c"NSImage"), c"alloc"), c"initWithContentsOfURL:", m(panel, c"URL")), c"autorelease")
+    let small = cover_text(image)
+    if !small.ok() {
+        let sorry = m(new(c"NSAlert"), c"autorelease")
+        let _ = mo(sorry, c"setMessageText:", k(c"That picture can't be used as a cover."))
+        let _ = m(sorry, c"runModal")
+        return
+    }
+    let _ = keep(me, c"newCover", small)
+    let view = my(me, c"newArt")
+    let _ = keep(view, c"shows", nil())
+    hang(view, image)
+}
+/// The middle of a picture as a square JPEG in base64, inside Spotify's 256 KB; nil if it can't be.
+fn cover_text(image: Obj) -> Obj needs { Rt } {
+    if !image.ok() || !gb(image, c"isValid") { return nil() }
+    let box = mo(image, c"valueForKey:", k(c"size"))
+    let w = part(box, 0)
+    let h = part(box, 1)
+    if w <= 0.0 || h <= 0.0 { return nil() }
+    let side = 640.0
+    let grow = side / std.num.min(w, h)
+    let rep = m(Rt.send_rep(m(cls(c"NSBitmapImageRep"), c"alloc"), Rt.sel(c"initWithBitmapDataPlanes:pixelsWide:pixelsHigh:bitsPerSample:samplesPerPixel:hasAlpha:isPlanar:colorSpaceName:bytesPerRow:bitsPerPixel:"), 0, 640, 640, 8, 4, true, false, k(c"NSDeviceRGBColorSpace"), 0, 32), c"autorelease")
+    let paper = cls(c"NSGraphicsContext")
+    let _ = m(paper, c"saveGraphicsState")
+    let _ = mo(paper, c"setCurrentContext:", mo(paper, c"graphicsContextWithBitmapImageRep:", rep))
+    // Whatever is see-through turns dark instead of whatever the JPEG makes of it.
+    let _ = m(ink(), c"setFill")
+    bar(0.0, 0.0, side, side)
+    let _ = Rt.send_4f(image, Rt.sel(c"drawInRect:"), (side - w * grow) / 2.0, (side - h * grow) / 2.0, w * grow, h * grow)
+    let _ = m(paper, c"restoreGraphicsState")
+    for quality in [0.88f64, 0.7f64, 0.5f64, 0.3f64] {
+        let how = json_of(c"NSImageCompressionFactor", mf(cls(c"NSNumber"), c"numberWithDouble:", quality))
+        let text = mi(Rt.send_io(rep, Rt.sel(c"representationUsingType:properties:"), 3, how), c"base64EncodedStringWithOptions:", 0)
+        if text.ok() && gi(text, c"length") <= 256000 { return text }
+    }
+    nil()
+}
+/// Older sign-ins didn't ask for covers, so the first one asks for Spotify's OK and goes on from there.
+fn send_cover(me: Obj, id: Obj, text: Obj) needs { Rt } {
+    if my_n(me, c"covers_ok") == 0 {
+        let d = json_of(c"id", id)
+        put(d, c"text", text)
+        let _ = keep(me, c"coverLater", d)
+        sign_in(me)
+        status(me, k(c"Spotify needs your OK to change covers. Allow it in your browser and the cover follows."))
+        return
+    }
+    change(me, c"PUT", join(join(k(c"/playlists/"), id), k(c"/images")), text, join(k(c"cover "), id))
+    say_briefly(me, k(c"Sending the cover…"))
+}
+fn cover_goes_on(me: Obj) needs { Rt } {
+    let d = my(me, c"coverLater")
+    if !d.ok() || my_n(me, c"covers_ok") == 0 { return }
+    let _ = keep(me, c"coverLater", nil())
+    send_cover(me, at(d, c"id"), at(d, c"text"))
+}

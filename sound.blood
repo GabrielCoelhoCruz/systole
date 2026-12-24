@@ -1,0 +1,126 @@
+/// Where the sound comes out on this Mac, and whether every song is equally loud. Soloist takes both
+/// only when it starts, so a change starts it again and goes on with the song.
+namespace systole
+
+// ---- This Mac's outputs, from Core Audio.
+
+/// Reads one property of an audio object into fresh memory: its address and size, or zeros.
+fn audio_read(object: u32, what: u64, scope: u64) -> (u64, u64) needs { Rt } {
+    let spot = Rt.calloc(1, 12)
+    defer Rt.free(spot)
+    poke(spot, what, 4)
+    poke(spot + 4, scope, 4)
+    let size = Rt.calloc(1, 8)
+    defer Rt.free(size)
+    if Rt.audio_size(object, spot, 0, 0, size) != 0 { return (0, 0) }
+    let n = peek(size)
+    if n == 0 { return (0, 0) }
+    let out = Rt.calloc(1, n + 8)
+    if Rt.audio_get(object, spot, 0, 0, size, out) != 0 {
+        Rt.free(out)
+        return (0, 0)
+    }
+    (out, peek(size))
+}
+/// Core Audio names its properties with four letters: here 'glob' and 'outp', then what is asked.
+const GLOBAL: u64 = 1735159650
+const OUTPUT: u64 = 1869968496
+fn audio_text(object: u32, what: u64) -> Obj needs { Rt } {
+    let got = audio_read(object, what, GLOBAL)
+    if got.0 == 0 { return nil() }
+    let text = Obj { raw: peek(got.0) }
+    Rt.free(got.0)
+    m(text, c"autorelease")
+}
+/// Every output on this Mac, each with its name and its uid.
+fn outputs() -> Obj needs { Rt } {
+    let out = list()
+    // 1 is the system itself, 'dev#' its devices.
+    let all = audio_read(1, 1684370979, GLOBAL)
+    if all.0 == 0 { return out }
+    for i in 0..all.1 / 4 {
+        let id = (peek(all.0 + i * 4) & 4294967295).to_u32()
+        // 'stm#', 'uid ' and 'lnam'. A device with no output streams is a microphone.
+        let streams = audio_read(id, 1937009955, OUTPUT)
+        if streams.0 != 0 {
+            Rt.free(streams.0)
+            let d = dict()
+            put(d, c"uid", audio_text(id, 1969841184))
+            put(d, c"name", audio_text(id, 1819173229))
+            if text_of(at(d, c"uid")) && text_of(at(d, c"name")) { let _ = mo(out, c"addObject:", d) }
+        }
+    }
+    Rt.free(all.0)
+    out
+}
+/// The output you chose, if it is connected now; nil leaves it to the Mac.
+fn output() -> Obj needs { Rt } {
+    let want = saved(c"output")
+    if !text_of(want) { return nil() }
+    let all = outputs()
+    for i in 0..count(all) { if same(at(item(all, i), c"uid"), want) { return want } }
+    nil()
+}
+
+/// The part of the devices menu about this Mac.
+fn output_lines(me: Obj, menu: Obj) needs { Rt } {
+    let _ = mo(menu, c"addItem:", m(cls(c"NSMenuItem"), c"separatorItem"))
+    let _ = menu_item(menu, c"Sound on this Mac", c"", c"")
+    let now = output()
+    let all = outputs()
+    for i in -1..count(all) {
+        let one = item(all, i)
+        let line = menu_item(menu, c"Same as the Mac", c"act:", c"")
+        wire(me, line, 123)
+        if one.ok() { let _ = mo(line, c"setTitle:", at(one, c"name")) }
+        let _ = keep(line, c"uid", at(one, c"uid"))
+        let _ = mi(line, c"setIndentationLevel:", 1)
+        if same(at(one, c"uid"), now) || (!one.ok() && !now.ok()) { let _ = mi(line, c"setState:", 1) }
+    }
+}
+fn choose_output(me: Obj, uid: Obj) needs { Rt } {
+    save(c"output", if uid.ok() { uid } else { k(c"") })
+    let _ = mo(my(me, c"player"), c"setAudioOutputDeviceUniqueID:", output())
+    restart_soloist(me)
+}
+
+// ---- The same loudness for every Spotify song.
+
+fn is_even() -> bool needs { Rt } { !saved(c"even").ok() || gi(saved(c"even"), c"integerValue") == 1 }
+
+/// What Soloist is started with, beyond the usual.
+fn sound_options(args: Obj) needs { Rt } {
+    let _ = mo(args, c"addObject:", k(c"--volume-normalization"))
+    let _ = mo(args, c"addObject:", if is_even() { k(c"normal") } else { k(c"off") })
+    let to = output()
+    if to.ok() {
+        let _ = mo(args, c"addObject:", k(c"--audio-device"))
+        let _ = mo(args, c"addObject:", to)
+    }
+}
+
+/// Starts Soloist again. A song it was playing here goes on from where it was.
+fn restart_soloist(me: Obj) needs { Rt } {
+    if !my(me, c"soloist").ok() { return }
+    let playing = is_spotify(current(me)) && my_n(me, c"spPlaying") == 1 && my_n(me, c"spHere") == 1
+    let _ = keep(me, c"goOnAt", if playing { mf(cls(c"NSNumber"), c"numberWithDouble:", spotify_position(me)) } else { nil() })
+    stop_soloist(me)
+    if playing { keep_n(me, c"spPlaying", 0) }
+    start_soloist(me)
+}
+/// Soloist is back and signed in: asks for the song again.
+fn go_on(me: Obj) needs { Rt } {
+    if !my(me, c"goOnAt").ok() || !is_spotify(current(me)) { return }
+    if my_n(me, c"follow") == 1 {
+        // Its list was another app's, which only Spotify can pick up again.
+        let _ = keep(me, c"goOnAt", nil())
+        say(me, c"play")
+    } else { play_spotify(me, current(me)) }
+}
+/// Once the song plays, moves it to where it was.
+fn go_there(me: Obj) needs { Rt } {
+    let spot = my(me, c"goOnAt")
+    if !spot.ok() || my_n(me, c"spPlaying") == 0 || my_n(me, c"spAsked") == 1 { return }
+    let _ = keep(me, c"goOnAt", nil())
+    seek(me, number(spot))
+}

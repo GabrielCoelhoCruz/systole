@@ -25,6 +25,7 @@ fn album_row(album: Obj) -> Obj needs { Rt } {
     let who = at(item(at(album, c"artists"), 0), c"name")
     put(t, c"artist", if text_of(who) { who } else { k(c"Album") })
     put(t, c"art", small_art(at(album, c"images")))
+    put(t, c"kind", at(album, c"album_type"))
     put(t, c"date", if text_of(at(album, c"release_date")) { at(album, c"release_date") } else { k(c"") })
     t
 }
@@ -318,13 +319,13 @@ fn home_page(me: Obj) -> Obj needs { Rt } {
 fn here(me: Obj) -> Obj needs { Rt } {
     let d = dict()
     put(d, c"section", num(my_n(me, c"section")))
-    for name in [c"openList", c"openTitle", c"openArt", c"openShelf"] { let v = my(me, name)
+    for name in [c"openList", c"openTitle", c"openArt", c"openShelf", c"openNext"] { let v = my(me, name)
         if v.ok() { let _ = moo(d, c"setObject:forKey:", v, k(name)) } }
     d
 }
 /// Takes up what `here` wrote down; showing it is left to the caller.
 fn go_to(me: Obj, spot: Obj) needs { Rt } {
-    for name in [c"openList", c"openTitle", c"openArt", c"openShelf"] { let _ = keep(me, name, mo(spot, c"objectForKey:", k(name))) }
+    for name in [c"openList", c"openTitle", c"openArt", c"openShelf", c"openNext"] { let _ = keep(me, name, mo(spot, c"objectForKey:", k(name))) }
 }
 /// Goes to a page, remembering this one for Back.
 fn open_page(me: Obj, section: i64, id: Obj, title: Obj, art: Obj) needs { Rt } {
@@ -337,7 +338,7 @@ fn open_page(me: Obj, section: i64, id: Obj, title: Obj, art: Obj) needs { Rt } 
 }
 fn open_row(me: Obj, row: Obj) needs { Rt } {
     let title = at(row, c"title")
-    if at(row, c"list").ok() { open_page(me, 7, at(row, c"list"), title, nil()) } else if at(row, c"album").ok() { open_page(me, 8, at(row, c"album"), title, at(row, c"art")) } else if at(row, c"singer").ok() { open_page(me, 9, at(row, c"singer"), title, nil()) } else if at(row, c"show").ok() { open_page(me, 13, at(row, c"show"), title, nil()) }
+    if at(row, c"list").ok() { open_page(me, 7, at(row, c"list"), title, at(row, c"art")) } else if at(row, c"album").ok() { open_page(me, 8, at(row, c"album"), title, at(row, c"art")) } else if at(row, c"singer").ok() { open_page(me, 9, at(row, c"singer"), title, nil()) } else if at(row, c"show").ok() { open_page(me, 13, at(row, c"show"), title, at(row, c"art")) }
 }
 fn go_back(me: Obj) needs { Rt } {
     let trail = my(me, c"trail")
@@ -355,23 +356,93 @@ fn go_back(me: Obj) needs { Rt } {
     show_section(me, to)
 }
 
+/// An artist's records by year and kind, since the page already says whose they are.
+fn record_rows(from: Obj) -> Obj needs { Rt } {
+    let rows = each_row(from, c"none", false)
+    for i in 0..count(rows) {
+        let row = item(rows, i)
+        let kind = at(row, c"kind")
+        let date = at(row, c"date")
+        let what = if same(kind, k(c"single")) { k(c"Single") } else if same(kind, k(c"compilation")) { k(c"Compilation") } else { k(c"Album") }
+        put(row, c"artist", if gi(date, c"length") >= 4 { join(join(mi(date, c"substringToIndex:", 4), k(c" · ")), what) } else { what })
+    }
+    rows
+}
+/// Everything but songs in a page of search results.
+fn found_rows(json: Obj) -> Obj needs { Rt } {
+    let rows = list()
+    let artists = each_row(at(at(json, c"artists"), c"items"), c"none", true)
+    let albums = each_row(at(at(json, c"albums"), c"items"), c"none", false)
+    // Playlists by Spotify itself come back empty, and are left out.
+    let lists = spotify_lists(at(at(json, c"playlists"), c"items"))
+    let shows = show_rows(at(at(json, c"shows"), c"items"))
+    let episodes = episode_rows(at(at(json, c"episodes"), c"items"), nil())
+    // The best of each kind leads; all the rest is under Show all.
+    for kind in [artists, albums, shows, lists, episodes] { add_new(rows, item(kind, 0)) }
+    for i in 0..std.num.min(2i64, count(artists)) { add_new(rows, item(artists, i)) }
+    for kind in [albums, lists, shows, episodes, artists] { for i in 0..count(kind) { add_new(rows, item(kind, i)) } }
+    rows
+}
 /// The albums above an artist's songs, or the artists and albums above search results.
 fn strip_arrived(me: Obj, json: Obj) needs { Rt } {
-    let rows = list()
-    if my_n(me, c"section") == 12 { rows = episode_rows(at(json, c"items"), nil()) } else if my_n(me, c"section") == 9 { rows = each_row(at(json, c"items"), c"none", false) } else {
-        let artists = each_row(at(at(json, c"artists"), c"items"), c"none", true)
-        let albums = each_row(at(at(json, c"albums"), c"items"), c"none", false)
-        // Playlists by Spotify itself come back empty, and are left out.
-        let lists = spotify_lists(at(at(json, c"playlists"), c"items"))
-        let shows = show_rows(at(at(json, c"shows"), c"items"))
-        // The best of each kind leads; all the rest is under Show all.
-        for kind in [artists, albums, shows, lists] { add_new(rows, item(kind, 0)) }
-        for i in 0..std.num.min(2i64, count(artists)) { add_new(rows, item(artists, i)) }
-        for i in 0..count(albums) { add_new(rows, item(albums, i)) }
-        for i in 0..count(lists) { add_new(rows, item(lists, i)) }
-        for i in 0..count(shows) { add_new(rows, item(shows, i)) }
-        for i in 2..count(artists) { add_new(rows, item(artists, i)) }
+    let section = my_n(me, c"section")
+    let strip = my(me, c"strip")
+    let rows = if section == 12 { episode_rows(at(json, c"items"), nil()) } else if section == 9 { record_rows(at(json, c"items")) } else { found_rows(json) }
+    write(my(strip, c"head"), if section == 9 { k(c"Albums and singles") } else if section == 12 { k(c"Your episodes") } else { k(c"Artists, albums and more") })
+    let _ = keep(strip, c"next", next_pages(my(strip, c"next"), json))
+    fill_shelf(me, strip, rows)
+}
+
+// ---- Long lists, a page at a time, as you scroll to their end.
+
+/// A question that has more pages: its address, and where the page that was asked for last starts.
+fn pages(address: Obj) -> Obj needs { Rt } {
+    let d = json_of(c"path", address)
+    put(d, c"offset", num(0))
+    d
+}
+/// The longest of the lists in an answer decides how far its pages go.
+fn total_of(json: Obj) -> i64 needs { Rt } {
+    let most = number(at(json, c"total"))
+    for name in [c"artists", c"albums", c"playlists", c"shows", c"episodes", c"tracks"] { most = std.num.max(most, number(at(at(json, name), c"total"))) }
+    most.to_i64()
+}
+/// The same question for the page after this answer, or nil when that was the last.
+fn next_pages(from: Obj, json: Obj) -> Obj needs { Rt } {
+    if !from.ok() { return nil() }
+    let to = next_offset(gi(at(from, c"offset"), c"integerValue"), 10, total_of(json))
+    if to < 0 { return nil() }
+    let d = json_of(c"path", at(from, c"path"))
+    put(d, c"offset", num(to))
+    d
+}
+fn turn_page(me: Obj, json: Obj) needs { Rt } { let _ = keep(me, c"openNext", next_pages(my(me, c"openNext"), json)) }
+
+/// Runs for each row that comes into view. Near the end of Spotify's part it asks for the next page.
+fn want_more(me: Obj, row: i64) needs { Rt } {
+    let next = my(me, c"openNext")
+    let section = my_n(me, c"section")
+    if !next.ok() || my(me, c"wantMore").ok() || gi(at(next, c"offset"), c"integerValue") == 0 { return }
+    let end = if section == 4 { count(my(me, c"matchLarge")) + count(my(me, c"spotLarge")) } else { count(my(me, c"rowsLarge")) }
+    if row + 4 < end { return }
+    let n = my_n(me, c"asked") + 1
+    keep_n(me, c"asked", n)
+    let what = keep(me, c"wantMore", join(k(c"more "), m(num(n), c"stringValue")))
+    api(me, join(join(at(next, c"path"), k(c"&offset=")), m(at(next, c"offset"), c"stringValue")), what)
+}
+fn more_arrived(me: Obj, json: Obj) needs { Rt } {
+    let _ = keep(me, c"wantMore", nil())
+    if my_n(me, c"section") == 4 {
+        turn_page(me, at(json, c"tracks"))
+        let songs = my(me, c"spotLarge")
+        let found = spotify_tracks(at(at(json, c"tracks"), c"items"))
+        for i in 0..count(found) { add_new(songs, item(found, i)) }
+        show_found(me, false, false)
+        return
     }
-    write(my(my(me, c"strip"), c"head"), if my_n(me, c"section") == 9 { k(c"Albums and singles") } else if my_n(me, c"section") == 12 { k(c"Your episodes") } else { k(c"Artists, albums and more") })
-    fill_shelf(me, my(me, c"strip"), rows)
+    turn_page(me, json)
+    let rows = my(me, c"openShelf")
+    let found = if is_a(at(json, c"items"), c"NSArray") { record_rows(at(json, c"items")) } else { found_rows(json) }
+    for i in 0..count(found) { add_new(rows, item(found, i)) }
+    tidy(me)
 }

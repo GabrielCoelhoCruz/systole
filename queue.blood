@@ -62,3 +62,26 @@ pub fn arrange(before: i64, artists: Vec<i64>, heard: Vec<bool>) -> Vec<u64> {
     }
     out
 }
+
+/// Where the page after this one starts, or -1 when this is the last. Spotify's search ends at 1000.
+pub fn next_offset(offset: i64, step: i64, total: i64) -> i64 {
+    let next = offset + step
+    if next >= total || next >= 1000 { -1 } else { next }
+}
+
+/// Where the song at `at` ends up when the `n` songs from `start` go in front of the one at `before`.
+pub fn moved(at: i64, start: i64, n: i64, before: i64) -> i64 {
+    if before >= start && before <= start + n { return at }
+    let down = before > start
+    if at >= start && at < start + n { return at - start + if down { before - n } else { before } }
+    if down && at >= start + n && at < before { return at - n }
+    if !down && at >= before && at < start { return at + n }
+    at
+}
+
+/// Whether these places in a list follow each other, so Spotify can move them in one go.
+pub fn side_by_side(spots: Vec<i64>) -> bool {
+    if spots.len() == 0 { return false }
+    for i in 1..spots.len() { if spots[i] != spots[i - 1] + 1 { return false } }
+    true
+}
