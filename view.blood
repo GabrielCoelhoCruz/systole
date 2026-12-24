@@ -14,6 +14,8 @@ fn lift() -> Obj needs { Rt } { rgb(38.0, 38.0, 38.0) }
 fn clear() -> Obj needs { Rt } { m(cls(c"NSColor"), c"clearColor") }
 /// Under the place you are in, whose name is red.
 fn blush() -> Obj needs { Rt } { rgb(46.0, 31.0, 34.0) }
+/// Red under the pointer.
+fn flush() -> Obj needs { Rt } { rgb(255.0, 92.0, 111.0) }
 fn red() -> Obj needs { Rt } { rgb(242.0, 62.0, 84.0) }
 
 /// Hands back the rule, for a side that changes later.
@@ -129,13 +131,74 @@ fn words(me: Obj, text: std.ffi.CStr, tag: i64) -> Obj needs { Rt } {
     wire(me, b, tag)
     b
 }
+/// Lets the pointer light a control: a grey icon turns white, a slider turns red and shows its handle.
+fn lights(me: Obj, control: Obj) -> Obj needs { Rt } {
+    let info = dict()
+    put(info, c"control", mo(cls(c"NSValue"), c"valueWithNonretainedObject:", control))
+    let area = Rt.send_area(m(cls(c"NSTrackingArea"), c"alloc"), Rt.sel(c"initWithRect:options:owner:userInfo:"), 0.0, 0.0, 0.0, 0.0, 545, me, info)
+    let _ = mo(control, c"addTrackingArea:", m(area, c"autorelease"))
+    control
+}
+/// True when the event was about a control that lights.
+fn light_control(event: Obj) -> bool needs { Rt } {
+    let kind = gi(event, c"type")
+    if kind != 8 && kind != 9 { return false }
+    let control = m(at(m(m(event, c"trackingArea"), c"userInfo"), c"control"), c"nonretainedObjectValue")
+    if !control.ok() { return false }
+    keep_n(control, c"lit", if kind == 8 { 1 } else { 0 })
+    if my(control, c"disc").ok() { paint(my(control, c"disc"), if kind == 8 { flush() } else { red() }, 16.0) } else if is_a(control, c"NSSlider") { let _ = mb(control, c"setNeedsDisplay:", true) } else { colour(control) }
+    true
+}
+/// Red while it is on, white under the pointer, grey otherwise.
+fn colour(control: Obj) needs { Rt } {
+    let _ = mo(control, c"setContentTintColor:", if my_n(control, c"on") == 1 { red() } else if my_n(control, c"lit") == 1 { foam() } else { mist() })
+}
+/// A thin line, white up to where it stands. Red, with a handle, while the pointer is on it.
+@c_fn("systole_bar")
+pub fn on_bar(this: Obj, cmd: Sel, x: f64, y: f64, w: f64, h: f64, flipped: bool) needs { Rt } {
+    let top = y + (h - LINE) / 2.0
+    let _ = m(rgb(77.0, 77.0, 77.0), c"setFill")
+    capsule(x, top, w, LINE)
+    let done = w * how_far(this)
+    let _ = m(if my_n(m(this, c"controlView"), c"lit") == 1 { red() } else { foam() }, c"setFill")
+    if done > 0.0 { capsule(x, top, std.num.max(done, LINE), LINE) }
+}
+@c_fn("systole_knob")
+pub fn on_knob(this: Obj, cmd: Sel, x: f64, y: f64, w: f64, h: f64) needs { Rt } {
+    let view = m(this, c"controlView")
+    if my_n(view, c"lit") == 0 { return }
+    let _ = m(foam(), c"setFill")
+    capsule(x, y + (h - GRIP) / 2.0, GRIP, GRIP)
+}
+/// Where the handle is. AppKit reads clicks and drags from it, so it is as wide as it is drawn. It always covers the end of the line.
+@c_fn("systole_grip")
+pub fn on_grip(this: Obj, cmd: Sel, flipped: bool) -> Rect needs { Rt } {
+    let bounds = mo(m(this, c"controlView"), c"valueForKey:", k(c"bounds"))
+    Rect { x: (part(bounds, 2) - GRIP) * how_far(this), y: 0.0, w: GRIP, h: part(bounds, 3) }
+}
+const GRIP: f64 = 12.0
+const LINE: f64 = 4.0
+fn how_far(cell: Obj) -> f64 needs { Rt } { std.num.clamp(gf(cell, c"doubleValue"), 0.0, 1.0) }
+fn capsule(x: f64, y: f64, w: f64, h: f64) needs { Rt } {
+    let _ = m(Rt.send_6f(cls(c"NSBezierPath"), Rt.sel(c"bezierPathWithRoundedRect:xRadius:yRadius:"), x, y, w, h, h / 2.0, h / 2.0), c"fill")
+}
+fn thin_cell() -> Obj needs { Rt } {
+    if !cls(c"SystoleSlider").ok() {
+        let c = Rt.pair(cls(c"NSSliderCell"), c"SystoleSlider", 0)
+        let _ = Rt.method_bar(c, Rt.sel(c"drawBarInside:flipped:"), Rt.bar_cb(), c"v@:{CGRect={CGPoint=dd}{CGSize=dd}}B")
+        let _ = Rt.method_knob(c, Rt.sel(c"drawKnob:"), Rt.knob_cb(), c"v@:{CGRect={CGPoint=dd}{CGSize=dd}}")
+        let _ = Rt.method_grip(c, Rt.sel(c"knobRectFlipped:"), Rt.grip_cb(), c"{CGRect={CGPoint=dd}{CGSize=dd}}@:B")
+        Rt.register(c)
+    }
+    m(new(c"SystoleSlider"), c"autorelease")
+}
 fn slider(me: Obj, about: std.ffi.CStr, tag: i64) -> Obj needs { Rt } {
     let s = m(new(c"NSSlider"), c"autorelease")
+    let _ = mo(s, c"setCell:", thin_cell())
     let _ = mi(s, c"setControlSize:", 1)
-    let _ = mo(s, c"setTrackFillColor:", red())
     let _ = mo(s, c"setAccessibilityLabel:", k(about))
     wire(me, s, tag)
-    s
+    lights(me, s)
 }
 fn picture(side: f64, radius: f64) -> Obj needs { Rt } {
     let v = m(new(c"NSView"), c"autorelease")
@@ -371,7 +434,7 @@ fn row_under(table: Obj, event: Obj) -> i64 needs { Rt } {
 
 @c_fn("systole_point")
 pub fn on_point(this: Obj, cmd: Sel, event: Obj) needs { Rt } {
-    if light_name(this, event) || is_demo() || light_card(event) { return }
+    if light_control(event) || light_name(this, event) || is_demo() || light_card(event) { return }
     let over = nil()
     for name in [c"tableLarge", c"tableNext", c"tableSmall", c"tableLists"] {
         let table = my(this, name)
@@ -511,22 +574,41 @@ fn player_name(me: Obj, names: Obj, name: Obj, tag: i64) needs { Rt } {
     // Beside the name, not in it: VoiceOver doesn't look for buttons inside words.
     let _ = twin(me, c"nameKeys", link_name(me, name, tag, names, 0.0))
 }
+/// One of the quiet controls beside Play. `mode` has a dot under it while it is on, so its colour isn't all that tells.
+fn quiet(me: Obj, name: std.ffi.CStr, about: std.ffi.CStr, tag: i64, mode: bool) -> Obj needs { Rt } {
+    let b = lights(me, button(me, name, about, 14.0, tag))
+    colour(b)
+    if mode {
+        let dot = keep(b, c"dot", m(new(c"NSView"), c"autorelease"))
+        paint(dot, red(), 2.0)
+        let _ = mb(dot, c"setHidden:", true)
+        let _ = mo(b, c"addSubview:", dot)
+        let _ = mb(dot, c"setTranslatesAutoresizingMaskIntoConstraints:", false)
+        for side in [c"widthAnchor", c"heightAnchor"] { size(dot, side, 4.0) }
+        for edge in [c"centerXAnchor", c"bottomAnchor"] { let _ = mb(mo(m(dot, edge), c"constraintEqualToAnchor:", m(b, edge)), c"setActive:", true) }
+    }
+    b
+}
 fn transport(me: Obj) -> Obj needs { Rt } {
     let row = stack(false, 8.0)
-    add(row, twin(me, c"shuffles", button(me, c"shuffle", c"Shuffle", 13.0, 4)))
-    add(row, button(me, c"backward.end.fill", c"Previous", 15.0, 3))
-    let play = twin(me, c"plays", button(me, c"play.fill", c"Play", 16.0, 1, 36.0))
+    add(row, twin(me, c"shuffles", quiet(me, c"shuffle", c"Shuffle", 4, true)))
+    let before = quiet(me, c"backward.end.fill", c"Previous", 3, false)
+    add(row, before)
+    let play = twin(me, c"plays", button(me, c"play.fill", c"Play", 14.0, 1, 28.0))
     let _ = mo(play, c"setContentTintColor:", ink())
     // The symbol pads its button, so the circle is a view of its own.
     let disc = stack(false, 0.0)
     pad(disc, 0.0, 2.0)
-    size(disc, c"widthAnchor", 40.0)
-    size(disc, c"heightAnchor", 40.0)
-    paint(disc, red(), 20.0)
+    size(disc, c"widthAnchor", 32.0)
+    size(disc, c"heightAnchor", 32.0)
+    paint(disc, red(), 16.0)
     add(disc, play)
+    let _ = keep(play, c"disc", disc)
+    let _ = lights(me, play)
     add(row, disc)
-    add(row, button(me, c"forward.end.fill", c"Next", 15.0, 2))
-    add(row, twin(me, c"repeats", button(me, c"repeat", c"Repeat", 13.0, 5)))
+    for v in [before, disc] { let _ = Rt.send_of(row, Rt.sel(c"setCustomSpacing:afterView:"), v, 14.0) }
+    add(row, quiet(me, c"forward.end.fill", c"Next", 2, false))
+    add(row, twin(me, c"repeats", quiet(me, c"repeat", c"Repeat", 5, true)))
     row
 }
 
@@ -555,11 +637,11 @@ fn player_bar(me: Obj) -> Obj needs { Rt } {
     let _ = Rt.send_pri(names, Rt.sel(c"setHuggingPriority:forOrientation:"), 1.0, 0)
     add(left, names)
     add(left, twin(me, c"hearts", button(me, c"heart", c"Like", 15.0, 6)))
-    let middle = stack(true, 0.0)
+    let middle = stack(true, 6.0)
     let _ = mi(middle, c"setAlignment:", 9)
     let _ = Rt.send_pri(middle, Rt.sel(c"setHuggingPriority:forOrientation:"), 1.0, 0)
     add(middle, transport(me))
-    add(middle, timeline(me, 420.0))
+    add(middle, timeline(me, 480.0))
     let right = stack(false, 8.0)
     size(right, c"widthAnchor", 250.0)
     let place = keep(me, c"speaker", button(me, c"hifispeaker", c"Choose a device", 13.0, 90, 26.0))
@@ -1045,7 +1127,9 @@ fn tint(me: Obj, name: std.ffi.CStr, image: Obj, on: bool) needs { Rt } {
     let all = my(me, name)
     for i in 0..count(all) {
         let _ = mo(item(all, i), c"setImage:", image)
-        let _ = mo(item(all, i), c"setContentTintColor:", if on { red() } else { mist() })
+        keep_n(item(all, i), c"on", if on { 1 } else { 0 })
+        colour(item(all, i))
+        let _ = mb(my(item(all, i), c"dot"), c"setHidden:", !on)
         // What a press does changes with it, for VoiceOver as well.
         let _ = mo(item(all, i), c"setAccessibilityLabel:", m(image, c"accessibilityDescription"))
         let _ = mo(item(all, i), c"setToolTip:", m(image, c"accessibilityDescription"))
@@ -1056,7 +1140,7 @@ fn refresh(me: Obj) needs { Rt } {
     let playing = if is_playing(me) { 1 } else { 0 }
     if playing != my_n(me, c"wasPlaying") {
         keep_n(me, c"wasPlaying", playing)
-        let face = if playing == 1 { symbol(c"pause.fill", c"Pause", 16.0) } else { symbol(c"play.fill", c"Play", 16.0) }
+        let face = if playing == 1 { symbol(c"pause.fill", c"Pause", 14.0) } else { symbol(c"play.fill", c"Play", 14.0) }
         let plays = my(me, c"plays")
         for i in 0..count(plays) {
             let _ = mo(item(plays, i), c"setImage:", face)
@@ -1080,8 +1164,8 @@ fn refresh(me: Obj) needs { Rt } {
         write(item(my(me, c"lengths"), i), ns(clock(length)))
     }
     let repeat = my_n(me, c"repeat")
-    tint(me, c"shuffles", symbol(c"shuffle", c"Shuffle", 13.0), my_n(me, c"shuffle") == 1)
-    tint(me, c"repeats", if repeat == 2 { symbol(c"repeat.1", c"Repeat this song", 13.0) } else { symbol(c"repeat", c"Repeat", 13.0) }, repeat > 0)
+    tint(me, c"shuffles", symbol(c"shuffle", c"Shuffle", 14.0), my_n(me, c"shuffle") == 1)
+    tint(me, c"repeats", if repeat == 2 { symbol(c"repeat.1", c"Repeat this song", 14.0) } else { symbol(c"repeat", c"Repeat", 14.0) }, repeat > 0)
     let liked = is_liked(me, current(me))
     tint(me, c"hearts", if liked { symbol(c"heart.fill", c"Unlike", 15.0) } else { symbol(c"heart", c"Like", 15.0) }, liked)
 }
