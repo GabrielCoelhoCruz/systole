@@ -92,7 +92,8 @@ apps, so Home works its suggestions out from your recent plays, top songs and to
 ## What leaves this Mac
 
 With Lyrics on, the title and artist of each song go to [LRCLIB](https://lrclib.net), an open lyrics
-library. What you have heard is kept only on this Mac, for two months.
+library. What you have heard is kept only on this Mac, for two months. So is Home as you last saw it, which
+shows at launch while the new one loads; signing out deletes it.
 
 ## Build
 

@@ -10,6 +10,18 @@ fn is_picking() -> bool needs { Rt } {
 }
 fn is_picked(table: Obj, row: i64) -> bool needs { Rt } { row >= 0 && Rt.get_bi(table, Rt.sel(c"isRowSelected:"), row) }
 
+/// The ids behind the picked rows, first to last.
+fn picked_ids(me: Obj, table: Obj) -> Obj needs { Rt } {
+    let out = list()
+    if gi(table, c"numberOfSelectedRows") == 0 { return out }
+    let rows = rows_of(me, table)
+    for i in 0..gi(table, c"numberOfRows") {
+        let id = if is_picked(table, i) { at(item(rows, i), c"id") } else { nil() }
+        if id.ok() { let _ = mo(out, c"addObject:", id) }
+    }
+    out
+}
+
 /// The songs a menu line is about: all the picked ones when the click was on one of them.
 fn picked(me: Obj, line: Obj) -> Obj needs { Rt } {
     let table = my(line, c"table")
@@ -41,6 +53,7 @@ fn name_of(songs: Obj) -> Obj needs { Rt } { if count(songs) == 1 { at(item(song
 @c_fn("systole_picked")
 pub fn on_picked(this: Obj, cmd: Sel, note: Obj) needs { Rt } {
     let table = m(note, c"object")
+    let _ = keep(table, c"picks", picked_ids(this, table))
     for r in 0..gi(table, c"numberOfRows") { dress(table, Rt.view_at(table, Rt.sel(c"viewAtColumn:row:makeIfNecessary:"), 0, r, false), r) }
     if is_table(this, table, c"tableLarge") { head_line(this) }
 }

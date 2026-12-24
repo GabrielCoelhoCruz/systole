@@ -61,3 +61,17 @@ test "a list read from disk with odd entries survives liking and unliking" {
         assert count(liked) == 2
     }
 }
+
+test "the hearts know Favourites after many change at once" {
+    provide { Rt } {
+        let me = m(new(c"NSObject"), c"autorelease")
+        let _ = keep(me, c"savedIds", dict())
+        let liked = keep(me, c"liked", songs_named(["a", "b"]))
+        let _ = turn_favourites(liked, songs_named(["c", "d"]), true)
+        let _ = turn_favourites(liked, songs_named(["a", "c"]), false)
+        learn_liked(me)
+        let asked = songs_named(["a", "b", "c", "d"])
+        assert !is_liked(me, item(asked, 0)) && is_liked(me, item(asked, 1))
+        assert !is_liked(me, item(asked, 2)) && is_liked(me, item(asked, 3))
+    }
+}

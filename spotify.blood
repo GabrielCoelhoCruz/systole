@@ -443,7 +443,10 @@ fn store_token(me: Obj, token: Obj) needs { Rt } {
             let _ = mo(fresh, c"addEntriesFromDictionary:", token_place())
             answer = Rt.keychain_add(fresh, 0)
         }
-    } else { let _ = Rt.keychain_delete(token_place()) }
+    } else {
+        let _ = Rt.keychain_delete(token_place())
+        forget_home(me)
+    }
     let unsaved: i64 = if answer == 0 { 0 } else { 1 }
     if unsaved != my_n(me, c"unsaved") {
         keep_n(me, c"unsaved", unsaved)
@@ -625,6 +628,7 @@ fn token_arrived(me: Obj, json: Obj, signing: bool) needs { Rt } {
     if text_of(at(json, c"refresh_token")) {
         // Signing in again also counts: it may have allowed more than before.
         let first = !my(me, c"refresh").ok() || signing
+        if first { forget_home(me) }
         store_token(me, at(json, c"refresh_token"))
         let _ = keep(me, c"refresh", at(json, c"refresh_token"))
         if first {
@@ -632,10 +636,7 @@ fn token_arrived(me: Obj, json: Obj, signing: bool) needs { Rt } {
             load_rail(me)
             load_saved(me)
         }
-        if first {
-            let _ = keep(me, c"homeAt", nil())
-            show_section(me, 10)
-        }
+        if first { show_section(me, 10) }
     }
     show_link(me)
     let later = my(me, c"later")
@@ -911,10 +912,16 @@ fn rail_page(me: Obj, what: Obj, json: Obj) needs { Rt } {
     if !same(what, my(me, c"wantRail")) || !is_a(at(json, c"items"), c"NSArray") { return }
     let rows = my(me, c"railNew")
     let _ = mo(rows, c"addObjectsFromArray:", spotify_lists(at(json, c"items")))
-    if !text_of(at(json, c"next")) { let _ = keep(me, c"rowsLists", rows) }
+    if !text_of(at(json, c"next")) {
+        let _ = keep(me, c"rowsLists", rows)
+        keep_n(me, c"railWhole", 1)
+    }
     let _ = m(my(me, c"tableLists"), c"reloadData")
     if text_of(at(json, c"next")) { api(me, at(json, c"next"), what) } else { fill_adders(me) }
-    if !text_of(at(json, c"next")) && at(my(me, c"home"), c"recentRaw").ok() { show_home(me) }
+    if !text_of(at(json, c"next")) && at(my(me, c"home"), c"recentRaw").ok() {
+        show_home(me)
+        save_home_soon(me)
+    }
 }
 
 // ---- Connecting.
