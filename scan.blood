@@ -1,0 +1,221 @@
+/// Music on this Mac: the songs in your folders, and the list of them that is saved so the next launch has them at once.
+/// `on_scan` runs away from the main thread, where only `start_scan` and `on_scanned` run.
+///
+/// The list keeps entries. An entry is a `song`, which is a track as everywhere else, with the `size` and `date` its file had when it was read.
+namespace systole
+
+/// Another number makes every file be read again. It goes up when `read_song` or the format changes.
+const INDEX_VERSION: i64 = 1
+fn index_file() -> Obj needs { Rt } { join(support(), k(c"/local-songs.plist")) }
+
+fn packed(what: Obj) -> Obj needs { Rt } {
+    // 200 is the binary format.
+    Rt.send_plist(cls(c"NSPropertyListSerialization"), Rt.sel(c"dataWithPropertyList:format:options:error:"), what, 200, 0, nil())
+}
+fn index_data(entries: Obj) -> Obj needs { Rt } {
+    let all = dict()
+    put(all, c"version", num(INDEX_VERSION))
+    put(all, c"songs", entries)
+    packed(all)
+}
+
+/// The saved entries inside these folders. Anything unexpected in the file is left out, so at worst every song is read again.
+fn index_of(data: Obj, folders: Obj) -> Obj needs { Rt } {
+    let out = list()
+    if !data.ok() { return out }
+    let all = Rt.send_plist(cls(c"NSPropertyListSerialization"), Rt.sel(c"propertyListWithData:options:format:error:"), data, 0, 0, nil())
+    if !same(at(all, c"version"), num(INDEX_VERSION)) { return out }
+    let rows = at(all, c"songs")
+    for i in 0..count(rows) {
+        let pool = new(c"NSAutoreleasePool")
+        let entry = item(rows, i)
+        if is_entry(entry) && is_inside(path_of(entry), folders) { let _ = mo(out, c"addObject:", entry) }
+        let _ = m(pool, c"drain")
+    }
+    out
+}
+priv fn is_entry(entry: Obj) -> bool needs { Rt } {
+    let song = at(entry, c"song")
+    for name in [c"id", c"url", c"art", c"title", c"artist"] { if !text_of(at(song, name)) { return false } }
+    !at(song, c"secs").ok() || is_a(at(song, c"secs"), c"NSNumber")
+}
+priv fn path_of(entry: Obj) -> Obj needs { Rt } { at(at(entry, c"song"), c"id") }
+priv fn is_inside(path: Obj, folders: Obj) -> bool needs { Rt } {
+    for i in 0..count(folders) {
+        // Joined the way `next_file` joins them, so a folder written as "/a/" fits too.
+        let below = m(mo(item(folders, i), c"stringByAppendingPathComponent:", k(c"x")), c"stringByDeletingLastPathComponent")
+        if Rt.get_bo(path, Rt.sel(c"hasPrefix:"), if same(below, k(c"/")) { below } else { join(below, k(c"/")) }) { return true }
+    }
+    false
+}
+
+/// A song without a length couldn't be read. It gets no size and date, so the next launch tries again.
+fn entry_of(song: Obj, size: Obj, date: Obj) -> Obj needs { Rt } {
+    let entry = dict()
+    put(entry, c"song", song)
+    if at(song, c"secs").ok() {
+        put(entry, c"size", size)
+        put(entry, c"date", date)
+    }
+    entry
+}
+/// Any other date counts, not only a later one: a song put back from a backup is older.
+fn is_unchanged(entry: Obj, size: Obj, date: Obj) -> bool needs { Rt } { same(at(entry, c"size"), size) && same(at(entry, c"date"), date) }
+
+/// Whether to show a list of `shown` songs again, now that it has `more`. Growing by a tenth each time keeps the work small for a long one.
+fn worth_showing(seconds: f64, more: i64, shown: i64) -> bool { seconds >= 1.0 && more > 0 && more * 10 >= shown }
+
+fn music_folders() -> Obj needs { Rt } {
+    let all = copy_list(saved(c"folders"))
+    if count(all) == 0 { let _ = mo(all, c"addObject:", m(mo(m(files(), c"homeDirectoryForCurrentUser"), c"URLByAppendingPathComponent:", k(c"Music")), c"path")) }
+    all
+}
+
+fn start_scan(me: Obj) needs { Rt } {
+    if !my(me, c"local").ok() {
+        let _ = keep(me, c"local", list())
+        let _ = mi(keep(me, c"scanner", m(new(c"NSOperationQueue"), c"autorelease")), c"setMaxConcurrentOperationCount:", 1)
+        let _ = mi(my(me, c"scanner"), c"setQualityOfService:", 25)
+    }
+    // A scan under way sees that its turn is over and stops.
+    keep_n(me, c"scanTurn", my_n(me, c"scanTurn") + 1)
+    let job = dict()
+    put(job, c"turn", my(me, c"scanTurn"))
+    put(job, c"folders", music_folders())
+    let _ = mo(my(me, c"scanner"), c"addOperation:", m(Rt.send_oso(m(cls(c"NSInvocationOperation"), c"alloc"), Rt.sel(c"initWithTarget:selector:object:"), me, Rt.sel(c"scan:"), job), c"autorelease"))
+}
+
+fn read_song(path: Obj) -> Obj needs { Rt } {
+    let asset = mo(cls(c"AVURLAsset"), c"assetWithURL:", mo(cls(c"NSURL"), c"fileURLWithPath:", path))
+    let t = dict()
+    put(t, c"id", path)
+    put(t, c"url", path)
+    put(t, c"art", k(c""))
+    put(t, c"artist", k(c"On this Mac"))
+    put(t, c"title", m(m(path, c"lastPathComponent"), c"stringByDeletingPathExtension"))
+    let tags = m(asset, c"commonMetadata")
+    for i in 0..count(tags) {
+        let tag = item(tags, i)
+        let key = m(tag, c"commonKey")
+        let text = m(tag, c"stringValue")
+        if same(key, k(c"artwork")) {
+            // Only noted here. `on_read` reads it again when it is to be seen.
+            if picture_in(tag).ok() { put(t, c"art", path) }
+        } else if text.ok() && gi(text, c"length") > 0 {
+            if same(key, k(c"title")) { put(t, c"title", text) }
+            if same(key, k(c"artist")) { put(t, c"artist", text) }
+        }
+    }
+    let secs = Rt.seconds(Rt.get_time(asset, Rt.sel(c"duration")))
+    if secs > 0.0 { put(t, c"secs", mf(cls(c"NSNumber"), c"numberWithDouble:", secs)) }
+    t
+}
+
+/// Whether the folder can be read now. One on a disk that was taken out can't.
+priv fn is_there(folder: Obj) -> bool needs { Rt } { moo(files(), c"contentsOfDirectoryAtPath:error:", folder, nil()).ok() }
+priv fn songs_in(entries: Obj) -> Obj needs { Rt } { mo(entries, c"valueForKey:", k(c"song")) }
+priv fn save_index(entries: Obj) needs { Rt } {
+    // A long scan saves many times, and the copies would otherwise stay until its end.
+    let pool = new(c"NSAutoreleasePool")
+    let _ = Rt.send_oi(index_data(entries), Rt.sel(c"writeToFile:atomically:"), index_file(), 1)
+    let _ = m(pool, c"drain")
+}
+
+/// What a scan has so far. `known` are the saved entries by path, `shown` those the window has, and `found` those whose files are there.
+@derive(Copy) priv struct Scan { known: Obj, shown: Obj, found: Obj, seen: Obj }
+
+@derive(Copy, Eq) priv enum Step { End, Nothing, Added }
+
+/// Looks at the next file in a folder, and reads it if it is new or has changed.
+priv fn next_file(scan: Scan, walk: Obj, root: Obj, kinds: Obj) -> Step needs { Rt } {
+    let pool = new(c"NSAutoreleasePool")
+    defer { let _ = m(pool, c"drain") }
+    let name = m(walk, c"nextObject")
+    if !name.ok() { return .End }
+    if !Rt.get_bo(kinds, Rt.sel(c"containsObject:"), m(m(name, c"pathExtension"), c"lowercaseString")) { return .Nothing }
+    let path = mo(root, c"stringByAppendingPathComponent:", name)
+    // One folder can be inside another.
+    if Rt.get_bo(scan.seen, Rt.sel(c"containsObject:"), path) { return .Nothing }
+    let _ = mo(scan.seen, c"addObject:", path)
+    let facts = m(walk, c"fileAttributes")
+    if same(at(facts, c"NSFileType"), k(c"NSFileTypeSymbolicLink")) { facts = moo(files(), c"attributesOfItemAtPath:error:", m(path, c"stringByResolvingSymlinksInPath"), nil()) }
+    let size = at(facts, c"NSFileSize")
+    let date = at(facts, c"NSFileModificationDate")
+    let old = mo(scan.known, c"objectForKey:", path)
+    let entry = if is_unchanged(old, size, date) { old } else { entry_of(read_song(path), size, date) }
+    let _ = mo(scan.found, c"addObject:", entry)
+    if old.ok() { return .Nothing }
+    let _ = mo(scan.shown, c"addObject:", entry)
+    .Added
+}
+
+@c_fn("systole_scan")
+pub fn on_scan(this: Obj, cmd: Sel, job: Obj) needs { Rt } {
+    let turn = at(job, c"turn")
+    let folders = at(job, c"folders")
+    if !same(my(this, c"scanTurn"), turn) { return }
+    let old = index_of(mo(cls(c"NSData"), c"dataWithContentsOfFile:", index_file()), folders)
+    let known = moo(cls(c"NSDictionary"), c"dictionaryWithObjects:forKeys:", old, mo(old, c"valueForKeyPath:", k(c"song.id")))
+    let scan = Scan { known, shown: copy_list(old), found: list(), seen: m(cls(c"NSMutableSet"), c"set") }
+    if count(old) > 0 { hand_over(this, turn, old) }
+    let kinds = mo(k(c"mp3,m4a,aac,flac,wav,aiff,aif"), c"componentsSeparatedByString:", k(c","))
+    // Songs in a folder that is away stay in the file but not on screen, so they needn't be read again when it is back.
+    let away = list()
+    let more: i64 = 0
+    let last = Rt.now()
+    for i in 0..count(folders) {
+        let root = item(folders, i)
+        let walk = if is_there(root) { mo(files(), c"enumeratorAtPath:", root) } else { nil() }
+        while walk.ok() {
+            let step = next_file(scan, walk, root, kinds)
+            if step == Step.End { break }
+            if step == Step.Added { more += 1 }
+            let over = !same(my(this, c"scanTurn"), turn)
+            if over && more > 0 || worth_showing(Rt.now() - last, more, count(scan.shown) - more) {
+                // Saved on the way too, so quitting in the middle doesn't lose what was read.
+                save_index(scan.shown)
+                hand_over(this, turn, scan.shown)
+                more = 0
+                last = Rt.now()
+            }
+            if over { return }
+        }
+        if !walk.ok() || !is_there(root) { leave_away(scan, root, away) }
+    }
+    if more > 0 || !same(songs_in(scan.found), songs_in(scan.shown)) { hand_over(this, turn, scan.found) }
+    let _ = mo(scan.found, c"addObjectsFromArray:", away)
+    if !same(scan.found, old) { save_index(scan.found) }
+}
+priv fn leave_away(scan: Scan, root: Obj, away: Obj) needs { Rt } {
+    let entries = m(scan.known, c"allValues")
+    for i in 0..count(entries) {
+        let pool = new(c"NSAutoreleasePool")
+        let entry = item(entries, i)
+        let path = path_of(entry)
+        if !Rt.get_bo(scan.seen, Rt.sel(c"containsObject:"), path) && is_inside(path, mo(cls(c"NSArray"), c"arrayWithObject:", root)) {
+            let _ = mo(scan.seen, c"addObject:", path)
+            let _ = mo(away, c"addObject:", entry)
+        }
+        let _ = m(pool, c"drain")
+    }
+}
+priv fn hand_over(me: Obj, turn: Obj, entries: Obj) needs { Rt } {
+    let pool = new(c"NSAutoreleasePool")
+    let news = dict()
+    put(news, c"turn", turn)
+    put(news, c"songs", songs_in(entries))
+    let _ = Rt.send_main(me, Rt.sel(c"performSelectorOnMainThread:withObject:waitUntilDone:"), Rt.sel(c"scanned:"), news, false)
+    let _ = m(pool, c"drain")
+}
+
+@c_fn("systole_scanned")
+pub fn on_scanned(this: Obj, cmd: Sel, news: Obj) needs { Rt } {
+    if !same(at(news, c"turn"), my(this, c"scanTurn")) { return }
+    let local = my(this, c"local")
+    let before = count(local)
+    // The same list as before, so a page or a search that holds it has the new songs too.
+    let _ = mo(local, c"setArray:", at(news, c"songs"))
+    if my_n(this, c"section") != 1 { return }
+    if count(local) == 0 { status(this, k(c"No music found in your folders yet.")) } else if before == 0 { status(this, k(c"")) }
+    tidy(this)
+}
