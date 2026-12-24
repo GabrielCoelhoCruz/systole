@@ -60,46 +60,120 @@ fn opens(row: Obj) -> bool needs { Rt } { at(row, c"list").ok() || at(row, c"alb
 
 // ---- Home.
 
-/// Asks for everything on Home, at most once in ten minutes.
+/// Every shelf but "loved" and "faded", which `show_home` works out from "always" and "oldest".
+fn kept_names() -> [std.ffi.CStr; 9] { [c"recent", c"tops", c"always", c"oldest", c"singers", c"fresh", c"more", c"follows", c"albums"] }
+/// Goes up when the rows in the file change shape, so a file from another version is left alone.
+const HOME_FORMAT: i64 = 1
+
+/// Home as it was last seen, on this Mac only. A copy with another identity signs in by itself, so it has a file of its own.
+fn home_file() -> Obj needs { Rt } {
+    let id = m(m(cls(c"NSBundle"), c"mainBundle"), c"bundleIdentifier")
+    join(join(join(support(), k(c"/home")), if !id.ok() || same(id, k(c"local.systole")) { nil() } else { join(k(c" "), id) }), k(c".plist"))
+}
+fn write_home(home: Obj, path: Obj) -> bool needs { Rt } {
+    let d = json_of(c"format", num(HOME_FORMAT))
+    for name in kept_names() { put(d, name, at(home, name)) }
+    Rt.send_oi(d, Rt.sel(c"writeToFile:atomically:"), path, 1).raw % 256 != 0
+}
+/// The kept Home, or nil when there is none that can be read.
+fn read_home(path: Obj) -> Obj needs { Rt } {
+    let d = mo(cls(c"NSDictionary"), c"dictionaryWithContentsOfFile:", path)
+    if number(at(d, c"format")).to_i64() != HOME_FORMAT { return nil() }
+    let home = dict()
+    for name in kept_names() {
+        let rows = at(d, name)
+        let good = list()
+        for i in 0..count(rows) {
+            let row = item(rows, i)
+            if text_of(at(row, c"id")) && text_of(at(row, c"title")) && text_of(at(row, c"artist")) && text_of(at(row, c"art")) { let _ = mo(good, c"addObject:", row) }
+        }
+        if count(good) > 0 { put(home, name, good) }
+    }
+    home
+}
+/// Keeps Home once its answers have stopped coming for a moment, so one refresh writes one file.
+fn save_home_soon(me: Obj) needs { Rt } { let _ = keep(me, c"homeSave", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.now() + 2.0)) }
+fn tick_home(me: Obj) needs { Rt } {
+    if !my(me, c"homeSave").ok() || number(my(me, c"homeSave")) > Rt.now() { return }
+    let _ = keep(me, c"homeSave", nil())
+    // When the sign-in couldn't be stored, the next launch may still have the one before it, of someone else.
+    if my_n(me, c"unsaved") == 0 { let _ = write_home(my(me, c"home"), home_file()) }
+}
+/// Signed out, or in as someone who may be another: nothing of the old Home stays, on screen or on this Mac.
+fn forget_home(me: Obj) needs { Rt } {
+    let _ = moo(files(), c"removeItemAtPath:error:", home_file(), nil())
+    let _ = keep(me, c"homeSave", nil())
+    let _ = keep(me, c"homeAt", nil())
+    let _ = keep(me, c"home", dict())
+    keep_n(me, c"railWhole", 0)
+    keep_n(me, c"homeRound", my_n(me, c"homeRound") + 1)
+    show_home(me)
+}
+
+/// Each round of questions has a number, so an answer from before a reload or another sign-in doesn't count.
+fn home_mark(me: Obj) -> Obj needs { Rt } { join(join(k(c"home "), m(num(my_n(me, c"homeRound")), c"stringValue")), k(c" ")) }
+fn ask_home(me: Obj, path: Obj, part: Obj) needs { Rt } { api(me, path, join(home_mark(me), part)) }
+/// The part of Home that `what` asked for, or nil when it is from an older round.
+fn home_answer(me: Obj, what: Obj) -> Obj needs { Rt } {
+    let mark = home_mark(me)
+    if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), mark) { mi(what, c"substringFromIndex:", gi(mark, c"length")) } else { nil() }
+}
+
+/// Asks for everything on Home, at most once in ten minutes. What is there stays until its own answer comes.
 fn load_home(me: Obj) needs { Rt } {
     if !my(me, c"refresh").ok() { return }
     let last = my(me, c"homeAt")
     if last.ok() && Rt.now() - number(last) < 600.0 { return }
     let _ = keep(me, c"homeAt", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.now()))
-    let _ = keep(me, c"home", dict())
+    if !my(me, c"home").ok() {
+        let kept = read_home(home_file())
+        let _ = keep(me, c"home", if kept.ok() { kept } else { dict() })
+    }
     forget_missed(me, c"home ")
-    api(me, k(c"/me/player/recently-played?limit=50"), k(c"home recent"))
-    api(me, k(c"/me/top/tracks?limit=50&time_range=short_term"), k(c"home tops"))
-    api(me, k(c"/me/top/artists?limit=20&time_range=short_term"), k(c"home singers"))
-    api(me, k(c"/me/top/tracks?limit=50&time_range=long_term"), k(c"home always"))
-    api(me, k(c"/me/tracks?limit=50"), k(c"home likes"))
-    api(me, k(c"/me/following?type=artist&limit=50"), k(c"home follows"))
-    api(me, k(c"/me/albums?limit=50"), k(c"home albums"))
+    keep_n(me, c"homeRound", my_n(me, c"homeRound") + 1)
+    ask_home(me, k(c"/me/player/recently-played?limit=50"), k(c"recent"))
+    ask_home(me, k(c"/me/top/tracks?limit=50&time_range=short_term"), k(c"tops"))
+    ask_home(me, k(c"/me/top/artists?limit=20&time_range=short_term"), k(c"singers"))
+    ask_home(me, k(c"/me/top/tracks?limit=50&time_range=long_term"), k(c"always"))
+    ask_home(me, k(c"/me/tracks?limit=50"), k(c"likes"))
+    ask_home(me, k(c"/me/following?type=artist&limit=50"), k(c"follows"))
+    ask_home(me, k(c"/me/albums?limit=50"), k(c"albums"))
 }
 
 /// The album or playlist each recent song came from, newest first.
 fn recent_rows(me: Obj, plays: Obj) -> Obj needs { Rt } {
     let out = list()
     if !is_a(plays, c"NSArray") { return out }
+    // Until the sidebar is whole, a playlist it doesn't have yet is taken from the Home that is showing.
+    let lists = copy_list(my(me, c"rowsLists"))
+    if my_n(me, c"railWhole") == 0 { let _ = mo(lists, c"addObjectsFromArray:", copy_list(at(my(me, c"home"), c"recent"))) }
     for i in 0..count(plays) {
         let play = item(plays, i)
         let uri = at(at(play, c"context"), c"uri")
-        let mine = if text_of(uri) { place(my(me, c"rowsLists"), join(k(c"list:"), m(mo(uri, c"componentsSeparatedByString:", k(c":")), c"lastObject"))) } else { -1 }
-        add_new(out, if mine >= 0 { item(my(me, c"rowsLists"), mine) } else { album_row(at(at(play, c"track"), c"album")) })
+        let mine = if text_of(uri) { place(lists, join(k(c"list:"), m(mo(uri, c"componentsSeparatedByString:", k(c":")), c"lastObject"))) } else { -1 }
+        add_new(out, if mine >= 0 { item(lists, mine) } else { album_row(at(at(play, c"track"), c"album")) })
     }
     out
 }
 
-fn home_part(me: Obj, what: Obj, json: Obj) needs { Rt } {
-    let part = mi(what, c"substringFromIndex:", 5)
-    let home = my(me, c"home")
-    if at(json, c"error").ok() || !json.ok() {
-        // Everything else stays; a shelf without an answer is left out.
+fn home_part(me: Obj, what: Obj, json: Obj, code: i64) needs { Rt } {
+    let part = home_answer(me, what)
+    if !part.ok() { return }
+    let ended = how_it_ended(code, is_a(json, c"NSDictionary") && !at(json, c"error").ok())
+    if ended == Ended.Failed {
+        // What was there stays.
         note_home(me)
         return
     }
+    // A no is an answer: that shelf is left out.
+    take_home(me, part, if ended == Ended.Refused { dict() } else { json })
+    save_home_soon(me)
+    show_home(me)
+}
+fn take_home(me: Obj, part: Obj, json: Obj) needs { Rt } {
+    let home = my(me, c"home")
     if same(part, k(c"recent")) {
-        put(home, c"recentRaw", at(json, c"items"))
+        put(home, c"recentRaw", copy_list(if is_a(at(json, c"items"), c"NSArray") { at(json, c"items") } else { nil() }))
         put(home, c"recent", recent_rows(me, at(json, c"items")))
     } else if same(part, k(c"tops")) {
         put(home, c"tops", spotify_tracks(at(json, c"items")))
@@ -108,7 +182,7 @@ fn home_part(me: Obj, what: Obj, json: Obj) needs { Rt } {
     } else if same(part, k(c"likes")) {
         // Newest first, so the forgotten ones are on the last page.
         let all = number(at(json, c"total")).to_i64()
-        if all <= 50 { put(home, c"oldest", spotify_tracks(at(json, c"items"))) } else { api(me, join(k(c"/me/tracks?limit=50&offset="), m(num(all - 50), c"stringValue")), k(c"home oldest")) }
+        if all <= 50 { put(home, c"oldest", spotify_tracks(at(json, c"items"))) } else { ask_home(me, join(k(c"/me/tracks?limit=50&offset="), m(num(all - 50), c"stringValue")), k(c"oldest")) }
     } else if same(part, k(c"oldest")) {
         put(home, c"oldest", spotify_tracks(at(json, c"items")))
     } else if same(part, k(c"follows")) {
@@ -118,22 +192,23 @@ fn home_part(me: Obj, what: Obj, json: Obj) needs { Rt } {
     } else if same(part, k(c"singers")) {
         let artists = each_row(at(json, c"items"), c"none", true)
         put(home, c"singers", artists)
-        put(home, c"fresh", list())
-        put(home, c"more", list())
-        for i in 0..std.num.min(SEEDS, count(artists)) {
+        let seeds = std.num.min(SEEDS, count(artists))
+        for name in [c"fresh", c"more"] { gather(me, name, seeds) }
+        for i in 0..seeds {
             let who = item(artists, i)
-            api(me, join(join(k(c"/artists/"), at(who, c"singer")), k(c"/albums?include_groups=album,single&limit=5")), k(c"home fresh"))
-            api(me, songs_by(at(who, c"title")), join(k(c"home more "), at(who, c"title")))
+            ask_home(me, join(join(k(c"/artists/"), at(who, c"singer")), k(c"/albums?include_groups=album,single&limit=5")), k(c"fresh"))
+            ask_home(me, songs_by(at(who, c"title")), join(k(c"more "), at(who, c"title")))
         }
     } else if same(part, k(c"fresh")) {
-        let rows = at(home, c"fresh")
+        let rows = my(home, c"fresh")
         let found = each_row(at(json, c"items"), c"none", false)
         for i in 0..count(found) { add_new(rows, item(found, i)) }
         let by = Rt.send_ob(cls(c"NSSortDescriptor"), Rt.sel(c"sortDescriptorWithKey:ascending:"), k(c"date"), false)
         let _ = mo(rows, c"sortUsingDescriptors:", mo(cls(c"NSArray"), c"arrayWithObject:", by))
+        gathered(home, c"fresh")
     } else if Rt.get_bo(part, Rt.sel(c"hasPrefix:"), k(c"more ")) {
         // Songs you don't already play most, a few from each artist.
-        let rows = at(home, c"more")
+        let rows = my(home, c"more")
         let found = by_artist(spotify_tracks(at(at(json, c"tracks"), c"items")), mi(part, c"substringFromIndex:", 5))
         let taken: i64 = 0
         for i in 0..count(found) {
@@ -143,8 +218,20 @@ fn home_part(me: Obj, what: Obj, json: Obj) needs { Rt } {
                 taken += 1
             }
         }
+        gathered(home, c"more")
     }
-    show_home(me)
+}
+/// Starts a shelf that takes several answers. The old one stays until the last of them; without one, it shows as it fills.
+fn gather(me: Obj, name: std.ffi.CStr, answers: i64) needs { Rt } {
+    let home = my(me, c"home")
+    let rows = keep(home, name, list())
+    keep_n(rows, c"left", answers)
+    if answers == 0 || count(at(home, name)) == 0 { put(home, name, rows) }
+}
+fn gathered(home: Obj, name: std.ffi.CStr) needs { Rt } {
+    let rows = my(home, name)
+    keep_n(rows, c"left", my_n(rows, c"left") - 1)
+    if my_n(rows, c"left") == 0 { put(home, name, rows) }
 }
 
 /// What you played most, over one of the three spans that Spotify counts.

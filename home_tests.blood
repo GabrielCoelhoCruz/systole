@@ -1,0 +1,144 @@
+/// Home from the last launch: what is kept, what is refused, and what an answer may replace.
+namespace systole
+
+fn a_row(id: std.ffi.CStr) -> Obj needs { Rt } {
+    let row = dict()
+    for name in [c"title", c"artist", c"art"] { put(row, name, k(c"x")) }
+    put(row, c"id", k(id))
+    row
+}
+fn rows_with(id: std.ffi.CStr) -> Obj needs { Rt } { copy_list(mo(cls(c"NSArray"), c"arrayWithObject:", a_row(id))) }
+fn a_file(name: std.ffi.CStr) -> Obj needs { Rt } {
+    let own = m(m(cls(c"NSProcessInfo"), c"processInfo"), c"globallyUniqueString")
+    join(join(m(m(files(), c"temporaryDirectory"), c"path"), join(k(c"/"), own)), k(name))
+}
+fn throw_away(path: Obj) needs { Rt } { let _ = moo(files(), c"removeItemAtPath:error:", path, nil()) }
+fn from_json(text: std.ffi.CStr) -> Obj needs { Rt } {
+    Rt.send_oio(cls(c"NSJSONSerialization"), Rt.sel(c"JSONObjectWithData:options:error:"), mi(k(text), c"dataUsingEncoding:", 4), 0, nil())
+}
+/// An app that shows a kept Home. It isn't signed in, so nothing is asked.
+fn an_app() -> Obj needs { Rt } {
+    let me = m(new(c"NSObject"), c"autorelease")
+    let home = keep(me, c"home", dict())
+    for name in kept_names() { put(home, name, rows_with(c"old")) }
+    me
+}
+fn first_id(me: Obj, name: std.ffi.CStr) -> Obj needs { Rt } { at(item(at(my(me, c"home"), name), 0), c"id") }
+
+test "Home comes back as it was kept, without Spotify's raw answer" {
+    provide { Rt } {
+        let path = a_file(c"home.plist")
+        let home = dict()
+        put(home, c"tops", rows_with(c"spotify:track:1"))
+        // A null can't go into the file, and this one is never needed there.
+        put(home, c"recentRaw", from_json(c"[{\"context\":null}]"))
+        assert write_home(home, path)
+        let back = read_home(path)
+        assert same(at(item(at(back, c"tops"), 0), c"id"), k(c"spotify:track:1"))
+        assert !at(back, c"recentRaw").ok()
+        assert !at(back, c"albums").ok()
+        throw_away(path)
+    }
+}
+
+test "a missing, broken or older file is no Home" {
+    provide { Rt } {
+        let path = a_file(c"home.plist")
+        assert !read_home(path).ok()
+        for text in [c"", c"bplist00 cut sho", c"<plist><dict><key>format</key>"] {
+            let _ = Rt.send_oi(mi(k(text), c"dataUsingEncoding:", 4), Rt.sel(c"writeToFile:atomically:"), path, 1)
+            assert !read_home(path).ok()
+        }
+        let old = dict()
+        put(old, c"tops", rows_with(c"spotify:track:1"))
+        let _ = Rt.send_oi(old, Rt.sel(c"writeToFile:atomically:"), path, 1)
+        assert !read_home(path).ok()
+        put(old, c"format", num(HOME_FORMAT + 1))
+        let _ = Rt.send_oi(old, Rt.sel(c"writeToFile:atomically:"), path, 1)
+        assert !read_home(path).ok()
+        throw_away(path)
+    }
+}
+
+test "rows of the wrong shape are left out" {
+    provide { Rt } {
+        let path = a_file(c"home.plist")
+        let rows = rows_with(c"good")
+        let _ = mo(rows, c"addObject:", k(c"no row"))
+        let bad = a_row(c"bad")
+        put(bad, c"art", num(3))
+        let _ = mo(rows, c"addObject:", bad)
+        let home = dict()
+        put(home, c"tops", rows)
+        put(home, c"albums", k(c"no list"))
+        assert write_home(home, path)
+        let back = read_home(path)
+        assert count(at(back, c"tops")) == 1
+        assert count(at(back, c"albums")) == 0
+        throw_away(path)
+    }
+}
+
+test "an answer replaces its own shelf only" {
+    provide { Rt } {
+        let me = an_app()
+        take_home(me, k(c"albums"), from_json(c"{\"items\":[{\"album\":{\"id\":\"new\",\"name\":\"New\"}}]}"))
+        assert same(first_id(me, c"albums"), k(c"album:new"))
+        assert same(first_id(me, c"tops"), k(c"old"))
+    }
+}
+
+test "a refusal empties the shelf" {
+    provide { Rt } {
+        let me = an_app()
+        take_home(me, k(c"follows"), dict())
+        assert count(at(my(me, c"home"), c"follows")) == 0
+        assert count(at(my(me, c"home"), c"albums")) == 1
+    }
+}
+
+test "suggestions stay until every artist has answered" {
+    provide { Rt } {
+        let me = an_app()
+        take_home(me, k(c"singers"), from_json(c"{\"items\":[{\"id\":\"a\",\"name\":\"A\"},{\"id\":\"b\",\"name\":\"B\"}]}"))
+        assert same(first_id(me, c"singers"), k(c"artist:a"))
+        assert same(first_id(me, c"fresh"), k(c"old"))
+        let album = from_json(c"{\"items\":[{\"id\":\"new\",\"name\":\"New\",\"release_date\":\"2026-01-01\"}]}")
+        take_home(me, k(c"fresh"), album)
+        assert same(first_id(me, c"fresh"), k(c"old"))
+        take_home(me, k(c"fresh"), dict())
+        assert same(first_id(me, c"fresh"), k(c"album:new"))
+        assert same(first_id(me, c"more"), k(c"old"))
+    }
+}
+
+test "without a kept Home suggestions show as they come" {
+    provide { Rt } {
+        let me = an_app()
+        let _ = keep(me, c"home", dict())
+        take_home(me, k(c"singers"), from_json(c"{\"items\":[{\"id\":\"a\",\"name\":\"A\"},{\"id\":\"b\",\"name\":\"B\"}]}"))
+        take_home(me, k(c"fresh"), from_json(c"{\"items\":[{\"id\":\"new\",\"name\":\"New\"}]}"))
+        assert same(first_id(me, c"fresh"), k(c"album:new"))
+    }
+}
+
+test "a kept playlist stays one until the sidebar is whole" {
+    provide { Rt } {
+        let me = an_app()
+        put(my(me, c"home"), c"recent", rows_with(c"list:p"))
+        let plays = from_json(c"[{\"context\":{\"uri\":\"spotify:playlist:p\"},\"track\":{\"album\":{\"id\":\"b\",\"name\":\"B\"}}}]")
+        assert same(at(item(recent_rows(me, plays), 0), c"id"), k(c"list:p"))
+        keep_n(me, c"railWhole", 1)
+        assert same(at(item(recent_rows(me, plays), 0), c"id"), k(c"album:b"))
+    }
+}
+
+test "an answer from before a reload or another sign-in doesn't count" {
+    provide { Rt } {
+        let me = an_app()
+        let what = join(home_mark(me), k(c"more Some Artist"))
+        assert same(home_answer(me, what), k(c"more Some Artist"))
+        keep_n(me, c"homeRound", my_n(me, c"homeRound") + 1)
+        assert !home_answer(me, what).ok()
+    }
+}

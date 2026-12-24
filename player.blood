@@ -203,7 +203,7 @@ pub fn on_done(this: Obj, cmd: Sel, session: Obj, task: Obj, problem: Obj) needs
         return
     }
     if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"home ")) {
-        home_part(this, what, json)
+        home_part(this, what, json, code)
         return
     }
     if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"strip ")) {
@@ -564,6 +564,7 @@ pub fn on_tick(this: Obj, cmd: Sel, timer: Obj) needs { Rt } {
     tick_again(this)
     tick_covers(this)
     tick_shelves(this)
+    tick_home(this)
     tick_more(this)
     tick_missed(this)
     tick_sleep(this)
