@@ -510,7 +510,6 @@ fn like(me: Obj, track: Obj) needs { Rt } {
     let liked = my(me, c"liked")
     let where = place(liked, at(track, c"id"))
     if where < 0 { let _ = Rt.send_oi(liked, Rt.sel(c"insertObject:atIndex:"), track, 0) } else { let _ = mi(liked, c"removeObjectAtIndex:", where) }
-    learn_liked(me)
     save(c"liked", liked)
     say_briefly(me, join(if where < 0 { k(c"Added to Favourites: ") } else { k(c"Removed from Favourites: ") }, at(track, c"title")))
     if my_n(me, c"section") == 2 { show_section(me, 2) } else { reload(me) }

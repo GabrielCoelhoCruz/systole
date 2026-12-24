@@ -196,7 +196,6 @@ pub fn on_ready(this: Obj, cmd: Sel, note: Obj) needs { Rt } {
     let _ = keep(this, c"waiting", dict())
     let _ = keep(this, c"queue", copy_list(saved(c"queue")))
     let _ = keep(this, c"liked", copy_list(saved(c"liked")))
-    learn_liked(this)
     let _ = keep(this, c"heard", saved(c"heard"))
     let _ = keep(this, c"rowsSmall", my(this, c"queue"))
     let old = saved(c"index")
