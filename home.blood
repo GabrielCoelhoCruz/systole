@@ -269,9 +269,50 @@ fn fit_shelf(me: Obj, s: Obj) needs { Rt } {
     for i in 0..count(cards) { fit_card(me, item(cards, i)) }
     // Nothing more to show, nothing to press.
     let _ = mb(my(s, c"all"), c"setHidden:", count(my(s, c"rows")) <= cards_across(me) && !my(s, c"next").ok())
+    hang_shelf(me, s)
 }
 /// A scroller that the Mac always shows takes its room after the window opens.
-fn tick_shelves(me: Obj) needs { Rt } { if my_n(me, c"fitted") != shelf_width(me).to_i64() { fit_shelves(me) } }
+fn tick_shelves(me: Obj) needs { Rt } {
+    if my_n(me, c"fitted") != shelf_width(me).to_i64() { fit_shelves(me) }
+    hang_near(me)
+}
+@c_fn("systole_scrolled")
+pub fn on_scrolled(this: Obj, cmd: Sel, note: Obj) needs { Rt } { hang_near(this) }
+
+/// How far outside the page a shelf already gets its covers, so they are there when it scrolls in.
+const NEAR: f64 = 400.0
+
+/// Covers take most of the memory, so on Home only the shelves in or near sight hold theirs.
+fn hang_near(me: Obj) needs { Rt } {
+    if my_n(me, c"section") != 10 { return }
+    for name in shelf_names() { hang_shelf(me, my(me, name)) }
+}
+fn hang_shelf(me: Obj, s: Obj) needs { Rt } {
+    let near = s.raw == my(me, c"strip").raw || in_sight(me, s)
+    let cards = m(my(s, c"cards"), c"views")
+    // The cards past these are left out by the window's width.
+    let across = cards_across(me)
+    for i in 0..count(cards) {
+        let pic = my(item(cards, i), c"pic")
+        let on = near && i < across
+        if on != (my_n(pic, c"near") == 1) {
+            keep_n(pic, c"near", if on { 1 } else { 0 })
+            if on { cover(me, pic, my(item(cards, i), c"row")) } else {
+                // What still arrives for it goes to the store of covers only.
+                let _ = keep(pic, c"shows", nil())
+                hang(pic, nil())
+            }
+        }
+    }
+}
+fn in_sight(me: Obj, s: Obj) -> bool needs { Rt } {
+    let scroll = my(me, c"homePage")
+    let seen = mo(m(scroll, c"contentView"), c"valueForKey:", k(c"bounds"))
+    let box = mo(s, c"valueForKey:", k(c"frame"))
+    // The page counts upwards, the scroller downwards.
+    let top = part(mo(m(scroll, c"documentView"), c"valueForKey:", k(c"frame")), 3) - part(box, 1) - part(box, 3)
+    !gb(s, c"isHidden") && top + part(box, 3) > part(seen, 1) - NEAR && top < part(seen, 1) + part(seen, 3) + NEAR
+}
 fn fit_shelves(me: Obj) needs { Rt } {
     let _ = m(m(my(me, c"window"), c"contentView"), c"layoutSubtreeIfNeeded")
     for name in shelf_names() { fit_shelf(me, my(me, name)) }
@@ -319,7 +360,6 @@ fn card(me: Obj, s: Obj, row: Obj, i: i64) -> Obj needs { Rt } {
     // Entering and leaving, while the window is in front, over the part that shows.
     let area = Rt.send_area(m(cls(c"NSTrackingArea"), c"alloc"), Rt.sel(c"initWithRect:options:owner:userInfo:"), 0.0, 0.0, 0.0, 0.0, 545, me, info)
     let _ = mo(c, c"addTrackingArea:", m(area, c"autorelease"))
-    cover(me, art, row)
     c
 }
 /// Lights the card the pointer enters. True when the event was about a card.
