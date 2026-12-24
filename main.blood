@@ -75,11 +75,7 @@ pub fn on_act(this: Obj, cmd: Sel, sender: Obj) needs { Rt } {
     }
     if tag == 31 || tag == 32 {
         let songs = picked(this, sender)
-        if tag == 31 { like_all(this, songs) } else {
-            // Last first, so they play in the order they are in.
-            for i in 0..count(songs) { play_next(this, item(songs, count(songs) - 1 - i)) }
-            if count(songs) > 1 { say_briefly(this, join(k(c"Plays next: "), name_of(songs))) }
-        }
+        if tag == 31 { like_all(this, songs) } else { play_next(this, songs) }
     }
     if tag == 52 { show_lyrics(this, !lyrics_on(this)) }
     if tag == 53 { sleep_menu(this, sender) }

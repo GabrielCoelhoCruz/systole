@@ -117,3 +117,25 @@ test "only songs that follow each other move as one" {
     assert !side_by_side([4, 6])
     assert !side_by_side([])
 }
+
+test "stops that come close together add up" {
+    let stops: i64 = 0
+    for apart in [900000.0f64, 0.5, 20.0, 59.0] { stops = stops_in_a_row(stops, apart) }
+    assert stops == 4
+}
+
+test "a stop now and then starts the count again" {
+    let stops: i64 = 0
+    for _ in 0..10 { stops = stops_in_a_row(stops, 86400.0) }
+    assert stops == 1
+    assert stops_in_a_row(3, 60.0) == 1
+}
+
+test "a question is only asked again when nobody could answer it" {
+    assert unanswered(0)
+    assert unanswered(503)
+    assert !unanswered(200)
+    assert !unanswered(403)
+    // Too many questions has a wait of its own.
+    assert !unanswered(429)
+}

@@ -69,14 +69,18 @@ pub fn next_offset(offset: i64, step: i64, total: i64) -> i64 {
     if next >= total || next >= 1000 { -1 } else { next }
 }
 
+/// Whether a question got no real answer, so asking it later can help: the connection broke, which makes
+/// `code` 0, or the server is in trouble. A refusal is an answer.
+pub fn unanswered(code: i64) -> bool { code == 0 || code == 408 || code >= 500 }
+
 /// How a request ended: with what was asked for, with a no, or with neither.
 @derive(Copy, Eq) pub enum Ended { Answered, Refused, Failed }
 
-/// `code` is 0 when no whole answer came. `readable` is whether the answer is of the kind that was asked for.
+/// `readable` is whether the answer is of the kind that was asked for.
 pub fn how_it_ended(code: i64, readable: bool) -> Ended {
     if code >= 200 && code < 300 && readable { return .Answered }
-    // These say something about the moment, not about what was asked for.
-    if code < 400 || code >= 500 || code == 401 || code == 408 || code == 429 { .Failed } else { .Refused }
+    // A 401 or 429 is an answer, but about the token or the pace, not about what was asked for.
+    if unanswered(code) || code < 400 || code == 401 || code == 429 { .Failed } else { .Refused }
 }
 
 /// Seconds to wait before asking again after this many failures in a row.
@@ -102,3 +106,7 @@ pub fn side_by_side(spots: Vec<i64>) -> bool {
     for i in 1..spots.len() { if spots[i] != spots[i - 1] + 1 { return false } }
     true
 }
+
+/// How often Soloist has stopped in a row, now that it did again `apart` seconds after the last time.
+/// One that stops less than a minute later belongs to the same trouble.
+pub fn stops_in_a_row(before: i64, apart: f64) -> i64 { if apart < 60.0 { before + 1 } else { 1 } }

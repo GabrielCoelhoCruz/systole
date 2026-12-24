@@ -47,6 +47,14 @@ fn get_soloist(me: Obj) needs { Rt } {
     fetch(me, k(c"https://soloist-builds.spotifycdn.com/soloist_release_osx_arm64.tar.gz"), k(c"soloist"))
 }
 
+/// Whether this file is Soloist as Spotify signed it. Reads all of it, so it isn't asked at every launch.
+fn is_whole(path: Obj) -> bool needs { Rt } {
+    let check = words_of(c"--verify --strict")
+    let _ = mo(check, c"addObject:", k(c"-R=anchor apple generic and certificate leaf[subject.OU] = \"2FNC3A47ZF\""))
+    let _ = mo(check, c"addObject:", path)
+    run_tool(k(c"/usr/bin/codesign"), check, nil()) == 0
+}
+
 fn soloist_arrived(me: Obj, bytes: Obj, problem: Obj) needs { Rt } {
     let archive = join(support(), k(c"/soloist.tgz"))
     let fresh = join(support(), k(c"/fresh"))
@@ -56,10 +64,7 @@ fn soloist_arrived(me: Obj, bytes: Obj, problem: Obj) needs { Rt } {
     let unpack = words_of(c"-xzf")
     for part in [archive, k(c"-C"), fresh, k(c"soloist")] { let _ = mo(unpack, c"addObject:", part) }
     let found = join(fresh, k(c"/soloist"))
-    let check = words_of(c"--verify --strict")
-    let _ = mo(check, c"addObject:", k(c"-R=anchor apple generic and certificate leaf[subject.OU] = \"2FNC3A47ZF\""))
-    let _ = mo(check, c"addObject:", found)
-    let good = !problem.ok() && run_tool(k(c"/usr/bin/tar"), unpack, nil()) == 0 && run_tool(k(c"/usr/bin/codesign"), check, nil()) == 0
+    let good = !problem.ok() && run_tool(k(c"/usr/bin/tar"), unpack, nil()) == 0 && is_whole(found)
     let _ = moo(files(), c"removeItemAtPath:error:", archive, nil())
     if !good {
         let _ = moo(files(), c"removeItemAtPath:error:", fresh, nil())
@@ -95,13 +100,15 @@ fn use_key(me: Obj) needs { Rt } {
 
 fn stop_soloist(me: Obj) needs { Rt } {
     let task = my(me, c"soloist")
+    // Forgotten first: the timer goes on during the wait, and would take this for a failure.
+    let _ = keep(me, c"soloist", nil())
+    let _ = keep(me, c"wire", nil())
+    keep_n(me, c"linked", 0)
+    hold_song(me)
     if task.ok() && gb(task, c"isRunning") {
         let _ = m(task, c"terminate")
         let _ = m(task, c"waitUntilExit")
     }
-    let _ = keep(me, c"soloist", nil())
-    let _ = keep(me, c"wire", nil())
-    keep_n(me, c"linked", 0)
 }
 
 fn start_soloist(me: Obj) needs { Rt } {
@@ -122,7 +129,8 @@ fn start_soloist(me: Obj) needs { Rt } {
     let quiet = m(cls(c"NSFileHandle"), c"fileHandleWithNullDevice")
     let _ = mo(task, c"setStandardOutput:", quiet)
     let _ = mo(task, c"setStandardError:", quiet)
-    let _ = m(task, c"launch")
+    // With `launch`, a damaged file would take Systole down with it. This way it counts as one that stopped.
+    let _ = mo(task, c"launchAndReturnError:", nil())
 }
 
 fn loudness() -> f64 needs { Rt } {
@@ -225,6 +233,7 @@ fn soloist_says(me: Obj, json: Obj) needs { Rt } {
     if same(kind, k(c"playback_state")) || same(kind, k(c"playback_changed")) {
         let state = at(json, c"status")
         let idle = same(state, k(c"idle"))
+        keep_n(me, c"spIdle", if idle { 1 } else { 0 })
         keep_n(me, c"spPlaying", if same(state, k(c"playing")) || same(state, k(c"buffering")) { 1 } else { 0 })
         hold_position(me, at(json, c"position"))
         spotify_item(me, at(json, c"item"))
@@ -347,14 +356,12 @@ fn tick_spotify(me: Obj) needs { Rt } {
     let task = my(me, c"soloist")
     if !task.ok() { return }
     if !gb(task, c"isRunning") {
-        let _ = keep(me, c"wire", nil())
-        keep_n(me, c"linked", 0)
-        let tries = my_n(me, c"spTries") + 1
+        stop_soloist(me)
+        let tries = stops_in_a_row(my_n(me, c"spTries"), Rt.now() - number(my(me, c"spStopAt")))
         keep_n(me, c"spTries", tries)
-        if tries <= 3 { start_soloist(me) } else {
-            let _ = keep(me, c"soloist", nil())
-            status(me, k(c"Spotify's player keeps stopping. Choose Connect Spotify to try again."))
-        }
+        let _ = keep(me, c"spStopAt", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.now()))
+        if tries <= 3 { start_soloist(me) }
+        if !my(me, c"soloist").ok() { status(me, k(c"Spotify's player keeps stopping. Choose Connect Spotify to try again.")) }
         show_link(me)
         return
     }
@@ -394,12 +401,25 @@ fn token_place() -> Obj needs { Rt } {
     put(q, c"acct", k(c"refresh"))
     q
 }
-fn store_token(token: Obj) needs { Rt } {
-    let _ = Rt.keychain_delete(token_place())
-    if !token.ok() { return }
-    let q = token_place()
-    put(q, c"v_Data", mi(token, c"dataUsingEncoding:", 4))
-    let _ = Rt.keychain_add(q, 0)
+/// Keeps the sign-in for the next launch, or forgets it when there is none.
+fn store_token(me: Obj, token: Obj) needs { Rt } {
+    let answer: i32 = 0
+    if token.ok() {
+        // The old one is changed in place, so stopping halfway never leaves nothing.
+        let fresh = dict()
+        put(fresh, c"v_Data", mi(token, c"dataUsingEncoding:", 4))
+        answer = Rt.keychain_update(token_place(), fresh)
+        // -25300 says there was none to change.
+        if answer == -25300 {
+            let _ = mo(fresh, c"addEntriesFromDictionary:", token_place())
+            answer = Rt.keychain_add(fresh, 0)
+        }
+    } else { let _ = Rt.keychain_delete(token_place()) }
+    let unsaved: i64 = if answer == 0 { 0 } else { 1 }
+    if unsaved != my_n(me, c"unsaved") {
+        keep_n(me, c"unsaved", unsaved)
+        status(me, k(c""))
+    }
 }
 fn stored_token() -> Obj needs { Rt } {
     let q = token_place()
@@ -505,7 +525,7 @@ fn tick_login(me: Obj) needs { Rt } {
         if same(m(item(asks, i), c"name"), k(c"state")) { state = m(item(asks, i), c"value") }
     }
     let ours = right && same(state, my(me, c"loginState"))
-    let page = if ours && code.ok() { k(c"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n<title>Systole</title><body style='font:20px system-ui;padding:3em'>Systole is connected. You can close this tab.") } else { k(c"HTTP/1.1 400 Bad Request\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\nSystole was not connected.") }
+    let page = if ours && code.ok() { k(c"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n<title>Systole</title><body style='font:20px system-ui;padding:3em'>Spotify said yes. Go back to Systole to see it finish signing in. You can close this tab.") } else { k(c"HTTP/1.1 400 Bad Request\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\nSystole was not connected.") }
     let reply = mi(page, c"dataUsingEncoding:", 4)
     let _ = Rt.sendto(fd, m(reply, c"bytes").raw, gi(reply, c"length").to_u64(), 0)
     if !ours { return }
@@ -534,21 +554,36 @@ fn token_arrived(me: Obj, json: Obj) needs { Rt } {
     keep_n(me, c"tokenAsked", 0)
     let token = at(json, c"access_token")
     if !text_of(token) {
+        let waited = my(me, c"later")
         let _ = keep(me, c"later", list())
-        if same(at(json, c"error"), k(c"invalid_grant")) {
-            store_token(nil())
+        let out = same(at(json, c"error"), k(c"invalid_grant"))
+        if out {
+            store_token(me, nil())
             let _ = keep(me, c"refresh", nil())
-            status(me, k(c"Spotify signed Systole out. Choose Connect Spotify to sign in again."))
-        } else {
-            status(me, k(c"Spotify didn't answer the sign-in."))
-            // A search or a next page that waited for it goes without an answer too.
-            if my_n(me, c"section") == 4 { let _ = keep(me, c"spotNote", excuse(nil(), 0)) }
-            if my(me, c"wantMore").ok() { put_off(my(me, c"openNext")) }
         }
+        let lost = false
+        for i in 0..count(waited) { if never_sent(me, at(item(waited, i), c"what")) { lost = true } }
+        // Taking a change back can ask for a list, which fails the same way and mustn't hide that the change was lost.
+        if lost { keep_n(me, c"lostChange", 1) }
+        let words = if my_n(me, c"lostChange") == 1 {
+            if out { k(c"Spotify signed Systole out before your last change was made. Choose Connect Spotify to sign in again.") } else { k(c"Spotify didn't answer the sign-in, so your last change wasn't made.") }
+        } else if out { k(c"Spotify signed Systole out. Choose Connect Spotify to sign in again.") } else { k(c"Spotify didn't answer the sign-in.") }
+        // A search or a next page that waited for the token goes without an answer too.
+        let searched = false
+        for i in 0..count(waited) {
+            let what = at(item(waited, i), c"what")
+            if my_n(me, c"section") == 4 && same(what, join(k(c"spot "), my(me, c"wantLarge"))) { searched = true }
+            // Signed out, asking again has no use.
+            if !out && same(what, my(me, c"wantMore")) { put_off(my(me, c"openNext")) }
+        }
+        // Other results can still come, and say this again instead of "Nothing found."
+        if searched { let _ = keep(me, c"spotNote", words) }
+        if lost && !out && !searched { say_briefly(me, words) } else { status(me, words) }
         show_link(me)
         return
     }
     let _ = keep(me, c"token", token)
+    keep_n(me, c"lostChange", 0)
     // An older sign-in allowed less than Systole can do now.
     let allowed = at(json, c"scope")
     keep_n(me, c"narrow", if text_of(allowed) && !Rt.get_bo(allowed, Rt.sel(c"containsString:"), k(c"user-modify-playback-state")) { 1 } else { 0 })
@@ -558,7 +593,7 @@ fn token_arrived(me: Obj, json: Obj) needs { Rt } {
         // Signing in again also counts: it may have allowed more than before.
         let first = !my(me, c"refresh").ok() || my_n(me, c"signing") == 1
         keep_n(me, c"signing", 0)
-        store_token(at(json, c"refresh_token"))
+        store_token(me, at(json, c"refresh_token"))
         let _ = keep(me, c"refresh", at(json, c"refresh_token"))
         if first {
             status(me, k(c""))
@@ -580,7 +615,11 @@ fn token_arrived(me: Obj, json: Obj) needs { Rt } {
 fn api(me: Obj, path: Obj, what: Obj) needs { Rt } { ask_spotify(me, k(c"GET"), path, nil(), what) }
 
 fn ask_spotify(me: Obj, how: Obj, path: Obj, body: Obj, what: Obj) needs { Rt } {
-    if is_demo() || !my(me, c"refresh").ok() { return }
+    if is_demo() { return }
+    if !my(me, c"refresh").ok() {
+        let _ = never_sent(me, what)
+        return
+    }
     // Songs, covers and lyrics from elsewhere are asked for again too, and the token is for Spotify only.
     let api_home = site(c"spotifyApi", c"https://api.spotify.com/v1")
     if !Rt.get_bo(path, Rt.sel(c"hasPrefix:"), k(c"/")) && !Rt.get_bo(path, Rt.sel(c"hasPrefix:"), join(api_home, k(c"/"))) {
@@ -641,6 +680,60 @@ fn tick_again(me: Obj) needs { Rt } {
     let first = m(m(item(all, 0), c"retain"), c"autorelease")
     let _ = mi(all, c"removeObjectAtIndex:", 0)
     api(me, at(first, c"path"), at(first, c"what"))
+}
+
+// ---- What the window opens with: the sidebar, likes and Home. No answer means asking again later.
+
+/// Seconds between one round of asking and the next.
+const PAUSE: f64 = 15.0
+
+/// Puts a question aside for the next round, unless nobody needs it any more. False when it isn't one the window opens with.
+fn miss(me: Obj, what: Obj, path: Obj) -> bool needs { Rt } {
+    let rail = Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"rail "))
+    if !rail && !same(what, k(c"saved")) && !same(what, k(c"me")) && !Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"home ")) { return false }
+    // A newer reload of the sidebar took over from this one.
+    if rail && !same(what, my(me, c"wantRail")) { return true }
+    if !my(me, c"missed").ok() { let _ = keep(me, c"missed", dict()) }
+    let missed = my(me, c"missed")
+    if gi(missed, c"count") == 0 { let _ = keep(me, c"missedAt", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.now())) }
+    let d = dict()
+    put(d, c"what", what)
+    put(d, c"path", path)
+    // The sidebar starts over as a whole, so one entry is enough whichever page it was.
+    let _ = moo(missed, c"setObject:forKey:", d, if rail { k(c"rail") } else { join(join(what, k(c" ")), path) })
+    true
+}
+/// The token didn't come, so what waited for it is put aside too. True when there is nothing to tell:
+/// only Systole's own asking again was waiting.
+fn miss_waiting(me: Obj) -> bool needs { Rt } {
+    let later = my(me, c"later")
+    let others = list()
+    for i in 0..count(later) {
+        let one = item(later, i)
+        if !miss(me, at(one, c"what"), at(one, c"path")) { let _ = mo(others, c"addObject:", one) }
+    }
+    let quiet = my_n(me, c"quietly") == 1 && count(others) == 0
+    let _ = keep(me, c"later", others)
+    if quiet { keep_n(me, c"tokenAsked", 0) }
+    quiet
+}
+/// A fresh start of the sidebar, the likes or Home makes older questions about it pointless.
+fn forget_missed(me: Obj, start: std.ffi.CStr) needs { Rt } {
+    let names = m(my(me, c"missed"), c"allKeys")
+    for i in 0..count(names) {
+        if Rt.get_bo(item(names, i), Rt.sel(c"hasPrefix:"), k(start)) { let _ = mo(my(me, c"missed"), c"removeObjectForKey:", item(names, i)) }
+    }
+}
+fn tick_missed(me: Obj) needs { Rt } {
+    let all = m(my(me, c"missed"), c"allValues")
+    if count(all) == 0 || Rt.now() - number(my(me, c"missedAt")) < PAUSE { return }
+    // Each leaves the list while it is asked, so a slow network never has the same question twice.
+    let _ = keep(me, c"missed", dict())
+    for i in 0..count(all) {
+        let what = at(item(all, i), c"what")
+        if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"rail ")) { load_rail(me) } else { api(me, at(item(all, i), c"path"), what) }
+    }
+    keep_n(me, c"quietly", my_n(me, c"tokenAsked"))
 }
 
 /// Songs out of a search, the likes or a playlist; each has its song one level deeper.
@@ -726,7 +819,7 @@ fn spotify_page(me: Obj, what: Obj, json: Obj, code: i64) needs { Rt } {
     let ended = how_it_ended(code, json.ok())
     if ended == Ended.Failed {
         // What came before stays. Opening the page again asks again.
-        status(me, if count(rows) > 0 { k(c"Spotify didn't answer, so the rest of this list is missing. Open it again in a moment.") } else { excuse(json, code) })
+        note(me, if count(rows) > 0 { k(c"Spotify didn't answer, so the rest of this list is missing. Open it again in a moment.") } else { excuse(json, code) })
         return
     }
     let section = my_n(me, c"section")
@@ -757,6 +850,7 @@ fn spotify_page(me: Obj, what: Obj, json: Obj, code: i64) needs { Rt } {
 fn load_rail(me: Obj) needs { Rt } {
     // The old list stays on screen until the new one is whole.
     let _ = keep(me, c"railNew", list())
+    forget_missed(me, c"rail")
     if !my(me, c"rowsLists").ok() { let _ = keep(me, c"rowsLists", my(me, c"railNew")) }
     // Two reloads can be under way at once. Only the newest one's answers count, whichever come first.
     let n = my_n(me, c"asked") + 1
@@ -778,7 +872,8 @@ fn rail_page(me: Obj, what: Obj, json: Obj) needs { Rt } {
 
 fn show_link(me: Obj) needs { Rt } {
     let running = my(me, c"soloist").ok()
-    let words = if !running && !my(me, c"refresh").ok() { k(c"Connect Spotify…") } else if running && my_n(me, c"linked") == 0 { k(c"Pair with Spotify…") } else { k(c"Spotify ready") }
+    // With a key but no Soloist, there is something to choose here even when the lists work.
+    let words = if !running && (!my(me, c"refresh").ok() || saved(c"soloistKey").ok()) { k(c"Connect Spotify…") } else if running && my_n(me, c"linked") == 0 { k(c"Pair with Spotify…") } else { k(c"Spotify ready") }
     let _ = mo(my(me, c"link"), c"setTitle:", join(k(c"  "), words))
 }
 
@@ -814,12 +909,13 @@ fn connect_dialog(me: Obj) needs { Rt } {
     keep_n(me, c"spTries", 0)
     if gi(typed_key, c"length") > 0 { let _ = keep(me, c"key", typed_key) }
     if my(me, c"key").ok() || saved(c"soloistKey").ok() {
-        if !exists(soloist()) { get_soloist(me) } else if my(me, c"key").ok() || !my(me, c"soloist").ok() { use_key(me) }
+        let start = my(me, c"key").ok() || !my(me, c"soloist").ok()
+        if !exists(soloist()) || (start && !is_whole(soloist())) { get_soloist(me) } else if start { use_key(me) }
     }
     let changed = !same(typed_client, saved(c"spotifyClient"))
     if gi(typed_client, c"length") > 0 && (changed || !my(me, c"refresh").ok()) {
         save(c"spotifyClient", typed_client)
-        store_token(nil())
+        store_token(me, nil())
         let _ = keep(me, c"refresh", nil())
         let _ = keep(me, c"token", nil())
         sign_in(me)

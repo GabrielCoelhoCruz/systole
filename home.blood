@@ -65,6 +65,7 @@ fn load_home(me: Obj) needs { Rt } {
     if last.ok() && Rt.now() - number(last) < 600.0 { return }
     let _ = keep(me, c"homeAt", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.now()))
     let _ = keep(me, c"home", dict())
+    forget_missed(me, c"home ")
     api(me, k(c"/me/player/recently-played?limit=50"), k(c"home recent"))
     api(me, k(c"/me/top/tracks?limit=50&time_range=short_term"), k(c"home tops"))
     api(me, k(c"/me/top/artists?limit=20&time_range=short_term"), k(c"home singers"))
@@ -444,7 +445,7 @@ fn more_arrived(me: Obj, json: Obj, code: i64) needs { Rt } {
     if ended == Ended.Failed {
         // `wantMore` stays, or the next row to be drawn would ask at once.
         put_off(my(me, c"openNext"))
-        status(me, k(c"Spotify didn't answer. Systole will ask for the rest again soon."))
+        note(me, k(c"Spotify didn't answer. Systole will ask for the rest again soon."))
         return
     }
     let _ = keep(me, c"wantMore", nil())

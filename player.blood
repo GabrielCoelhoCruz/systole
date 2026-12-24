@@ -92,7 +92,7 @@ priv fn show_found(me: Obj, small: bool) needs { Rt } {
     let _ = mo(rows, c"addObjectsFromArray:", copy_list(my(me, if small { c"openSmall" } else { c"openLarge" })))
     let _ = keep(me, if small { c"rowsSmall" } else { c"rowsLarge" }, rows)
     // Without Spotify's part the results aren't whole, even when others have some.
-    if !small { status(me, if my(me, c"spotNote").ok() { my(me, c"spotNote") } else if count(rows) > 0 { k(c"") } else if my_n(me, c"openFailed") == 1 { k(c"The catalogue didn't answer. Your own music still plays.") } else { k(c"Nothing found.") }) }
+    if !small && my(me, c"spotNote").ok() { note(me, my(me, c"spotNote")) } else if !small { status(me, if count(rows) > 0 { k(c"") } else if my_n(me, c"openFailed") == 1 { k(c"The catalogue didn't answer. Your own music still plays.") } else { k(c"Nothing found.") }) }
     reload(me)
 }
 
@@ -141,6 +141,7 @@ pub fn on_done(this: Obj, cmd: Sel, session: Obj, task: Obj, problem: Obj) needs
     if !bytes.ok() { return }
     if asked_too_fast(this, task, what) { return }
     let answer = m(task, c"response")
+    // Half an answer is no answer.
     let code = if !problem.ok() && is_a(answer, c"NSHTTPURLResponse") { gi(answer, c"statusCode") } else { 0 }
     if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"art ")) {
         let address = mi(what, c"substringFromIndex:", 4)
@@ -153,10 +154,14 @@ pub fn on_done(this: Obj, cmd: Sel, session: Obj, task: Obj, problem: Obj) needs
         return
     }
     let json = Rt.send_oio(cls(c"NSJSONSerialization"), Rt.sel(c"JSONObjectWithData:options:error:"), bytes, 0, nil())
+    let lost = unanswered(code)
     if same(what, k(c"token")) {
-        token_arrived(this, json)
+        let quiet = lost && miss_waiting(this)
+        keep_n(this, c"quietly", 0)
+        if !quiet { token_arrived(this, json) }
         return
     }
+    if lost && miss(this, what, m(m(m(task, c"originalRequest"), c"URL"), c"absoluteString")) { json = nil() }
     if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"rail ")) {
         rail_page(this, what, json)
         return
@@ -183,7 +188,7 @@ pub fn on_done(this: Obj, cmd: Sel, session: Obj, task: Obj, problem: Obj) needs
         return
     }
     if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"did ")) {
-        did(this, what, json, gi(m(task, c"response"), c"statusCode"))
+        did(this, what, json, code)
         return
     }
     if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"words ")) {
@@ -345,6 +350,8 @@ fn start(me: Obj) needs { Rt } {
     if !track.ok() { return }
     save(c"queue", my(me, c"queue"))
     save(c"index", num(my_n(me, c"index")))
+    // A song picked while Soloist is away starts at its beginning, not where the last one was.
+    if my(me, c"goOnAt").ok() { let _ = keep(me, c"goOnAt", if is_spotify(track) { num(0) } else { nil() }) }
     if is_spotify(track) {
         play_spotify(me, track)
         show_track(me)
@@ -367,7 +374,10 @@ fn toggle(me: Obj) needs { Rt } {
     let player = my(me, c"player")
     if !current(me).ok() { choose(me, my(me, c"rowsLarge"), 0) } else if is_spotify(current(me)) {
         // With nothing loaded yet, as after a restart, the song has to be asked for by name.
-        if my_n(me, c"spPlaying") == 1 { say(me, c"pause") } else if my(me, c"spUri").ok() && spotify_position(me) > 0.0 { say(me, c"play") } else { start(me) }
+        if my_n(me, c"spPlaying") == 1 { say(me, c"pause") } else if my(me, c"spUri").ok() && spotify_position(me) > 0.0 { say(me, c"play") } else if my_n(me, c"follow") == 1 {
+            // Another app's queue: `start` would save it over Systole's own. One that has ended needs its song named.
+            tell(me, c"play", c"uri", if my_n(me, c"spIdle") == 1 { at(current(me), c"id") } else { nil() })
+        } else { start(me) }
     } else if !m(player, c"currentItem").ok() { start(me) } else if gi(player, c"timeControlStatus") == 0 { let _ = m(player, c"play") } else { let _ = m(player, c"pause") }
     refresh(me)
 }
@@ -492,14 +502,18 @@ fn like(me: Obj, track: Obj) needs { Rt } {
     refresh(me)
 }
 
-fn play_next(me: Obj, track: Obj) needs { Rt } {
-    if !track.ok() || opens(track) { return }
+fn play_next(me: Obj, songs: Obj) needs { Rt } {
+    if count(songs) == 0 { return }
+    if my_n(me, c"follow") == 1 {
+        queue_there(me, songs)
+        return
+    }
     let queue = my(me, c"queue")
     let spot = if count(queue) == 0 { 0 } else { my_n(me, c"index") + 1 }
-    let _ = Rt.send_oi(queue, Rt.sel(c"insertObject:atIndex:"), track, spot)
+    for i in 0..count(songs) { let _ = Rt.send_oi(queue, Rt.sel(c"insertObject:atIndex:"), item(songs, i), spot + i) }
     save(c"queue", queue)
     if my_n(me, c"section") == 3 { show_section(me, 3) } else { reload(me) }
-    say_briefly(me, join(k(c"Plays next: "), at(track, c"title")))
+    say_briefly(me, join(k(c"Plays next: "), name_of(songs)))
 }
 
 @c_fn("systole_ended")
@@ -536,12 +550,13 @@ pub fn on_tick(this: Obj, cmd: Sel, timer: Obj) needs { Rt } {
     tick_again(this)
     tick_covers(this)
     tick_more(this)
+    tick_missed(this)
     tick_sleep(this)
     note_heard(this)
     want_lyrics(this)
     show_words(this)
     let brief = my_n(this, c"brief")
-    if brief == 1 { status(this, k(c"")) } else if brief > 1 { keep_n(this, c"brief", brief - 1) }
+    if brief == 1 { status(this, my(this, c"nextNote")) } else if brief > 1 { keep_n(this, c"brief", brief - 1) }
     let playing = m(my(this, c"player"), c"currentItem")
     if playing.ok() && gi(playing, c"status") == 2 {
         // A song that can't play gives way to the next one, three times at most.
