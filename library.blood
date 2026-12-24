@@ -522,9 +522,29 @@ fn queue_there(me: Obj, songs: Obj) needs { Rt } {
     }
     let fit = list()
     for i in 0..count(songs) { if Rt.get_bo(at(item(songs, i), c"id"), Rt.sel(c"hasPrefix:"), k(c"spotify:track:")) { let _ = mo(fit, c"addObject:", item(songs, i)) } }
-    for i in 0..count(fit) { tell_then(me, c"add_to_queue", c"uri", at(item(fit, i), c"id"), my(me, c"queued")) }
+    if count(fit) == 0 {
+        say_briefly(me, k(c"Only songs from Spotify can go in Spotify's queue."))
+        return
+    }
+    // Said once Soloist has taken them all, since it can stop before it does.
     let added = join(k(c"Added to Spotify's queue: "), name_of(fit))
-    say_briefly(me, if count(fit) == 0 { k(c"Only songs from Spotify can go in Spotify's queue.") } else if count(fit) < count(songs) { join(added, k(c". It takes only songs from Spotify.")) } else { added })
+    let _ = keep(me, c"added", if count(fit) < count(songs) { join(added, k(c". It takes only songs from Spotify.")) } else { added })
+    keep_n(me, c"adding", my_n(me, c"adding") + count(fit))
+    let _ = keep(me, c"addBy", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.now() + 5.0))
+    for i in 0..count(fit) { tell(me, c"add_to_queue", c"uri", at(item(fit, i), c"id")) }
+}
+/// Soloist took one of the songs meant for another app's queue.
+fn added_one(me: Obj) needs { Rt } {
+    let left = my_n(me, c"adding") - 1
+    if left < 0 { return }
+    keep_n(me, c"adding", left)
+    if left == 0 { say_briefly(me, my(me, c"added")) }
+}
+/// Soloist stopped, or didn't answer in time.
+fn not_added(me: Obj) needs { Rt } {
+    if my_n(me, c"adding") == 0 { return }
+    keep_n(me, c"adding", 0)
+    say_briefly(me, k(c"Couldn't add to Spotify's queue. Try again in a moment."))
 }
 fn queue_last(me: Obj, songs: Obj) needs { Rt } {
     if count(songs) == 0 { return }
