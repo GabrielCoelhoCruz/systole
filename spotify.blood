@@ -594,6 +594,7 @@ fn token_arrived(me: Obj, json: Obj, signing: bool) needs { Rt } {
         if out {
             store_token(me, nil())
             let _ = keep(me, c"refresh", nil())
+            forget_lists(me)
         }
         let lost = false
         for i in 0..count(waited) { if never_sent(me, at(item(waited, i), c"what")) { lost = true } }
@@ -609,6 +610,7 @@ fn token_arrived(me: Obj, json: Obj, signing: bool) needs { Rt } {
             if my_n(me, c"section") == 4 && same(what, join(k(c"spot "), my(me, c"wantLarge"))) { searched = true }
             // Signed out, asking again has no use.
             if !out && same(what, my(me, c"wantMore")) { put_off(my(me, c"openNext")) }
+            if !out { put_off_list(me, what) }
         }
         // Other results can still come, and say this again instead of "Nothing found."
         if searched { let _ = keep(me, c"spotNote", words) }
@@ -702,6 +704,8 @@ fn asked_too_fast(me: Obj, task: Obj, what: Obj) -> bool needs { Rt } {
         // A next page is asked for by itself, but not before Spotify allows it.
         let next = my(me, c"openNext")
         if next.ok() && same(what, my(me, c"wantMore")) { let _ = keep(next, c"askAt", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.now() + seconds)) }
+        let one = waiting_list(me, what)
+        if one.ok() { let _ = keep(one, c"askAt", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.now() + seconds)) }
         say_briefly(me, k(c"Spotify is limiting requests for a while. Playing still works."))
         return false
     }
@@ -729,13 +733,20 @@ const PAUSE: f64 = 15.0
 
 /// Puts a question aside for the next round, unless nobody needs it any more. False when it isn't one the window opens with.
 fn miss(me: Obj, what: Obj, path: Obj) -> bool needs { Rt } {
+    // A kept list asks again by itself. Only the one on screen has something to tell.
+    let one = waiting_list(me, what)
+    if one.ok() {
+        if is_open(me, one) { return false }
+        put_off_list(me, what)
+        return true
+    }
     let rail = Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"rail "))
     if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"has ")) {
         // Asked for a page or the playing song, it is of no use once that has gone. After a failed change it always is.
         let words = mo(what, c"componentsSeparatedByString:", k(c" "))
         let uri = item(words, 1)
         if count(words) < 3 && !same(uri, page_uri(me)) && !same(uri, at(current(me), c"id")) { return true }
-    } else if !rail && !same(what, k(c"saved")) && !same(what, k(c"me")) && !Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"home ")) { return false }
+    } else if !rail && !same(what, k(c"me")) && !Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"home ")) { return false }
     // A newer reload of the sidebar took over from this one.
     if rail && !same(what, my(me, c"wantRail")) { return true }
     if !my(me, c"missed").ok() { let _ = keep(me, c"missed", dict()) }
@@ -833,20 +844,23 @@ fn spotify_lists(rows: Obj) -> Obj needs { Rt } {
     out
 }
 
-/// Asks for a Spotify section's first page; the rest follow by themselves.
+/// Asks for a Spotify section's first page; the rest follow by themselves. Lists of songs are kept, in `lists.blood`.
 fn spotify_section(me: Obj, section: i64) needs { Rt } {
     if !my(me, c"refresh").ok() {
         status(me, k(c"Choose Connect Spotify to see this."))
+        return
+    }
+    if list_path(me).ok() {
+        list_open(me)
         return
     }
     status(me, k(c"Loading…"))
     let n = my_n(me, c"asked") + 1
     keep_n(me, c"asked", n)
     let what = keep(me, c"wantPage", join(k(c"page "), m(num(n), c"stringValue")))
-    let path = if section == 5 { k(c"/me/tracks?limit=50") } else if section == 6 { k(c"/me/playlists?limit=50") } else if section == 12 { k(c"/me/shows?limit=50") } else if section == 13 { join(join(k(c"/shows/"), my(me, c"openList")), k(c"/episodes?limit=50")) } else if section == 8 { join(join(k(c"/albums/"), my(me, c"openList")), k(c"/tracks?limit=50")) } else if section == 9 { songs_by(my(me, c"openTitle")) } else if section == 14 { top_path(me, c"tracks") } else { join(join(k(c"/playlists/"), my(me, c"openList")), k(c"/items?limit=50")) }
+    let path = if section == 6 { k(c"/me/playlists?limit=50") } else if section == 12 { k(c"/me/shows?limit=50") } else if section == 13 { join(join(k(c"/shows/"), my(me, c"openList")), k(c"/episodes?limit=50")) } else if section == 9 { songs_by(my(me, c"openTitle")) } else { top_path(me, c"tracks") }
     if section == 12 { api(me, k(c"/me/episodes?limit=50"), join(k(c"strip "), what)) }
     if section == 14 { api(me, top_path(me, c"artists"), join(k(c"strip "), what)) }
-    if section == 7 { api(me, about_path(my(me, c"openList")), join(k(c"about "), my(me, c"openList"))) }
     if section == 9 {
         let albums = join(join(k(c"/artists/"), my(me, c"openList")), k(c"/albums?include_groups=album,single,compilation&limit=10"))
         let _ = keep(my(me, c"strip"), c"next", pages(albums))
@@ -874,22 +888,11 @@ fn spotify_page(me: Obj, what: Obj, json: Obj, code: i64) needs { Rt } {
     let part = if section == 9 { at(json, c"tracks") } else { json }
     let more = if section == 6 { spotify_lists(at(part, c"items")) } else if section == 12 { show_rows(at(part, c"items")) } else if section == 13 { episode_rows(at(part, c"items"), my(me, c"openTitle")) } else { spotify_tracks(at(part, c"items"), number(at(part, c"offset")).to_i64()) }
     if section == 9 { more = by_artist(more, my(me, c"openTitle")) }
-    if section == 8 {
-        // An album's songs come without the album they are on.
-        for i in 0..count(more) {
-            put(item(more, i), c"art", my(me, c"openArt"))
-            put(item(more, i), c"albumId", my(me, c"openList"))
-            put(item(more, i), c"albumName", my(me, c"openTitle"))
-        }
-    }
     // A podcast's own episodes come without the podcast.
     if section == 13 { for i in 0..count(more) { put(item(more, i), c"showId", my(me, c"openList")) } }
     let _ = mo(rows, c"addObjectsFromArray:", more)
     keep_n(me, c"loaded", if text_of(at(part, c"next")) || ended == Ended.Refused { 0 } else { 1 })
-    let no_list = if ended == Ended.Refused { code == 403 || code == 404 } else { !is_a(at(json, c"items"), c"NSArray") }
-    let closed = section == 7 && count(rows) == 0 && no_list
-    keep_n(me, c"closed", if closed { 1 } else { 0 })
-    status(me, if closed { k(c"Spotify doesn't share this playlist's songs with other apps. Play still plays all of it.") } else if ended == Ended.Refused { excuse(json, code) } else if count(rows) == 0 { k(c"Nothing here yet.") } else { k(c"") })
+    status(me, if ended == Ended.Refused { excuse(json, code) } else if count(rows) == 0 { k(c"Nothing here yet.") } else { k(c"") })
     tidy(me)
     // Search goes on long after an artist's own songs run out, so it stops after five pages.
     let enough = section == 14 || section == 9 && number(at(part, c"offset")) >= 40.0
@@ -974,6 +977,7 @@ fn connect_dialog(me: Obj) needs { Rt } {
         store_token(me, nil())
         let _ = keep(me, c"refresh", nil())
         let _ = keep(me, c"token", nil())
+        forget_lists(me)
         sign_in(me)
     }
     show_link(me)

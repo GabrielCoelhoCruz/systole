@@ -160,7 +160,7 @@ fn move_songs(me: Obj, rows: Vec<i64>, to: i64) needs { Rt } {
     let body = json_of(c"range_start", num(start))
     put(body, c"insert_before", num(before))
     put(body, c"range_length", num(n))
-    change(me, c"PUT", join(join(k(c"/playlists/"), my(me, c"openList")), k(c"/items")), body, k(c"order"))
+    change(me, c"PUT", join(join(k(c"/playlists/"), my(me, c"openList")), k(c"/items")), body, join(k(c"order "), my(me, c"openList")))
     let _ = mo(all, c"removeObjectsInArray:", songs)
     for i in 0..count(all) { put(item(all, i), c"spot", num(moved(number(at(item(all, i), c"spot")).to_i64(), start, n, before))) }
     let first = if to > rows[0] { to - n } else { to }
@@ -168,6 +168,7 @@ fn move_songs(me: Obj, rows: Vec<i64>, to: i64) needs { Rt } {
         put(item(songs, i), c"spot", num(moved(start + i, start, n, before)))
         let _ = Rt.send_oi(all, Rt.sel(c"insertObject:atIndex:"), item(songs, i), first + i)
     }
+    list_edited(me)
     let _ = mo(my(me, c"tableLarge"), c"deselectAll:", nil())
     tidy(me)
 }
@@ -182,7 +183,7 @@ fn plain(text: Obj) -> Obj needs { Rt } {
     }
     out
 }
-fn about_path(id: Obj) -> Obj needs { Rt } { join(join(k(c"/playlists/"), id), k(c"?fields=id,name,description,public,collaborative,images,owner(id)")) }
+fn about_path(id: Obj) -> Obj needs { Rt } { join(join(k(c"/playlists/"), id), k(c"?fields=id,name,description,public,collaborative,images,owner(id),snapshot_id")) }
 
 /// What the owner wrote about it. With nothing written, Spotify can send the word "null".
 fn words_about(json: Obj) -> Obj needs { Rt } {
@@ -193,7 +194,9 @@ fn words_about(json: Obj) -> Obj needs { Rt } {
 /// a playlist private it says yes and leaves it as it was, so Systole doesn't offer that.
 fn is_shared(json: Obj) -> bool needs { Rt } { number(at(json, c"collaborative")) > 0.0 }
 
-fn about_arrived(me: Obj, id: Obj, json: Obj) needs { Rt } {
+fn about_arrived(me: Obj, about: Obj, json: Obj) needs { Rt } {
+    learn_mark(me, about, at(json, c"snapshot_id"))
+    let id = item(mo(about, c"componentsSeparatedByString:", k(c" ")), 0)
     if my_n(me, c"section") != 7 || !same(id, my(me, c"openList")) || !text_of(at(json, c"name")) { return }
     let _ = keep(me, c"openTitle", at(json, c"name"))
     let art = small_art(at(json, c"images"))

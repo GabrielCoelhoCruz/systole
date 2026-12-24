@@ -1357,7 +1357,9 @@ fn return_from_search(me: Obj) needs { Rt } {
     let rows = my(me, c"beforeRows")
     let _ = keep(me, c"wantLarge", nil())
     go_to(me, my(me, c"beforeOpen"))
-    if count(rows) == 0 || section == 9 || section == 10 || section == 14 {
+    // Signed out meanwhile, a Spotify page has only that to say.
+    let out = section >= 5 && !my(me, c"refresh").ok()
+    if count(rows) == 0 || section == 9 || section == 10 || section == 14 || out {
         show_section(me, section)
         return
     }
@@ -1365,6 +1367,8 @@ fn return_from_search(me: Obj) needs { Rt } {
     keep_n(my(me, c"tableLarge"), c"cursor", 0)
     let _ = keep(me, c"rowsAll", rows)
     status(me, k(c""))
+    // It may have been loading still, and it can have changed since.
+    if list_path(me).ok() { list_open(me) }
     tidy(me)
     let y = part(my(me, c"beforeSpot"), 1)
     let _ = m(my(me, c"tableLarge"), c"layoutSubtreeIfNeeded")
