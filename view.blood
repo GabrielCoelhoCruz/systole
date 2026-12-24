@@ -368,7 +368,6 @@ pub fn on_count(this: Obj, cmd: Sel, table: Obj) -> i64 needs { Rt } { count(row
 
 @c_fn("systole_cell")
 pub fn on_cell(this: Obj, cmd: Sel, table: Obj, column: Obj, row: i64) -> Obj needs { Rt } {
-    let track = item(rows_of(this, table), row)
     let cell = moo(table, c"makeViewWithIdentifier:owner:", k(c"song"), nil())
     let slim = is_table(this, table, c"tableLists")
     if !cell.ok() {
@@ -404,20 +403,37 @@ pub fn on_cell(this: Obj, cmd: Sel, table: Obj, column: Obj, row: i64) -> Obj ne
         let _ = Rt.send_pri(time, Rt.sel(c"setContentCompressionResistancePriority:forOrientation:"), 900.0, 0)
         add(cell, time)
     }
-    let playing = same(at(track, c"id"), at(current(this), c"id")) && !is_table(this, table, c"tableNext")
-    keep_n(cell, c"playing", if playing { 1 } else { 0 })
-    write(my(cell, c"title"), at(track, c"title"))
-    let _ = mo(my(cell, c"title"), c"setTextColor:", if playing { red() } else { foam() })
-    write(my(cell, c"artist"), by_line(this, track))
-    let _ = mo(cell, c"setToolTip:", at(track, c"artist"))
-    let secs = at(track, c"secs")
-    write(my(cell, c"time"), if secs.ok() { ns(clock(gf(secs, c"doubleValue"))) } else { k(c"") })
-    let _ = mb(my(cell, c"love"), c"setHidden:", !is_liked(this, track))
-    let art = my(cell, c"art")
-    if !same(my(art, c"shows"), at(track, c"art")) || !m(m(art, c"layer"), c"contents").ok() { cover(this, art, track) }
-    dress(table, cell, row)
-    if is_table(this, table, c"tableLarge") { want_more(this, row) }
+    draw_row(this, table, cell, row)
     cell
+}
+/// Puts a row's song into its cell. What the cell already shows is left alone, so drawing an unchanged row costs little.
+fn draw_row(me: Obj, table: Obj, cell: Obj, row: i64) needs { Rt } {
+    let track = item(rows_of(me, table), row)
+    let playing = same(at(track, c"id"), at(current(me), c"id")) && !is_table(me, table, c"tableNext")
+    let liked = is_liked(me, track)
+    // The words themselves, not the track: some tracks are changed after they are first drawn.
+    let looks = dict()
+    put(looks, c"title", at(track, c"title"))
+    put(looks, c"by", by_line(me, track))
+    put(looks, c"artist", at(track, c"artist"))
+    put(looks, c"secs", at(track, c"secs"))
+    put(looks, c"playing", flag(playing))
+    put(looks, c"liked", flag(liked))
+    if !same(my(cell, c"looks"), looks) {
+        let _ = keep(cell, c"looks", looks)
+        keep_n(cell, c"playing", if playing { 1 } else { 0 })
+        write(my(cell, c"title"), at(track, c"title"))
+        let _ = mo(my(cell, c"title"), c"setTextColor:", if playing { red() } else { foam() })
+        write(my(cell, c"artist"), by_line(me, track))
+        let _ = mo(cell, c"setToolTip:", at(track, c"artist"))
+        let secs = at(track, c"secs")
+        write(my(cell, c"time"), if secs.ok() { ns(clock(gf(secs, c"doubleValue"))) } else { k(c"") })
+        let _ = mb(my(cell, c"love"), c"setHidden:", !liked)
+    }
+    let art = my(cell, c"art")
+    if !same(my(art, c"shows"), at(track, c"art")) || !m(m(art, c"layer"), c"contents").ok() { cover(me, art, track) }
+    dress(table, cell, row)
+    if is_table(me, table, c"tableLarge") { want_more(me, row) }
 }
 
 /// How a row looks for where the pointer and the arrow keys are.
@@ -430,6 +446,11 @@ fn dress(table: Obj, cell: Obj, row: i64) needs { Rt } {
     let veil = my(cell, c"veil")
     let _ = mb(veil, c"setHidden:", !under && !playing)
     if under || playing { let _ = mo(veil, c"setImage:", if playing { symbol(c"waveform", c"Playing", 15.0) } else { symbol(c"play.fill", c"Play", 14.0) }) }
+}
+
+/// Dresses a row that is on screen; any other gets its looks when it is drawn.
+fn dress_row(table: Obj, row: i64) needs { Rt } {
+    if row >= 0 && row < gi(table, c"numberOfRows") { dress(table, Rt.view_at(table, Rt.sel(c"viewAtColumn:row:makeIfNecessary:"), 0, row, false), row) }
 }
 
 /// Finds the row under the pointer from the frames above the list; row 0 is none.
@@ -466,9 +487,7 @@ pub fn on_point(this: Obj, cmd: Sel, event: Obj) needs { Rt } {
         let old = my_n(table, c"under")
         if table.ok() && row != old {
             keep_n(table, c"under", row)
-            for r in [old, row] {
-                if r > 0 && r <= gi(table, c"numberOfRows") { dress(table, Rt.view_at(table, Rt.sel(c"viewAtColumn:row:makeIfNecessary:"), 0, r - 1, false), r - 1) }
-            }
+            for r in [old, row] { dress_row(table, r - 1) }
         }
     }
     underline(this, my(over, c"line"))
@@ -485,10 +504,31 @@ fn reload(me: Obj) needs { Rt } {
     let next = list()
     for i in my_n(me, c"index") + 1..count(queue) { let _ = mo(next, c"addObject:", item(queue, i)) }
     let _ = keep(me, c"rowsNext", next)
-    let _ = m(my(me, c"tableNext"), c"reloadData")
-    let _ = m(my(me, c"tableLarge"), c"reloadData")
-    let _ = m(my(me, c"tableSmall"), c"reloadData")
+    for name in [c"tableNext", c"tableLarge", c"tableSmall"] { renew(me, my(me, name)) }
     head_line(me)
+}
+/// Brings a table in line with its songs. The rows on screen stay and are drawn again where they changed; `reloadData` builds them all anew.
+fn renew(me: Obj, table: Obj) needs { Rt } {
+    let n = count(rows_of(me, table))
+    let had = gi(table, c"numberOfRows")
+    // Out of a window, or with nothing before or after, there are no rows to keep.
+    if had == 0 || n == 0 || !m(table, c"window").ok() {
+        let _ = m(table, c"reloadData")
+        return
+    }
+    // A pick is by row, so it goes when its rows now have other songs.
+    if gi(table, c"numberOfSelectedRows") > 0 && !same(picked_ids(me, table), my(table, c"picks")) { let _ = mo(table, c"deselectAll:", nil()) }
+    if n != had {
+        // Only the length changes here, at the end; which song each row shows is settled below.
+        let tail = Rt.send_ii(cls(c"NSIndexSet"), Rt.sel(c"indexSetWithIndexesInRange:"), std.num.min(had, n), (n - had).abs())
+        let _ = Rt.send_oi(table, if n > had { Rt.sel(c"insertRowsAtIndexes:withAnimation:") } else { Rt.sel(c"removeRowsAtIndexes:withAnimation:") }, tail, 0)
+    }
+    let views = m(m(table, c"subviews"), c"copy")
+    for i in 0..count(views) {
+        let row = Rt.get_io(table, Rt.sel(c"rowForView:"), item(views, i))
+        if row >= 0 && row < n { draw_row(me, table, mi(item(views, i), c"viewAtColumn:", 0), row) }
+    }
+    let _ = m(views, c"release")
 }
 
 fn table(me: Obj, name: std.ffi.CStr) -> Obj needs { Rt } {
@@ -539,7 +579,7 @@ fn move_cursor(me: Obj, table: Obj, by: i64) needs { Rt } {
     let to = my_n(table, c"cursor") + by
     if to < 1 || to > last { return }
     keep_n(table, c"cursor", to)
-    let _ = m(table, c"reloadData")
+    for r in [to - by, to] { dress_row(table, r - 1) }
     let _ = mi(table, c"scrollRowToVisible:", to - 1)
 }
 

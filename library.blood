@@ -66,7 +66,16 @@ fn uri_of(kind: std.ffi.CStr, id: Obj) -> Obj needs { Rt } { join(join(join(k(c"
 
 fn is_liked(me: Obj, track: Obj) -> bool needs { Rt } {
     let id = at(track, c"id")
-    id.ok() && (mo(my(me, c"savedIds"), c"objectForKey:", id).ok() || place(my(me, c"liked"), id) >= 0)
+    id.ok() && (mo(my(me, c"savedIds"), c"objectForKey:", id).ok() || mo(my(me, c"likedIds"), c"objectForKey:", id).ok())
+}
+/// The ids in Favourites on this Mac, to look one up without going through them all for each row drawn.
+fn learn_liked(me: Obj) needs { Rt } {
+    let ids = keep(me, c"likedIds", dict())
+    let liked = my(me, c"liked")
+    for i in 0..count(liked) {
+        let id = at(item(liked, i), c"id")
+        if id.ok() { let _ = moo(ids, c"setObject:forKey:", num(1), id) }
+    }
 }
 /// Turns the heart of each song in `uris`, which commas keep apart.
 fn flip_saved(me: Obj, uris: Obj) needs { Rt } {
