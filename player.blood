@@ -186,6 +186,10 @@ pub fn on_done(this: Obj, cmd: Sel, session: Obj, task: Obj, problem: Obj) needs
         has_arrived(this, mi(what, c"substringFromIndex:", 4), json)
         return
     }
+    if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"whose ")) {
+        whose_arrived(this, what, json, code)
+        return
+    }
     if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"link ")) {
         link_arrived(this, what, json)
         return

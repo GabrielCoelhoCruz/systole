@@ -301,6 +301,13 @@ pub fn on_cell(this: Obj, cmd: Sel, table: Obj, column: Obj, row: i64) -> Obj ne
         add(names, keep(cell, c"title", label(13.0, 0.23, foam())))
         let by = keep(cell, c"artist", label(12.0, 0.0, mist()))
         let _ = mb(by, c"setHidden:", slim)
+        let line = keep(by, c"line", m(new(c"NSView"), c"autorelease"))
+        paint(line, foam(), 0.0)
+        let _ = mb(line, c"setHidden:", true)
+        let _ = mo(by, c"addSubview:", line)
+        let _ = mb(line, c"setTranslatesAutoresizingMaskIntoConstraints:", false)
+        for edge in [c"leadingAnchor", c"trailingAnchor", c"bottomAnchor"] { let _ = mb(mo(m(line, edge), c"constraintEqualToAnchor:", m(by, edge)), c"setActive:", true) }
+        size(line, c"heightAnchor", 1.0)
         add(names, by)
         let _ = Rt.send_pri(names, Rt.sel(c"setHuggingPriority:forOrientation:"), 1.0, 0)
         add(cell, art)
@@ -364,11 +371,13 @@ fn row_under(table: Obj, event: Obj) -> i64 needs { Rt } {
 
 @c_fn("systole_point")
 pub fn on_point(this: Obj, cmd: Sel, event: Obj) needs { Rt } {
-    if is_demo() || light_card(event) { return }
+    if light_name(this, event) || is_demo() || light_card(event) { return }
+    let over = nil()
     for name in [c"tableLarge", c"tableNext", c"tableSmall", c"tableLists"] {
         let table = my(this, name)
         let inside = table.ok() && m(table, c"window").raw == m(event, c"window").raw
         let row = if inside { row_under(table, event) } else { 0 }
+        if inside && !over.ok() { over = name_under(this, table, row - 1, event) }
         let old = my_n(table, c"under")
         if table.ok() && row != old {
             keep_n(table, c"under", row)
@@ -377,6 +386,7 @@ pub fn on_point(this: Obj, cmd: Sel, event: Obj) needs { Rt } {
             }
         }
     }
+    underline(this, my(over, c"line"))
 }
 /// Points the app's delegate at the pointer's moves over a view.
 fn watch_pointer(me: Obj, v: Obj) needs { Rt } {
@@ -495,6 +505,12 @@ fn twin(me: Obj, name: std.ffi.CStr, v: Obj) -> Obj needs { Rt } {
     v
 }
 
+/// The playing song's name leads to its album, and its artist's to their page.
+fn player_name(me: Obj, names: Obj, name: Obj, tag: i64) needs { Rt } {
+    add(names, name)
+    // Beside the name, not in it: VoiceOver doesn't look for buttons inside words.
+    let _ = twin(me, c"nameKeys", link_name(me, name, tag, names, 0.0))
+}
 fn transport(me: Obj) -> Obj needs { Rt } {
     let row = stack(false, 8.0)
     add(row, twin(me, c"shuffles", button(me, c"shuffle", c"Shuffle", 13.0, 4)))
@@ -534,8 +550,8 @@ fn player_bar(me: Obj) -> Obj needs { Rt } {
     size(left, c"widthAnchor", 250.0)
     add(left, twin(me, c"arts", picture(56.0, 8.0)))
     let names = stack(true, 2.0)
-    add(names, twin(me, c"titles", label(13.0, 0.3, foam())))
-    add(names, twin(me, c"artists", label(12.0, 0.0, mist())))
+    player_name(me, names, twin(me, c"titles", label(13.0, 0.3, foam())), 58)
+    player_name(me, names, twin(me, c"artists", label(12.0, 0.0, mist())), 57)
     let _ = Rt.send_pri(names, Rt.sel(c"setHuggingPriority:forOrientation:"), 1.0, 0)
     add(left, names)
     add(left, twin(me, c"hearts", button(me, c"heart", c"Like", 15.0, 6)))
@@ -571,8 +587,8 @@ fn now_panel(me: Obj) -> Obj needs { Rt } {
     add(side, art)
     let names = stack(true, 4.0)
     let _ = mi(names, c"setAlignment:", 9)
-    add(names, twin(me, c"titles", label(17.0, 0.4, foam())))
-    add(names, twin(me, c"artists", label(13.0, 0.0, mist())))
+    player_name(me, names, twin(me, c"titles", label(17.0, 0.4, foam())), 58)
+    player_name(me, names, twin(me, c"artists", label(13.0, 0.0, mist())), 57)
     let _ = keep(me, c"quality", names)
     add(side, names)
     track_width(names, side, 48.0)
@@ -703,7 +719,7 @@ fn header(me: Obj) -> Obj needs { Rt } {
     let art = keep(me, c"pageArt", picture(56.0, 8.0))
     let _ = mb(art, c"setHidden:", true)
     add(row, art)
-    let names = keep(me, c"names", stack(true, 2.0))
+    let names = stack(true, 2.0)
     add(names, keep(me, c"head", label(22.0, 0.4, foam())))
     add(names, keep(me, c"tally", label(12.0, 0.0, mist())))
     let _ = Rt.send_pri(names, Rt.sel(c"setHuggingPriority:forOrientation:"), 1.0, 0)
@@ -861,8 +877,8 @@ fn build_popover(me: Obj) needs { Rt } {
     let top = stack(false, 12.0)
     add(top, twin(me, c"arts", turning(60.0)))
     let names = stack(true, 2.0)
-    add(names, twin(me, c"titles", label(13.0, 0.3, foam())))
-    add(names, twin(me, c"artists", label(12.0, 0.0, mist())))
+    player_name(me, names, twin(me, c"titles", label(13.0, 0.3, foam())), 58)
+    player_name(me, names, twin(me, c"artists", label(12.0, 0.0, mist())), 57)
     let _ = Rt.send_pri(names, Rt.sel(c"setHuggingPriority:forOrientation:"), 1.0, 0)
     add(top, names)
     add(top, twin(me, c"hearts", button(me, c"heart", c"Like", 14.0, 6)))
@@ -1000,6 +1016,14 @@ fn show_track(me: Obj) needs { Rt } {
         cover(me, item(my(me, c"arts"), i), track)
         cover(me, item(my(me, c"backs"), i), track)
     }
+    let keys = my(me, c"nameKeys")
+    for i in 0..count(keys) {
+        let key = item(keys, i)
+        let artist = gi(key, c"tag") == 57
+        let _ = mb(key, c"setHidden:", !leads(me, track, artist))
+        let _ = mo(key, c"setAccessibilityLabel:", join(k(c"Go to "), if at(track, c"showId").ok() { at(track, c"showName") } else if artist { before_text(at(track, c"artist"), c" · Spotify") } else { k(c"the album") }))
+    }
+    underline(me, nil())
     if is_spotify(track) { check_saved(me, at(track, c"id")) }
     refresh(me)
     show_in_bar(me)
@@ -1072,7 +1096,6 @@ fn mark_section(me: Obj, section: i64) needs { Rt } {
     let _ = mo(my(me, c"tableLarge"), c"deselectAll:", nil())
     page_art(me)
     // The sidebar already says that this is Home.
-    let _ = mb(my(me, c"names"), c"setHidden:", section == 10)
     let _ = mb(my(me, c"header"), c"setHidden:", section == 10)
     for i in 0..count(tabs) {
         let on = gi(item(tabs, i), c"tag") - 60 == section

@@ -69,6 +69,14 @@ fn demo_row(me: Obj, n: i64, title: std.ffi.CStr, who: std.ffi.CStr, kind: std.f
     put(t, c"title", k(title))
     put(t, c"artist", if song { join(k(who), k(c" · Spotify")) } else { k(who) })
     put(t, c"art", art)
+    if song || same(k(kind), k(c"album")) {
+        put(t, c"singerName", k(who))
+        put(t, c"singerId", k(who))
+    }
+    if song {
+        put(t, c"albumName", k(title))
+        put(t, c"albumId", number)
+    }
     if song { put(t, c"secs", num(148 + n * 41 % 120)) }
     t
 }

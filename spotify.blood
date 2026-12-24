@@ -212,8 +212,25 @@ fn entity_track(e: Obj) -> Obj needs { Rt } {
     put(t, c"url", at(e, c"uri"))
     let title = at(at(about, c"identity"), c"name")
     put(t, c"title", if text_of(title) { title } else { k(c"Spotify") })
-    let who = at(at(at(at(item(at(about, c"creators"), 0), c"entity"), c"decorations"), c"identity"), c"name")
+    let creator = at(item(at(about, c"creators"), 0), c"entity")
+    let who = at(at(at(creator, c"decorations"), c"identity"), c"name")
     put(t, c"artist", if text_of(who) { join(who, k(c" · Spotify")) } else { k(c"Spotify") })
+    let parent = at(at(about, c"parent"), c"entity")
+    let from = at(at(at(parent, c"decorations"), c"identity"), c"name")
+    // A page needs its name as well as its id.
+    if text_of(who) && id_in(at(creator, c"uri"), c"artist").ok() {
+        put(t, c"singerName", who)
+        put(t, c"singerId", id_in(at(creator, c"uri"), c"artist"))
+    }
+    if text_of(from) {
+        if id_in(at(parent, c"uri"), c"album").ok() {
+            put(t, c"albumName", from)
+            put(t, c"albumId", id_in(at(parent, c"uri"), c"album"))
+        } else if id_in(at(parent, c"uri"), c"show").ok() {
+            put(t, c"showName", from)
+            put(t, c"showId", id_in(at(parent, c"uri"), c"show"))
+        }
+    }
     let covers = at(at(about, c"visual_identity"), c"cover")
     let art = at(item(covers, count(covers) - 1), c"url")
     put(t, c"art", if text_of(art) { art } else { k(c"") })
@@ -855,6 +872,8 @@ fn spotify_page(me: Obj, what: Obj, json: Obj, code: i64) needs { Rt } {
             put(item(more, i), c"albumName", my(me, c"openTitle"))
         }
     }
+    // A podcast's own episodes come without the podcast.
+    if section == 13 { for i in 0..count(more) { put(item(more, i), c"showId", my(me, c"openList")) } }
     let _ = mo(rows, c"addObjectsFromArray:", more)
     keep_n(me, c"loaded", if text_of(at(part, c"next")) || ended == Ended.Refused { 0 } else { 1 })
     let no_list = if ended == Ended.Refused { code == 403 || code == 404 } else { !is_a(at(json, c"items"), c"NSArray") }
