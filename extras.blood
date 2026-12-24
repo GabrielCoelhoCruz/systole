@@ -213,6 +213,7 @@ fn wake(me: Obj) needs { Rt } {
     light_moon(me)
 }
 fn hush(me: Obj) needs { Rt } {
+    let _ = keep(me, c"goOnAt", nil())
     if is_playing(me) { if is_spotify(current(me)) { say(me, c"pause") } else { let _ = m(my(me, c"player"), c"pause") } }
 }
 

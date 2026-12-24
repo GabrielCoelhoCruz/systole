@@ -80,6 +80,7 @@ pub extern service Rt {
     fn copy_in(from: u64, mut to: [u8]) = "bcopy"
     fn dlsym(from: u64, name: std.ffi.CStr) -> u64 = "dlsym"
     fn keychain_add(q: Obj, out: u64) -> i32 = "SecItemAdd"
+    fn keychain_update(q: Obj, fresh: Obj) -> i32 = "SecItemUpdate"
     fn keychain_get(q: Obj, out: u64) -> i32 = "SecItemCopyMatching"
     fn keychain_delete(q: Obj) -> i32 = "SecItemDelete"
     fn socket(family: i32, kind: i32, proto: i32) -> i32 = "socket"

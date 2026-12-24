@@ -908,8 +908,10 @@ fn status(me: Obj, text: Obj) needs { Rt } {
     // A list that arrives has nothing to say, and that doesn't cut short what was just said.
     if gi(text, c"length") == 0 && my_n(me, c"brief") > 1 { return }
     let note = my(me, c"status")
-    write(note, text)
-    let _ = mb(note, c"setHidden:", gi(text, c"length") == 0)
+    // A sign-in that wasn't saved is told whenever nothing else is, or loading Home would wipe it at once.
+    let words = if gi(text, c"length") == 0 && my_n(me, c"unsaved") == 1 { k(c"Your Spotify sign-in wasn't saved. You may need to sign in again next time.") } else { text }
+    write(note, words)
+    let _ = mb(note, c"setHidden:", gi(words, c"length") == 0)
     keep_n(me, c"brief", 0)
 }
 /// Says what just happened, and takes it back after about three seconds.
