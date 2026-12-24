@@ -1,0 +1,125 @@
+/// A page to draw on: CoreGraphics and AppKit text, called straight from Blood.
+/// (0, 0) is the bottom left corner and every size is in pixels of a 1920 by 1080 frame.
+namespace film
+
+@repr(transparent) @derive(Copy) pub struct Obj { pub raw: u64 }
+@repr(transparent) @derive(Copy) pub struct Sel { pub raw: u64 }
+
+pub extern service Mac {
+    fn get_class(name: std.ffi.CStr) -> Obj = "objc_getClass"
+    fn sel(name: std.ffi.CStr) -> Sel = "sel_registerName"
+    fn send(o: Obj, s: Sel) -> Obj = "objc_msgSend"
+    fn send_o(o: Obj, s: Sel, a: Obj) -> Obj = "objc_msgSend"
+    fn send_oo(o: Obj, s: Sel, a: Obj, b: Obj) -> Obj = "objc_msgSend"
+    fn send_ob(o: Obj, s: Sel, a: Obj, b: bool) -> Obj = "objc_msgSend"
+    fn send_oi(o: Obj, s: Sel, a: Obj, b: i64) -> Obj = "objc_msgSend"
+    fn send_io(o: Obj, s: Sel, a: i64, b: Obj) -> Obj = "objc_msgSend"
+    fn send_f(o: Obj, s: Sel, a: f64) -> Obj = "objc_msgSend"
+    fn send_ff(o: Obj, s: Sel, a: f64, b: f64) -> Obj = "objc_msgSend"
+    fn send_4f(o: Obj, s: Sel, a: f64, b: f64, c: f64, d: f64) -> Obj = "objc_msgSend"
+    fn send_text(o: Obj, s: Sel, b: [u8], enc: u64) -> Obj = "objc_msgSend"
+    fn get_f(o: Obj, s: Sel) -> f64 = "objc_msgSend"
+    fn pool_push() -> u64 = "objc_autoreleasePoolPush"
+    fn pool_pop(p: u64) = "objc_autoreleasePoolPop"
+    fn space() -> u64 = "CGColorSpaceCreateDeviceRGB"
+    fn page(data: u64, w: u64, h: u64, bits: u64, row: u64, space: u64, info: u32) -> u64 = "CGBitmapContextCreate"
+    fn pixels(c: u64) -> u64 = "CGBitmapContextGetData"
+    fn picture(c: u64) -> u64 = "CGBitmapContextCreateImage"
+    fn save(c: u64) = "CGContextSaveGState"
+    fn restore(c: u64) = "CGContextRestoreGState"
+    fn shift(c: u64, x: f64, y: f64) = "CGContextTranslateCTM"
+    fn grow(c: u64, x: f64, y: f64) = "CGContextScaleCTM"
+    fn fade(c: u64, a: f64) = "CGContextSetAlpha"
+    fn fill_color(c: u64, r: f64, g: f64, b: f64, a: f64) = "CGContextSetRGBFillColor"
+    fn line_color(c: u64, r: f64, g: f64, b: f64, a: f64) = "CGContextSetRGBStrokeColor"
+    fn fill_rect(c: u64, x: f64, y: f64, w: f64, h: f64) = "CGContextFillRect"
+    fn clip_rect(c: u64, x: f64, y: f64, w: f64, h: f64) = "CGContextClipToRect"
+    fn round_rect(x: f64, y: f64, w: f64, h: f64, rx: f64, ry: f64, how: u64) -> u64 = "CGPathCreateWithRoundedRect"
+    fn free_path(p: u64) = "CGPathRelease"
+    fn add_path(c: u64, p: u64) = "CGContextAddPath"
+    fn fill_path(c: u64) = "CGContextFillPath"
+    fn clip(c: u64) = "CGContextClip"
+    fn begin(c: u64) = "CGContextBeginPath"
+    fn move_to(c: u64, x: f64, y: f64) = "CGContextMoveToPoint"
+    fn line_to(c: u64, x: f64, y: f64) = "CGContextAddLineToPoint"
+    fn stroke(c: u64) = "CGContextStrokePath"
+    fn line_width(c: u64, w: f64) = "CGContextSetLineWidth"
+    fn line_cap(c: u64, k: i32) = "CGContextSetLineCap"
+    fn line_join(c: u64, k: i32) = "CGContextSetLineJoin"
+    fn glow(c: u64, dx: f64, dy: f64, blur: f64, color: Obj) = "CGContextSetShadowWithColor"
+    fn quality(c: u64, q: i32) = "CGContextSetInterpolationQuality"
+    fn image(c: u64, x: f64, y: f64, w: f64, h: f64, i: Obj) = "CGContextDrawImage"
+    fn write_out(fd: i32, from: u64, n: u64) -> i64 = "write"
+}
+
+pub const W: f64 = 1920.0
+pub const H: f64 = 1080.0
+
+@derive(Copy) pub struct Color { pub r: f64, pub g: f64, pub b: f64 }
+pub fn ink() -> Color { Color { r: 0.043, g: 0.032, b: 0.036 } }
+pub fn foam() -> Color { Color { r: 0.965, g: 0.933, b: 0.933 } }
+pub fn mist() -> Color { Color { r: 0.72, g: 0.66, b: 0.667 } }
+pub fn red() -> Color { Color { r: 0.949, g: 0.243, b: 0.329 } }
+pub fn dark() -> Color { Color { r: 0.24, g: 0.145, b: 0.165 } }
+
+pub fn cls(name: std.ffi.CStr) -> Obj needs { Mac } { Mac.get_class(name) }
+pub fn m(o: Obj, name: std.ffi.CStr) -> Obj needs { Mac } { Mac.send(o, Mac.sel(name)) }
+pub fn mo(o: Obj, name: std.ffi.CStr, a: Obj) -> Obj needs { Mac } { Mac.send_o(o, Mac.sel(name), a) }
+pub fn ns(text: str) -> Obj needs { Mac } {
+    m(Mac.send_text(m(cls(c"NSString"), c"alloc"), Mac.sel(c"initWithBytes:length:encoding:"), std.bytes.of_str(text), 4), c"autorelease")
+}
+pub fn paint(c: Color, a: f64) -> Obj needs { Mac } { Mac.send_4f(cls(c"NSColor"), Mac.sel(c"colorWithSRGBRed:green:blue:alpha:"), c.r, c.g, c.b, a) }
+
+/// A frame in memory, made current so AppKit's text lands on it too.
+pub fn new_page() -> u64 needs { Mac } {
+    // 8194 is "blue first, alpha unused": bytes come out as B, G, R, 0.
+    let page = Mac.page(0, 1920, 1080, 8, 7680, Mac.space(), 8198)
+    Mac.quality(page, 3)
+    let on = Mac.send_ob(cls(c"NSGraphicsContext"), Mac.sel(c"graphicsContextWithCGContext:flipped:"), Obj { raw: page }, false)
+    let _ = mo(cls(c"NSGraphicsContext"), c"setCurrentContext:", on)
+    page
+}
+
+pub fn load(path: str) -> Obj needs { Mac } {
+    let rep = mo(cls(c"NSBitmapImageRep"), c"imageRepWithData:", mo(cls(c"NSData"), c"dataWithContentsOfFile:", ns(path)))
+    m(m(rep, c"retain"), c"CGImage")
+}
+
+@derive(Copy) pub enum Face { Heavy, Medium, Code }
+
+fn styled(text: str, size: f64, face: Face, color: Color, alpha: f64) -> Obj needs { Mac } {
+    let font = match face {
+        .Heavy => Mac.send_ff(cls(c"NSFont"), Mac.sel(c"systemFontOfSize:weight:"), size, 0.56)
+        .Medium => Mac.send_ff(cls(c"NSFont"), Mac.sel(c"systemFontOfSize:weight:"), size, 0.23)
+        .Code => Mac.send_ff(cls(c"NSFont"), Mac.sel(c"monospacedSystemFontOfSize:weight:"), size, 0.0)
+    }
+    let look = m(cls(c"NSMutableDictionary"), c"dictionary")
+    let _ = Mac.send_oo(look, Mac.sel(c"setObject:forKey:"), font, ns("NSFont"))
+    let _ = Mac.send_oo(look, Mac.sel(c"setObject:forKey:"), paint(color, alpha), ns("NSColor"))
+    // Large letters sit closer together.
+    let tight = match face { .Heavy => size * -0.028, .Medium => size * -0.008, .Code => 0.0 }
+    let _ = Mac.send_oo(look, Mac.sel(c"setObject:forKey:"), Mac.send_f(cls(c"NSNumber"), Mac.sel(c"numberWithDouble:"), tight), ns("NSKern"))
+    m(Mac.send_oo(m(cls(c"NSAttributedString"), c"alloc"), Mac.sel(c"initWithString:attributes:"), ns(text), look), c"autorelease")
+}
+
+/// Writes with the left end of the baseline box at (x, y), and gives the width.
+/// `size` returns width first, which arrives as a plain f64.
+pub fn write(text: str, x: f64, y: f64, size: f64, face: Face, color: Color, alpha: f64) -> f64 needs { Mac } {
+    let s = styled(text, size, face, color, alpha)
+    if alpha > 0.0 { let _ = Mac.send_ff(s, Mac.sel(c"drawAtPoint:"), x, y) }
+    Mac.get_f(s, Mac.sel(c"size"))
+}
+pub fn write_mid(text: str, y: f64, size: f64, face: Face, color: Color, alpha: f64) needs { Mac } {
+    let w = write(text, 0.0, 0.0, size, face, color, 0.0)
+    let _ = write(text, (W - w) / 2.0, y, size, face, color, alpha)
+}
+
+pub fn block(page: u64, x: f64, y: f64, w: f64, h: f64, r: f64, c: Color, a: f64) needs { Mac } {
+    if w < 1.0 || h < 1.0 { return }
+    let round = std.num.min(r, std.num.min(w, h) / 2.0)
+    let path = Mac.round_rect(x, y, w, h, round, round, 0)
+    Mac.fill_color(page, c.r, c.g, c.b, a)
+    Mac.add_path(page, path)
+    Mac.fill_path(page)
+    Mac.free_path(path)
+}

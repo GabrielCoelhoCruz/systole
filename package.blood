@@ -1,0 +1,10 @@
+Package {
+    name: "systole"
+    version: "0.1.0"
+    entry: "systole.main"
+    ffi: Ffi {
+        symbols: ["objc_*", "sel_*", "class_*", "CMTime*", "arc4random_uniform", "systole_*", "CFAbsoluteTimeGetCurrent", "CACurrentMediaTime", "SecItem*",
+            "calloc", "free", "dlsym", "memcpy", "bcopy", "socket", "bind", "listen", "accept", "poll", "recv", "send", "close"]
+        macos: Link { frameworks: ["Cocoa", "AVFoundation", "CoreMedia", "MediaPlayer", "QuartzCore", "Security"] }
+    }
+}

@@ -1,0 +1,13 @@
+.blood/
+Systole.app/
+/systole
+/film/film
+/film/shots/
+/film/sound.wav
+/film/systole.mp4
+/docs/*
+!/docs/home.png
+!/docs/artist.png
+!/docs/shuffle.png
+!/docs/systole.mp4
+.DS_Store

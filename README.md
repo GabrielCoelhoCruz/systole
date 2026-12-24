@@ -1,0 +1,100 @@
+# Systole
+
+**A native Mac music player for Spotify, Audius and your own files, written in [Blood](https://blood-lang.org).**
+
+A full window, a small player in the menu bar, and no web page inside.
+
+![Systole's Home, with invented music](docs/home.png)
+
+**[Watch the 47-second film](docs/systole.mp4)**. It is written in Blood too: [every frame and every sound](film).
+
+## The numbers
+
+| | Systole | Spotify 1.3.14 |
+|---|---|---|
+| Memory, signed in, Home open | **114 MB** | 951 MB |
+| On disk | **26 MB** (0.7 MB app + 25 MB Soloist) | 449 MB |
+| Launch to first window, signed out | **524 ms** | 717 ms |
+| CPU, Home open, another device playing | **about 2%** | 35 to 45% |
+
+One M5 Pro Mac with other work running, macOS 27.2, 23 December 2026, windows of 1445 by 928. Memory is
+the footprint Activity Monitor shows, for the app and every process it started, a minute or two after
+launch; both apps were signed in to the same account and neither was making the sound. The Spotify
+memory and CPU were read earlier that evening than Systole's. Launch is the middle of seven runs,
+taken in turns. Spotify had an animated song video on screen, which is part of its CPU.
+
+Spotify's app also does far more. [`bench/bench.swift`](bench/bench.swift) is the ruler, so you can
+check on your own Mac.
+
+## What it does
+
+- **Spotify**, played by [Soloist](https://developer.spotify.com/documentation/soloist), Spotify's own
+  player for other apps. Likes, playlists, podcasts, albums, artists, search and devices. Needs Premium.
+- **[Audius](https://audius.co)**, an open catalogue, with no account, and the music in `~/Music`.
+- **A shuffle that remembers.** Songs you haven't heard in two weeks come first, and an artist's songs are kept apart.
+- **Forgotten music.** Home brings back songs you used to love and likes you forgot.
+- **Lyrics in time** (Cmd-L), with the line being sung in the menu bar.
+- **A sleep timer**: 15, 30 or 60 minutes with a fade, or after this song.
+- Make, rename and delete playlists; right-click a song for everything you can do with it.
+- Paste a Spotify link in the search field to open it, playlists by Spotify included.
+- Space plays and pauses, Cmd-F searches, Cmd-J opens the menu bar player. Scroll over the menu bar icon for the volume.
+
+This is a young app, made in a day. Following and showing what plays on Spotify, and changing your library, were
+tried on a real account. Starting a Spotify song from Systole and switching devices are built but not
+tried yet. Expect rough edges, and please open an issue when you find one.
+
+## Connect Spotify
+
+Choose **Connect Spotify…** at the bottom of the sidebar. You do this once:
+
+1. Create a [Soloist key](https://developer.spotify.com/dashboard/soloist). Systole then downloads
+   Soloist from Spotify and checks Spotify's signature.
+2. Create an [app](https://developer.spotify.com/dashboard/create) with Web API ticked and the
+   redirect URI `http://127.0.0.1:8989/login`, and copy its Client ID.
+3. In the Spotify app on the same network, play a song and pick **Systole** as the device.
+
+Soloist keeps the key in `~/Library/Application Support/Systole/soloist-data`. The sign-in is in the
+keychain. The Client ID isn't a secret.
+
+## What it can't do
+
+Spotify's public tools for other apps leave these out: downloads for offline, crossfade, the equalizer,
+music videos, DJ, Blend, Jam, friends' activity and radio.
+
+Spotify also keeps Discover Weekly, Daily Mix, its recommendations and related artists from personal
+apps, so Home works its suggestions out from your recent plays, top songs and top artists.
+
+## What leaves this Mac
+
+With Lyrics on, the title and artist of each song go to [LRCLIB](https://lrclib.net), an open lyrics
+library. What you have heard is kept only on this Mac, for two months.
+
+## Build
+
+There is no download yet. On an Apple Silicon Mac with macOS 15 or newer:
+
+```sh
+git clone https://github.com/GabrielCoelhoCruz/systole && cd systole
+./build.sh             # needs blood 0.0.19 and Apple's command line tools
+open Systole.app
+```
+
+## How it works
+
+`cocoa.blood` calls the Objective-C runtime directly, with no C or Swift. `player.blood` has the
+catalogue, the local scan and playback, `spotify.blood` runs Soloist and talks to the Web API, `home.blood`
+has Home and the album and artist pages, `extras.blood` the listening memory, lyrics and sleep timer, `library.blood`
+everything that changes your Spotify library, `view.blood` the window and the popover, and `queue.blood`
+the queue rules, which `blood test` checks.
+
+The idea of a tiny native player in the menu bar comes from [busic](https://github.com/maria-rcks/busic).
+
+`./build.sh && Systole.app/Contents/MacOS/systole --demo home` shows the app with invented music and no network.
+`film/render.sh` renders the film; it also needs ffmpeg, to pack the pictures and the sound into one file.
+
+## Not Spotify
+
+Systole isn't made, endorsed or supported by Spotify. You use your own Soloist key and your own Spotify
+app, and your account stays between you and Spotify. "Spotify" is a trademark of Spotify AB.
+
+[MIT](LICENSE)

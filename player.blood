@@ -1,0 +1,513 @@
+/// Tracks, the catalogue, local files and playback. A track is an NSDictionary of
+/// id, title, artist, art, url and secs, so NSUserDefaults can store it as it is.
+namespace systole
+
+fn defaults() -> Obj needs { Rt } { m(cls(c"NSUserDefaults"), c"standardUserDefaults") }
+fn save(name: std.ffi.CStr, v: Obj) needs { Rt } { if !is_demo() { let _ = moo(defaults(), c"setObject:forKey:", v, k(name)) } }
+fn saved(name: std.ffi.CStr) -> Obj needs { Rt } { if is_demo() { nil() } else { mo(defaults(), c"objectForKey:", k(name)) } }
+fn copy_list(xs: Obj) -> Obj needs { Rt } {
+    let out = list()
+    if xs.ok() { let _ = mo(out, c"addObjectsFromArray:", xs) }
+    out
+}
+
+fn current(me: Obj) -> Obj needs { Rt } { item(my(me, c"queue"), my_n(me, c"index")) }
+
+/// Where a track with this id sits in a list, or -1.
+fn place(tracks: Obj, id: Obj) -> i64 needs { Rt } {
+    for i in 0..count(tracks) { if same(at(item(tracks, i), c"id"), id) { return i } }
+    -1
+}
+
+// ---- Network. The session calls back on the main queue, and a task's description says what it is for.
+
+fn fetch(me: Obj, address: Obj, what: Obj) needs { Rt } {
+    let url = mo(cls(c"NSURL"), c"URLWithString:", address)
+    if !url.ok() { return }
+    fetch_request(me, mo(cls(c"NSURLRequest"), c"requestWithURL:", url), what)
+}
+
+fn fetch_request(me: Obj, request: Obj, what: Obj) needs { Rt } {
+    if is_demo() { return }
+    let task = mo(my(me, c"net"), c"dataTaskWithRequest:", request)
+    let _ = mo(task, c"setTaskDescription:", what)
+    let _ = keep(task, c"bytes", m(cls(c"NSMutableData"), c"data"))
+    let _ = m(task, c"resume")
+}
+
+/// Asks the catalogue for songs; a later question makes the answer to this one stale.
+fn ask(me: Obj, address: Obj, small: bool) -> Obj needs { Rt } {
+    let n = my_n(me, c"asked") + 1
+    keep_n(me, c"asked", n)
+    let what = join(if small { k(c"small ") } else { k(c"large ") }, m(num(n), c"stringValue"))
+    let _ = keep(me, if small { c"wantSmall" } else { c"wantLarge" }, what)
+    fetch(me, address, what)
+    what
+}
+
+fn trending(me: Obj) needs { Rt } {
+    let base = k(c"https://api.audius.co/v1/tracks/trending?limit=60&app_name=systole")
+    let genre = item(genres(), my_n(me, c"genre"))
+    let address = if my_n(me, c"genre") > 0 { join(join(base, k(c"&genre=")), escaped(genre)) } else { base }
+    status(me, k(c"Loading…"))
+    let _ = ask(me, address, false)
+}
+
+fn genres() -> Obj needs { Rt } { mo(k(c"All,Electronic,Lo-Fi,Hip-Hop/Rap,House,Ambient,Jazz"), c"componentsSeparatedByString:", k(c",")) }
+
+fn escaped(text: Obj) -> Obj needs { Rt } {
+    mo(text, c"stringByAddingPercentEncodingWithAllowedCharacters:", m(cls(c"NSCharacterSet"), c"alphanumericCharacterSet"))
+}
+
+fn search(me: Obj, text: Obj, small: bool) needs { Rt } {
+    let address = join(k(c"https://api.audius.co/v1/tracks/search?app_name=systole&query="), escaped(text))
+    let _ = keep(me, if small { c"spotSmall" } else { c"spotLarge" }, nil())
+    let _ = keep(me, if small { c"openSmall" } else { c"openLarge" }, nil())
+    let what = ask(me, address, small)
+    // Spotify answers the same question on its own; the results meet in `show_found`.
+    api(me, join(if small { k(c"/search?type=track&limit=10&q=") } else { k(c"/search?type=track,artist,album,playlist,show&limit=10&q=") }, escaped(text)), join(k(c"spot "), what))
+}
+
+/// Search results: this Mac first, then Spotify, then the open catalogue.
+priv fn show_found(me: Obj, small: bool, failed: bool) needs { Rt } {
+    let rows = copy_list(my(me, if small { c"matchSmall" } else { c"matchLarge" }))
+    let _ = mo(rows, c"addObjectsFromArray:", copy_list(my(me, if small { c"spotSmall" } else { c"spotLarge" })))
+    let _ = mo(rows, c"addObjectsFromArray:", copy_list(my(me, if small { c"openSmall" } else { c"openLarge" })))
+    let _ = keep(me, if small { c"rowsSmall" } else { c"rowsLarge" }, rows)
+    if !small { status(me, if count(rows) > 0 { k(c"") } else if failed { k(c"The catalogue didn't answer. Your own music still plays.") } else { k(c"Nothing found.") }) }
+    reload(me)
+}
+
+/// Songs on this Mac whose title or artist has the text.
+fn local_matches(me: Obj, text: Obj) -> Obj needs { Rt } {
+    let words = mo(mo(cls(c"NSArray"), c"arrayWithObject:", text), c"arrayByAddingObject:", text)
+    let rule = moo(cls(c"NSPredicate"), c"predicateWithFormat:argumentArray:", k(c"title CONTAINS[cd] %@ OR artist CONTAINS[cd] %@"), words)
+    copy_list(mo(my(me, c"local"), c"filteredArrayUsingPredicate:", rule))
+}
+
+fn catalogue_tracks(json: Obj) -> Obj needs { Rt } {
+    let out = list()
+    let rows = at(json, c"data")
+    if !is_a(rows, c"NSArray") { return out }
+    for i in 0..count(rows) {
+        let row = item(rows, i)
+        let id = at(row, c"id")
+        let gate = at(row, c"is_stream_gated")
+        let gated = is_a(gate, c"NSNumber") && gb(gate, c"boolValue")
+        if is_a(id, c"NSString") && is_a(at(row, c"title"), c"NSString") && !gated {
+            let t = dict()
+            put(t, c"id", join(k(c"audius:"), id))
+            put(t, c"title", at(row, c"title"))
+            let artist = at(at(row, c"user"), c"name")
+            put(t, c"artist", if is_a(artist, c"NSString") { artist } else { k(c"") })
+            let art = at(at(row, c"artwork"), c"480x480")
+            put(t, c"art", if is_a(art, c"NSString") { art } else { k(c"") })
+            put(t, c"url", join(join(k(c"https://api.audius.co/v1/tracks/"), id), k(c"/stream?app_name=systole")))
+            if is_a(at(row, c"duration"), c"NSNumber") { put(t, c"secs", at(row, c"duration")) }
+            let _ = mo(out, c"addObject:", t)
+        }
+    }
+    out
+}
+
+@c_fn("systole_data")
+pub fn on_data(this: Obj, cmd: Sel, session: Obj, task: Obj, data: Obj) needs { Rt } {
+    let _ = mo(my(task, c"bytes"), c"appendData:", data)
+}
+
+@c_fn("systole_done")
+pub fn on_done(this: Obj, cmd: Sel, session: Obj, task: Obj, problem: Obj) needs { Rt } {
+    let what = m(task, c"taskDescription")
+    let bytes = my(task, c"bytes")
+    // Soloist's socket ends here too, and it never had an answer to read.
+    if !bytes.ok() { return }
+    if asked_too_fast(this, task, what) { return }
+    if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"art ")) {
+        let address = mi(what, c"substringFromIndex:", 4)
+        let image = m(mo(m(cls(c"NSImage"), c"alloc"), c"initWithData:", bytes), c"autorelease")
+        if !problem.ok() && image.ok() { art_arrived(this, address, image) }
+        return
+    }
+    if same(what, k(c"soloist")) {
+        soloist_arrived(this, bytes, problem)
+        return
+    }
+    let json = Rt.send_oio(cls(c"NSJSONSerialization"), Rt.sel(c"JSONObjectWithData:options:error:"), bytes, 0, nil())
+    if same(what, k(c"token")) {
+        token_arrived(this, json)
+        return
+    }
+    if same(what, k(c"rail")) {
+        rail_page(this, json)
+        return
+    }
+    if same(what, k(c"saved")) {
+        saved_page(this, json)
+        return
+    }
+    if same(what, k(c"me")) {
+        let _ = keep(this, c"meId", at(json, c"id"))
+        fill_adders(this)
+        return
+    }
+    if same(what, k(c"devices")) {
+        devices_arrived(this, json)
+        return
+    }
+    if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"has ")) {
+        has_arrived(this, mi(what, c"substringFromIndex:", 4), json)
+        return
+    }
+    if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"link ")) {
+        link_arrived(this, what, json)
+        return
+    }
+    if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"did ")) {
+        did(this, what, json, gi(m(task, c"response"), c"statusCode"))
+        return
+    }
+    if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"words ")) {
+        lyrics_arrived(this, mi(what, c"substringFromIndex:", 6), json)
+        return
+    }
+    if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"home ")) {
+        home_part(this, what, json)
+        return
+    }
+    if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"strip ")) {
+        if same(mi(what, c"substringFromIndex:", 6), my(this, c"wantPage")) { strip_arrived(this, json) }
+        return
+    }
+    if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"page ")) {
+        spotify_page(this, what, json)
+        return
+    }
+    let from_spotify = Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"spot "))
+    let question = if from_spotify { mi(what, c"substringFromIndex:", 5) } else { what }
+    let small = same(question, my(this, c"wantSmall"))
+    if !small && !same(question, my(this, c"wantLarge")) { return }
+    if from_spotify {
+        let _ = keep(this, if small { c"spotSmall" } else { c"spotLarge" }, spotify_tracks(at(at(json, c"tracks"), c"items")))
+        if !small && my_n(this, c"section") == 4 { strip_arrived(this, json) }
+        show_found(this, small, false)
+        return
+    }
+    let failed = problem.ok() || !is_a(at(json, c"data"), c"NSArray")
+    let found = catalogue_tracks(json)
+    if small || my_n(this, c"section") == 4 {
+        let _ = keep(this, if small { c"openSmall" } else { c"openLarge" }, found)
+        show_found(this, small, failed)
+        return
+    }
+    let _ = keep(this, c"rowsAll", found)
+    status(this, if count(found) > 0 { k(c"") } else { k(c"The catalogue didn't answer. Your own music still plays.") })
+    tidy(this)
+}
+
+// ---- Music on this Mac, read a few files at a time so the window stays quick.
+
+fn start_scan(me: Obj) needs { Rt } {
+    let _ = keep(me, c"local", list())
+    let _ = keep(me, c"folders", copy_list(saved(c"folders")))
+    if count(my(me, c"folders")) == 0 {
+        let dir = mo(m(m(cls(c"NSFileManager"), c"defaultManager"), c"homeDirectoryForCurrentUser"), c"URLByAppendingPathComponent:", k(c"Music"))
+        let _ = mo(my(me, c"folders"), c"addObject:", m(dir, c"path"))
+    }
+    let _ = keep(me, c"walk", nil())
+    let _ = m(my(me, c"scanner"), c"invalidate")
+    let _ = keep(me, c"scanner", Rt.send_timer(cls(c"NSTimer"), Rt.sel(c"scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:"), 0.02, me, Rt.sel(c"scan:"), nil(), true))
+}
+
+fn read_file(me: Obj, path: Obj) needs { Rt } {
+    let asset = mo(cls(c"AVURLAsset"), c"assetWithURL:", mo(cls(c"NSURL"), c"fileURLWithPath:", path))
+    let t = dict()
+    put(t, c"id", path)
+    put(t, c"url", path)
+    put(t, c"art", k(c""))
+    put(t, c"artist", k(c"On this Mac"))
+    put(t, c"title", m(m(path, c"lastPathComponent"), c"stringByDeletingPathExtension"))
+    let tags = m(asset, c"commonMetadata")
+    for i in 0..count(tags) {
+        let tag = item(tags, i)
+        let key = m(tag, c"commonKey")
+        let text = m(tag, c"stringValue")
+        if same(key, k(c"artwork")) {
+            let image = m(mo(m(cls(c"NSImage"), c"alloc"), c"initWithData:", m(tag, c"dataValue")), c"autorelease")
+            if image.ok() {
+                // The restored song may already be waiting for this cover.
+                art_arrived(me, path, image)
+                // A cover inside a file can't be asked for again, so it is kept.
+                if !my(me, c"ownCovers").ok() { let _ = keep(me, c"ownCovers", dict()) }
+                let _ = moo(my(me, c"ownCovers"), c"setObject:forKey:", image, path)
+                put(t, c"art", path)
+            }
+        } else if text.ok() && gi(text, c"length") > 0 {
+            if same(key, k(c"title")) { put(t, c"title", text) }
+            if same(key, k(c"artist")) { put(t, c"artist", text) }
+        }
+    }
+    let secs = Rt.seconds(Rt.get_time(asset, Rt.sel(c"duration")))
+    if secs > 0.0 { put(t, c"secs", mf(cls(c"NSNumber"), c"numberWithDouble:", secs)) }
+    let _ = mo(my(me, c"local"), c"addObject:", t)
+}
+
+@c_fn("systole_scan")
+pub fn on_scan(this: Obj, cmd: Sel, timer: Obj) needs { Rt } {
+    let folders = my(this, c"folders")
+    if !my(this, c"walk").ok() {
+        if count(folders) == 0 {
+            let _ = m(timer, c"invalidate")
+            let _ = keep(this, c"scanner", nil())
+            if my_n(this, c"section") == 1 { show_section(this, 1) }
+            return
+        }
+        let _ = keep(this, c"root", item(folders, 0))
+        let _ = mi(folders, c"removeObjectAtIndex:", 0)
+        let _ = keep(this, c"walk", mo(m(cls(c"NSFileManager"), c"defaultManager"), c"enumeratorAtPath:", my(this, c"root")))
+        return
+    }
+    let kinds = mo(k(c"mp3,m4a,aac,flac,wav,aiff,aif"), c"componentsSeparatedByString:", k(c","))
+    for _ in 0..60 {
+        let name = m(my(this, c"walk"), c"nextObject")
+        if !name.ok() {
+            let _ = keep(this, c"walk", nil())
+            return
+        }
+        if Rt.get_bo(kinds, Rt.sel(c"containsObject:"), m(m(name, c"pathExtension"), c"lowercaseString")) {
+            let path = mo(my(this, c"root"), c"stringByAppendingPathComponent:", name)
+            if place(my(this, c"local"), path) < 0 { read_file(this, path) }
+            return
+        }
+    }
+}
+
+// ---- Playing.
+
+fn is_playing(me: Obj) -> bool needs { Rt } {
+    if is_spotify(current(me)) { my_n(me, c"spPlaying") == 1 } else { gi(my(me, c"player"), c"timeControlStatus") != 0 }
+}
+fn position(me: Obj) -> f64 needs { Rt } {
+    if is_spotify(current(me)) { spotify_position(me) } else { Rt.seconds(Rt.get_time(my(me, c"player"), Rt.sel(c"currentTime"))) }
+}
+fn seek(me: Obj, seconds: f64) needs { Rt } {
+    if is_spotify(current(me)) { tell(me, c"seek", c"position_ms", num((seconds * 1000.0).to_i64())) } else { let _ = Rt.send_time(my(me, c"player"), Rt.sel(c"seekToTime:"), Rt.time_make(seconds, 600)) }
+}
+/// Changes how loud it is without changing the setting.
+fn loud(me: Obj, v: f64) needs { Rt } {
+    let _ = Rt.send_f32(my(me, c"player"), Rt.sel(c"setVolume:"), (v * v).to_f32())
+    tell(me, c"set_volume", c"volume", num((v * 100.0).to_i64()))
+}
+fn set_volume(me: Obj, v: f64) needs { Rt } {
+    loud(me, v)
+    save(c"volume", mf(cls(c"NSNumber"), c"numberWithDouble:", v))
+    let sliders = my(me, c"volumes")
+    for i in 0..count(sliders) { let _ = mf(item(sliders, i), c"setDoubleValue:", v) }
+}
+
+fn start(me: Obj) needs { Rt } {
+    let track = current(me)
+    if !track.ok() { return }
+    save(c"queue", my(me, c"queue"))
+    save(c"index", num(my_n(me, c"index")))
+    if is_spotify(track) {
+        play_spotify(me, track)
+        show_track(me)
+        reload(me)
+        return
+    }
+    if my_n(me, c"spPlaying") == 1 { say(me, c"pause") }
+    keep_n(me, c"follow", 0)
+    let address = at(track, c"url")
+    let remote = Rt.get_bo(address, Rt.sel(c"hasPrefix:"), k(c"https:"))
+    let url = if remote { mo(cls(c"NSURL"), c"URLWithString:", address) } else { mo(cls(c"NSURL"), c"fileURLWithPath:", address) }
+    let player = my(me, c"player")
+    let _ = mo(player, c"replaceCurrentItemWithPlayerItem:", mo(cls(c"AVPlayerItem"), c"playerItemWithURL:", url))
+    let _ = m(player, c"play")
+    show_track(me)
+    reload(me)
+}
+
+fn toggle(me: Obj) needs { Rt } {
+    let player = my(me, c"player")
+    if !current(me).ok() { choose(me, my(me, c"rowsLarge"), 0) } else if is_spotify(current(me)) {
+        // With nothing loaded yet, as after a restart, the song has to be asked for by name.
+        if my_n(me, c"spPlaying") == 1 { say(me, c"pause") } else if my(me, c"spUri").ok() && spotify_position(me) > 0.0 { say(me, c"play") } else { start(me) }
+    } else if !m(player, c"currentItem").ok() { start(me) } else if gi(player, c"timeControlStatus") == 0 { let _ = m(player, c"play") } else { let _ = m(player, c"pause") }
+    refresh(me)
+}
+
+fn advance(me: Obj, ended: bool) needs { Rt } {
+    if my_n(me, c"follow") == 1 {
+        say(me, c"skip_next")
+        return
+    }
+    let next = next_index(my_n(me, c"index"), count(my(me, c"queue")), Repeat.from_i64(my_n(me, c"repeat")), ended)
+    if next < 0 && keep_going(me) { next = my_n(me, c"index") + 1 }
+    if next < 0 { return }
+    keep_n(me, c"index", next)
+    start(me)
+}
+
+fn back(me: Obj) needs { Rt } {
+    if my_n(me, c"follow") == 1 {
+        say(me, c"skip_prev")
+        return
+    }
+    let now = my_n(me, c"index")
+    let to = previous_index(now, position(me))
+    if to == now { seek(me, 0.0) } else {
+        keep_n(me, c"index", to)
+        start(me)
+    }
+}
+
+/// Moves a song still to come from one place in "Up next" to another.
+fn reorder(me: Obj, from: i64, to: i64) needs { Rt } {
+    let queue = my(me, c"queue")
+    let base = my_n(me, c"index") + 1
+    let track = item(queue, base + from)
+    if !track.ok() || my_n(me, c"follow") == 1 { return }
+    let _ = m(m(track, c"retain"), c"autorelease")
+    let _ = mi(queue, c"removeObjectAtIndex:", base + from)
+    let _ = Rt.send_oi(queue, Rt.sel(c"insertObject:atIndex:"), track, base + landing(from, to))
+    save(c"queue", queue)
+    reload(me)
+}
+
+/// Mixes what is still to come. The song that plays, and those before it, stay.
+fn mix(me: Obj) needs { Rt } {
+    let queue = my(me, c"queue")
+    let first = my_n(me, c"index") + 1
+    let i = count(queue) - 1
+    while i > first {
+        let j = first + Rt.random((i - first + 1).to_u32()).to_i64()
+        let _ = Rt.send_ii(queue, Rt.sel(c"exchangeObjectAtIndex:withObjectAtIndex:"), i, j)
+        i -= 1
+    }
+    settle(me, queue, first)
+}
+
+fn shuffle(me: Obj) needs { Rt } {
+    let on = my_n(me, c"shuffle") == 0
+    if my_n(me, c"follow") == 1 {
+        tell(me, c"set_shuffle", c"enabled", flag(on))
+        return
+    }
+    keep_n(me, c"shuffle", if on { 1 } else { 0 })
+    save(c"shuffle", num(my_n(me, c"shuffle")))
+    if on {
+        let _ = keep(me, c"straight", copy_list(my(me, c"queue")))
+        mix(me)
+    } else if count(my(me, c"straight")) > 0 {
+        let id = at(current(me), c"id")
+        let _ = keep(me, c"queue", copy_list(my(me, c"straight")))
+        let where = place(my(me, c"queue"), id)
+        keep_n(me, c"index", if where < 0 { 0 } else { where })
+    }
+    if my_n(me, c"section") == 3 { show_section(me, 3) } else { reload(me) }
+    refresh(me)
+}
+
+/// Plays a row and queues the rest of its list behind it.
+fn choose(me: Obj, rows: Obj, row: i64) needs { Rt } {
+    let picked = item(rows, row)
+    if !picked.ok() { return }
+    if opens(picked) {
+        open_row(me, picked)
+        return
+    }
+    own_options(me)
+    keep_n(me, c"follow", 0)
+    let queue = copy_list(rows)
+    let _ = keep(me, c"queue", queue)
+    let _ = keep(me, c"straight", copy_list(rows))
+    keep_n(me, c"index", row)
+    keep_n(me, c"skips", 0)
+    if my_n(me, c"shuffle") == 1 {
+        let _ = Rt.send_ii(queue, Rt.sel(c"exchangeObjectAtIndex:withObjectAtIndex:"), 0, row)
+        keep_n(me, c"index", 0)
+        mix(me)
+    }
+    if my_n(me, c"section") == 3 {
+        let _ = keep(me, c"rowsAll", queue)
+        let _ = keep(me, c"rowsLarge", queue)
+    }
+    start(me)
+}
+
+fn like(me: Obj, track: Obj) needs { Rt } {
+    if !track.ok() || opens(track) { return }
+    if is_spotify(track) && place(my(me, c"liked"), at(track, c"id")) < 0 {
+        like_on_spotify(me, track)
+        return
+    }
+    let liked = my(me, c"liked")
+    let where = place(liked, at(track, c"id"))
+    if where < 0 { let _ = Rt.send_oi(liked, Rt.sel(c"insertObject:atIndex:"), track, 0) } else { let _ = mi(liked, c"removeObjectAtIndex:", where) }
+    save(c"liked", liked)
+    say_briefly(me, join(if where < 0 { k(c"Added to Favourites: ") } else { k(c"Removed from Favourites: ") }, at(track, c"title")))
+    if my_n(me, c"section") == 2 { show_section(me, 2) } else { reload(me) }
+    refresh(me)
+}
+
+fn play_next(me: Obj, track: Obj) needs { Rt } {
+    if !track.ok() || opens(track) { return }
+    let queue = my(me, c"queue")
+    let spot = if count(queue) == 0 { 0 } else { my_n(me, c"index") + 1 }
+    let _ = Rt.send_oi(queue, Rt.sel(c"insertObject:atIndex:"), track, spot)
+    save(c"queue", queue)
+    if my_n(me, c"section") == 3 { show_section(me, 3) } else { reload(me) }
+    say_briefly(me, join(k(c"Plays next: "), at(track, c"title")))
+}
+
+@c_fn("systole_ended")
+pub fn on_ended(this: Obj, cmd: Sel, note: Obj) needs { Rt } { advance(this, true) }
+
+/// Media keys and the system's Now Playing panel.
+@c_fn("systole_key")
+pub fn on_key(this: Obj, cmd: Sel, event: Obj) -> i64 needs { Rt } {
+    let keys = m(cls(c"MPRemoteCommandCenter"), c"sharedCommandCenter")
+    let which = m(event, c"command")
+    if same(which, m(keys, c"nextTrackCommand")) { advance(this, false) } else if same(which, m(keys, c"previousTrackCommand")) { back(this) } else { toggle(this) }
+    0
+}
+
+fn announce(me: Obj) needs { Rt } {
+    let track = current(me)
+    if !track.ok() { return }
+    let info = dict()
+    put(info, c"title", at(track, c"title"))
+    put(info, c"artist", at(track, c"artist"))
+    put(info, c"playbackDuration", at(track, c"secs"))
+    put(info, c"MPNowPlayingInfoPropertyElapsedPlaybackTime", mf(cls(c"NSNumber"), c"numberWithDouble:", position(me)))
+    let playing = is_playing(me)
+    put(info, c"MPNowPlayingInfoPropertyPlaybackRate", num(if playing { 1 } else { 0 }))
+    let center = m(cls(c"MPNowPlayingInfoCenter"), c"defaultCenter")
+    let _ = mo(center, c"setNowPlayingInfo:", info)
+    let _ = mi(center, c"setPlaybackState:", if playing { 1 } else { 2 })
+}
+
+@c_fn("systole_tick")
+pub fn on_tick(this: Obj, cmd: Sel, timer: Obj) needs { Rt } {
+    if is_demo() { take_picture(this) }
+    tick_spotify(this)
+    tick_again(this)
+    tick_sleep(this)
+    note_heard(this)
+    want_lyrics(this)
+    show_words(this)
+    let brief = my_n(this, c"brief")
+    if brief == 1 { status(this, k(c"")) } else if brief > 1 { keep_n(this, c"brief", brief - 1) }
+    let playing = m(my(this, c"player"), c"currentItem")
+    if playing.ok() && gi(playing, c"status") == 2 {
+        // A song that can't play gives way to the next one, three times at most.
+        let skips = my_n(this, c"skips") + 1
+        keep_n(this, c"skips", skips)
+        let _ = mo(my(this, c"player"), c"replaceCurrentItemWithPlayerItem:", nil())
+        status(this, k(c"That song can't be played."))
+        if skips <= 3 { advance(this, false) }
+        return
+    }
+    if playing.ok() && gi(playing, c"status") == 1 { keep_n(this, c"skips", 0) }
+    refresh(this)
+}

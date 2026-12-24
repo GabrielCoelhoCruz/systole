@@ -1,0 +1,241 @@
+/// What Systole remembers and adds by itself: songs heard, lyrics in time, and falling asleep.
+namespace systole
+
+// ---- Songs heard, kept on this Mac only. A song counts after half a minute.
+
+fn note_heard(me: Obj) needs { Rt } {
+    let id = at(current(me), c"id")
+    if !id.ok() || same(id, my(me, c"lastHeard")) || !is_playing(me) || position(me) < 30.0 { return }
+    let _ = keep(me, c"lastHeard", id)
+    let all = m(m(my(me, c"heard"), c"mutableCopy"), c"autorelease")
+    if !all.ok() { all = dict() }
+    // Two months is as far back as anything here looks.
+    let ids = m(all, c"allKeys")
+    for i in 0..count(ids) {
+        if Rt.now() - number(mo(all, c"objectForKey:", item(ids, i))) > 5184000.0 { let _ = mo(all, c"removeObjectForKey:", item(ids, i)) }
+    }
+    let _ = moo(all, c"setObject:forKey:", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.now()), id)
+    let _ = keep(me, c"heard", all)
+    save(c"heard", all)
+}
+/// Heard in the last two weeks.
+fn heard_lately(me: Obj, track: Obj) -> bool needs { Rt } {
+    let id = at(track, c"id")
+    if !id.ok() || !my(me, c"heard").ok() { return false }
+    let when = mo(my(me, c"heard"), c"objectForKey:", id)
+    when.ok() && Rt.now() - number(when) < 1209600.0
+}
+/// Where a shuffle starts: any song, but one not heard lately if there is one.
+fn fresh_start(me: Obj, rows: Obj) -> i64 needs { Rt } {
+    let fresh: Vec<i64> = []
+    for i in 0..count(rows) { if !heard_lately(me, item(rows, i)) { fresh.push(i) } }
+    if fresh.len() > 0 { fresh[Rt.random(fresh.len().to_u32()).to_u64()] } else { Rt.random(std.num.max(count(rows), 1).to_u32()).to_i64() }
+}
+/// Puts what is still to come in the order `arrange` gives.
+fn settle(me: Obj, queue: Obj, first: i64) needs { Rt } {
+    let artists: Vec<i64> = []
+    let heard: Vec<bool> = []
+    let songs = list()
+    for i in first..count(queue) {
+        let song = item(queue, i)
+        artists.push(gi(at(song, c"artist"), c"hash"))
+        heard.push(heard_lately(me, song))
+        let _ = mo(songs, c"addObject:", song)
+    }
+    let order = arrange(gi(at(item(queue, first - 1), c"artist"), c"hash"), artists, heard)
+    let to = first
+    for from in order {
+        let _ = Rt.send_io(queue, Rt.sel(c"replaceObjectAtIndex:withObject:"), to, item(songs, from.to_i64()))
+        to += 1
+    }
+}
+
+// ---- Lyrics, from the open library at lrclib.net. It gets the song's title and artist, and only while Lyrics is on.
+
+const LINES: i64 = 7
+
+fn lyrics_on(me: Obj) -> bool needs { Rt } { my_n(me, c"lyrics") == 1 }
+
+fn before_text(text: Obj, mark: std.ffi.CStr) -> Obj needs { Rt } { item(mo(text, c"componentsSeparatedByString:", k(mark)), 0) }
+
+fn want_lyrics(me: Obj) needs { Rt } {
+    let track = current(me)
+    let id = at(track, c"id")
+    if !lyrics_on(me) || !id.ok() || same(id, my(me, c"wordsFor")) { return }
+    let title = at(track, c"title")
+    // The song's name can still be on its way.
+    if same(title, k(c"Spotify")) { return }
+    let _ = keep(me, c"wordsFor", id)
+    let _ = keep(me, c"words", nil())
+    keep_n(me, c"line", -2)
+    say_words(me, k(c"Looking for the lyrics…"))
+    // "feat." and "- Remastered" are written differently everywhere, so the search goes without them.
+    let plain = before_text(before_text(before_text(title, c" (feat"), c" (with"), c" - ")
+    let who = before_text(at(track, c"artist"), c" · Spotify")
+    let address = join(join(join(k(c"https://lrclib.net/api/search?track_name="), escaped(plain)), k(c"&artist_name=")), escaped(who))
+    fetch(me, address, join(k(c"words "), id))
+}
+
+fn lyrics_arrived(me: Obj, id: Obj, json: Obj) needs { Rt } {
+    if !same(id, my(me, c"wordsFor")) { return }
+    // The same song at the same length, so the lines fall where they are sung.
+    let best = nil()
+    let off = 4.0
+    if is_a(json, c"NSArray") {
+        for i in 0..count(json) {
+            let one = item(json, i)
+            let gap = number(at(one, c"duration")) - number(at(current(me), c"secs"))
+            let far = if gap < 0.0 { 0.0 - gap } else { gap }
+            if text_of(at(one, c"syncedLyrics")) && far < off {
+                best = at(one, c"syncedLyrics")
+                off = far
+            }
+        }
+    }
+    if !best.ok() {
+        say_words(me, k(c"No timed lyrics for this song."))
+        return
+    }
+    let out = list()
+    let rows = mo(best, c"componentsSeparatedByString:", k(c"\n"))
+    for i in 0..count(rows) {
+        // Each is "[01:23.45] words".
+        let halves = mo(item(rows, i), c"componentsSeparatedByString:", k(c"]"))
+        let clock = mo(item(halves, 0), c"componentsSeparatedByString:", k(c":"))
+        if count(halves) >= 2 && count(clock) == 2 && gi(item(clock, 0), c"length") > 1 {
+            let line = dict()
+            put(line, c"at", mf(cls(c"NSNumber"), c"numberWithDouble:", gf(mi(item(clock, 0), c"substringFromIndex:", 1), c"doubleValue") * 60.0 + gf(item(clock, 1), c"doubleValue")))
+            put(line, c"text", mo(item(halves, 1), c"stringByTrimmingCharactersInSet:", m(cls(c"NSCharacterSet"), c"whitespaceAndNewlineCharacterSet")))
+            let _ = mo(out, c"addObject:", line)
+        }
+    }
+    let _ = keep(me, c"words", out)
+    keep_n(me, c"line", -2)
+    show_words(me)
+}
+
+fn say_words(me: Obj, text: Obj) needs { Rt } {
+    let labels = my(me, c"wordLines")
+    for i in 0..count(labels) { write(item(labels, i), if i == 1 { text } else { k(c"") }) }
+}
+
+/// The line being sung, one before it and the ones that follow. Runs on every tick.
+fn show_words(me: Obj) needs { Rt } {
+    let words = my(me, c"words")
+    if !lyrics_on(me) || count(words) == 0 { return }
+    // Half the time between two ticks, so lines are neither early nor late on average.
+    let now = position(me) + 0.25
+    let line: i64 = -1
+    for i in 0..count(words) { if number(at(item(words, i), c"at")) <= now { line = i } }
+    if line == my_n(me, c"line") { return }
+    keep_n(me, c"line", line)
+    let labels = my(me, c"wordLines")
+    for i in 0..count(labels) {
+        let text = at(item(words, line - 1 + i), c"text")
+        write(item(labels, i), if text.ok() && gi(text, c"length") == 0 { k(c"♪") } else { text })
+    }
+    show_in_bar(me)
+}
+/// The line being sung now, for the menu bar.
+fn sung(me: Obj) -> Obj needs { Rt } {
+    if !lyrics_on(me) || !same(at(current(me), c"id"), my(me, c"wordsFor")) { return nil() }
+    let text = at(item(my(me, c"words"), my_n(me, c"line")), c"text")
+    if text.ok() && gi(text, c"length") > 0 { text } else { nil() }
+}
+
+fn words_view(me: Obj) -> Obj needs { Rt } {
+    let all = keep(me, c"wordsView", stack(true, 12.0))
+    pad(all, 10.0, 12.0)
+    for i in 0..LINES {
+        let line = twin(me, c"wordLines", label(if i == 1 { 19.0 } else { 14.5 }, if i == 1 { 0.4 } else { 0.23 }, if i == 1 { foam() } else { mist() }))
+        let _ = mi(line, c"setLineBreakMode:", 0)
+        let _ = mi(line, c"setMaximumNumberOfLines:", 3)
+        let _ = mf(line, c"setPreferredMaxLayoutWidth:", 256.0)
+        if i != 1 { let _ = mf(line, c"setAlphaValue:", if i == 0 { 0.45 } else { 1.0 - (i - 2).to_f64() * 0.14 }) }
+        add(all, line)
+    }
+    // Takes the room that is left, which keeps the lines at the top.
+    add(all, spacer())
+    all
+}
+
+/// Turns the panel under the record from "Up next" to the lyrics, and back.
+fn show_lyrics(me: Obj, on: bool) needs { Rt } {
+    keep_n(me, c"lyrics", if on { 1 } else { 0 })
+    save(c"lyrics", num(my_n(me, c"lyrics")))
+    let _ = mb(my(me, c"wordsView"), c"setHidden:", !on)
+    let _ = mb(m(my(me, c"tableNext"), c"enclosingScrollView"), c"setHidden:", on)
+    let _ = mo(my(me, c"lyricsKey"), c"setContentTintColor:", if on { red() } else { mist() })
+    if on {
+        if current(me).ok() { want_lyrics(me) } else { say_words(me, k(c"Play a song to see its lyrics.")) }
+        keep_n(me, c"line", -2)
+        show_words(me)
+    }
+    show_in_bar(me)
+}
+
+// ---- Sleep timer.
+
+fn sleep_menu(me: Obj, from: Obj) needs { Rt } {
+    let menu = m(new(c"NSMenu"), c"autorelease")
+    let names = [c"Sleep in 15 minutes", c"Sleep in 30 minutes", c"Sleep in 1 hour", c"Sleep after this song", c"Don't sleep"]
+    for i in 0..5 {
+        if i < 4 || is_sleepy(me) { wire(me, menu_item(menu, names[i], c"act:", c""), 80 + i.to_i64()) }
+    }
+    let _ = Rt.send_menu(menu, Rt.sel(c"popUpMenuPositioningItem:atLocation:inView:"), nil(), 0.0, 0.0, from)
+}
+fn is_sleepy(me: Obj) -> bool needs { Rt } { my(me, c"sleepAt").ok() || my(me, c"sleepSong").ok() }
+
+fn set_sleep(me: Obj, choice: i64) needs { Rt } {
+    wake(me)
+    if choice < 3 {
+        // A test can make its minutes shorter.
+        let minute = if saved(c"testMinute").ok() { number(saved(c"testMinute")) } else { 60.0 }
+        let minutes = if choice == 0 { 15.0 } else if choice == 1 { 30.0 } else { 60.0 }
+        let _ = keep(me, c"sleepAt", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.now() + minutes * minute))
+        say_briefly(me, join(join(k(c"Music fades out in "), ns("${minutes.to_u64()}")), k(c" minutes.")))
+    } else if choice == 3 && current(me).ok() {
+        let _ = keep(me, c"sleepSong", at(current(me), c"id"))
+        say_briefly(me, k(c"Music stops after this song."))
+    }
+    light_moon(me)
+}
+fn light_moon(me: Obj) needs { Rt } { let _ = mo(my(me, c"moon"), c"setContentTintColor:", if is_sleepy(me) { red() } else { mist() }) }
+
+/// Forgets the timer and gives back the volume a fade had taken.
+fn wake(me: Obj) needs { Rt } {
+    let _ = keep(me, c"sleepAt", nil())
+    let _ = keep(me, c"sleepSong", nil())
+    if my_n(me, c"fading") == 1 {
+        keep_n(me, c"fading", 0)
+        loud(me, loudness())
+    }
+    light_moon(me)
+}
+fn hush(me: Obj) needs { Rt } {
+    if is_playing(me) { if is_spotify(current(me)) { say(me, c"pause") } else { let _ = m(my(me, c"player"), c"pause") } }
+}
+
+fn tick_sleep(me: Obj) needs { Rt } {
+    if !is_sleepy(me) { return }
+    let song = my(me, c"sleepSong")
+    if song.ok() {
+        let left = number(at(current(me), c"secs")) - position(me)
+        // The song can also have been skipped; the promise was for that one.
+        if !same(song, at(current(me), c"id")) || (left < 1.0 && position(me) > 1.0) {
+            hush(me)
+            wake(me)
+        }
+        return
+    }
+    let left = number(my(me, c"sleepAt")) - Rt.now()
+    if left <= 0.0 {
+        hush(me)
+        wake(me)
+        say_briefly(me, k(c"Good night."))
+    } else if left < 20.0 && my_n(me, c"follow") == 0 {
+        // Another device keeps its own volume, so only music on this Mac fades.
+        keep_n(me, c"fading", 1)
+        loud(me, loudness() * left / 20.0)
+    }
+}

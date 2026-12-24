@@ -1,0 +1,99 @@
+/// The soundtrack, made one sample at a time: a heart, then a song built on its beat.
+namespace film
+
+const RATE: f64 = 48000.0
+const TAU: f64 = 6.283185307179586
+
+fn sine(phase: f64) -> f64 { std.f64.sin(phase * TAU) }
+/// A saw with its edges taken off: a few harmonics, fewer when `soft`.
+fn reed(hz: f64, t: f64, bright: u64) -> f64 {
+    let out = 0.0
+    for n in 1..bright + 1 { out += sine(hz * n.to_f64() * t) / n.to_f64() }
+    out * 0.6
+}
+/// A knock that falls in pitch as it dies away.
+fn knock(t: f64, high: f64, low: f64, length: f64) -> f64 {
+    if t < 0.0 || t > length * 6.0 { return 0.0 }
+    let phase = low * t + (high - low) * 0.035 * (1.0 - std.f64.exp(0.0 - t / 0.035))
+    sine(phase) * std.f64.exp(0.0 - t / length)
+}
+fn note(n: f64) -> f64 { 440.0 * std.f64.exp2((n - 69.0) / 12.0) }
+
+/// Noise that is the same on every run.
+struct Dice { seed: u64 }
+fn Dice.roll(mut d: Dice) -> f64 {
+    d.seed = d.seed ^ ((d.seed << 13) & 4294967295)
+    d.seed = d.seed ^ (d.seed >> 17)
+    d.seed = d.seed ^ ((d.seed << 5) & 4294967295)
+    d.seed.to_f64() / 2147483648.0 - 1.0
+}
+
+/// How loud the band is `b` beats in: absent for the opening, whole for the tour, asleep, then back.
+fn band(b: f64) -> f64 {
+    if b < 9.0 { 0.0 } else if b < 14.0 { 0.45 } else if b < 48.0 { 1.0 } else if b < 53.0 { mix(1.0, 0.0, glide(b, 48.0, 52.4)) } else if b < 71.0 { 1.0 } else { mix(1.0, 0.0, glide(b, 71.0, 75.0)) }
+}
+
+pub fn soundtrack() -> std.bytes.Bytes {
+    let frames = (BEATS * BEAT * RATE).to_u64()
+    let out = std.bytes.Bytes.with_capacity(frames * 4 + 44)
+    out.push_str("RIFF")
+    out.push_u32_le((frames * 4 + 36).to_u32())
+    out.push_str("WAVEfmt ")
+    out.push_u32_le(16)
+    out.push_u16_le(1)
+    out.push_u16_le(2)
+    out.push_u32_le(48000)
+    out.push_u32_le(192000)
+    out.push_u16_le(4)
+    out.push_u16_le(16)
+    out.push_str("data")
+    out.push_u32_le((frames * 4).to_u32())
+    // A minor, F, C and G, four beats each, as notes for the bass and three for the chord.
+    let chords: [[f64; 4]; 4] = [[45.0, 57.0, 60.0, 64.0], [41.0, 57.0, 60.0, 65.0], [48.0, 55.0, 60.0, 64.0], [43.0, 55.0, 59.0, 62.0]]
+    let steps: [u64; 8] = [1, 2, 3, 2, 3, 1, 2, 3]
+    let dice = Dice { seed: 2463534242 }
+    let low_l = 0.0
+    let low_r = 0.0
+    let echo: Vec<f64> = []
+    for _ in 0..21600u64 { echo.push(0.0) }
+    for i in 0..frames {
+        let t = i.to_f64() / RATE
+        let b = t / BEAT
+        let whole = std.f64.floor(b)
+        let since = (b - whole) * BEAT
+        let play = band(b)
+        let chord = chords[((b / 4.0).to_u64()) % 4]
+        // The heart is there from the first frame to the last.
+        let heart = knock(since, 120.0, 46.0, 0.11) + 0.55 * knock(since - 0.3 * BEAT, 95.0, 42.0, 0.09)
+        let duck = 1.0 - 0.55 * std.f64.exp(0.0 - since * 9.0)
+        let half = b * 2.0 - std.f64.floor(b * 2.0)
+        let bass = reed(note(chord[0] - 12.0), t, 5) * std.f64.exp(0.0 - half * 1.6)
+        let pad_l = 0.0
+        let pad_r = 0.0
+        for n in 1..4u64 {
+            pad_l += reed(note(chord[n]) * 1.002, t, 4)
+            pad_r += reed(note(chord[n]) * 0.998, t, 4)
+        }
+        // Eighth notes that answer themselves, a little late.
+        let eighth = (b * 2.0).to_u64()
+        let into = half * BEAT / 2.0
+        let pluck = reed(note(chord[steps[eighth % 8]] + 12.0), into, 6) * std.f64.exp(0.0 - into * 11.0) * std.num.min(into * 400.0, 1.0)
+        let place = i % 21600
+        let late = echo[place]
+        echo[place] = pluck * play + late * 0.42
+        let noise = dice.roll()
+        let quarter = b * 4.0 - std.f64.floor(b * 4.0)
+        let hat = noise * std.f64.exp(0.0 - quarter * 14.0) * if (b * 4.0).to_u64() % 2 == 1 { 0.05 } else { 0.022 }
+        let clap = if whole.to_u64() % 2 == 1 { noise * std.f64.exp(0.0 - since * 22.0) * 0.16 } else { 0.0 }
+        let drums = if b >= 14.0 { play } else { 0.0 }
+        let l = heart * 0.62 + (bass * 0.20 * duck + pad_l * 0.045 * duck + pluck * 0.11 + late * 0.10) * play + (hat + clap) * drums
+        let r = heart * 0.62 + (bass * 0.20 * duck + pad_r * 0.045 * duck + pluck * 0.09 + late * 0.14) * play + (hat * 0.8 + clap) * drums
+        // Falling asleep takes the brightness first.
+        let open = if b > 48.0 && b < 53.0 { mix(1.0, 0.03, glide(b, 48.0, 51.0)) } else { 0.85 }
+        low_l += (l - low_l) * open
+        low_r += (r - low_r) * open
+        let end = 1.0 - glide(b, BEATS - 0.6, BEATS)
+        for v in [low_l, low_r] { out.push_u16_le(((std.f64.tanh(v * 1.15) * 31000.0 * end + 65536.0).to_u64() % 65536).to_u16()) }
+    }
+    out
+}

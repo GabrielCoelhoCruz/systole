@@ -1,0 +1,37 @@
+/// When things happen and how they move. Free of drawing, so tests can run it alone.
+namespace film
+
+/// One heartbeat. Every cut and every sound falls on one.
+pub const BEAT: f64 = 0.6
+pub const BEATS: f64 = 78.0
+
+/// 0 before `from`, 1 after `to`, and in between a move that starts fast and settles.
+pub fn ease(t: f64, from: f64, to: f64) -> f64 {
+    let x = std.num.clamp((t - from) / (to - from), 0.0, 1.0)
+    1.0 - std.f64.pow(1.0 - x, 4.0)
+}
+/// The same, slow at both ends: for the camera.
+pub fn glide(t: f64, from: f64, to: f64) -> f64 {
+    let x = std.num.clamp((t - from) / (to - from), 0.0, 1.0)
+    x * x * x * (x * (x * 6.0 - 15.0) + 10.0)
+}
+pub fn mix(a: f64, b: f64, x: f64) -> f64 { a + (b - a) * x }
+/// In at `from`, out by `to`, each over a third of a beat.
+pub fn show(b: f64, from: f64, to: f64) -> f64 { std.num.min(ease(b, from, from + 0.7), 1.0 - glide(b, to - 0.4, to)) }
+
+/// How hard the heart is pushing, `b` beats in: a sharp first knock and a softer second.
+pub fn pulse(b: f64) -> f64 {
+    let x = b - std.f64.floor(b)
+    std.f64.exp(0.0 - x * 9.0) + if x > 0.3 { 0.45 * std.f64.exp(0.0 - (x - 0.3) * 11.0) } else { 0.0 }
+}
+
+/// The shape of one beat on a monitor, for `x` from 0 to 1, in heights from -1 to 1.
+pub fn trace(x: f64) -> f64 {
+    let points: [(f64, f64); 12] = [(0.0, 0.0), (0.30, 0.0), (0.36, 0.14), (0.42, 0.0), (0.46, -0.16), (0.51, 1.0), (0.57, -0.42), (0.61, 0.0), (0.70, 0.0), (0.76, 0.22), (0.83, 0.0), (1.0, 0.0)]
+    for i in 1..12u64 {
+        let a = points[i - 1]
+        let b = points[i]
+        if x <= b.0 { return mix(a.1, b.1, (x - a.0) / (b.0 - a.0)) }
+    }
+    0.0
+}

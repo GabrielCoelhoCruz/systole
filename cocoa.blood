@@ -1,0 +1,182 @@
+/// The Objective-C runtime, called directly. Each `send_*` is `objc_msgSend` with one argument shape.
+/// A rect goes as four `f64`: on arm64 it travels in the same registers.
+namespace systole
+
+@repr(transparent) @derive(Copy) pub struct Obj { pub raw: u64 }
+@repr(transparent) @derive(Copy) pub struct Sel { pub raw: u64 }
+@repr(C) @derive(Copy) pub struct Time { pub value: i64, pub scale: i32, pub flags: u32, pub epoch: i64 }
+
+pub extern service Rt {
+    fn get_class(name: std.ffi.CStr) -> Obj = "objc_getClass"
+    fn sel(name: std.ffi.CStr) -> Sel = "sel_registerName"
+    fn pair(sup: Obj, name: std.ffi.CStr, extra: u64) -> Obj = "objc_allocateClassPair"
+    fn register(c: Obj) = "objc_registerClassPair"
+    fn associate(o: Obj, key: Sel, v: Obj, policy: u64) = "objc_setAssociatedObject"
+    fn associated(o: Obj, key: Sel) -> Obj = "objc_getAssociatedObject"
+    fn send(o: Obj, s: Sel) -> Obj = "objc_msgSend"
+    fn send_o(o: Obj, s: Sel, a: Obj) -> Obj = "objc_msgSend"
+    fn send_oo(o: Obj, s: Sel, a: Obj, b: Obj) -> Obj = "objc_msgSend"
+    fn send_ooo(o: Obj, s: Sel, a: Obj, b: Obj, c: Obj) -> Obj = "objc_msgSend"
+    fn send_oso(o: Obj, s: Sel, a: Obj, b: Sel, c: Obj) -> Obj = "objc_msgSend"
+    fn send_osoo(o: Obj, s: Sel, a: Obj, b: Sel, c: Obj, d: Obj) -> Obj = "objc_msgSend"
+    fn send_os(o: Obj, s: Sel, a: Obj, b: Sel) -> Obj = "objc_msgSend"
+    fn send_oi(o: Obj, s: Sel, a: Obj, b: i64) -> Obj = "objc_msgSend"
+    fn send_oio(o: Obj, s: Sel, a: Obj, b: i64, c: Obj) -> Obj = "objc_msgSend"
+    fn send_io(o: Obj, s: Sel, a: i64, b: Obj) -> Obj = "objc_msgSend"
+    fn send_s(o: Obj, s: Sel, a: Sel) -> Obj = "objc_msgSend"
+    fn send_i(o: Obj, s: Sel, a: i64) -> Obj = "objc_msgSend"
+    fn send_ii(o: Obj, s: Sel, a: i64, b: i64) -> Obj = "objc_msgSend"
+    fn send_b(o: Obj, s: Sel, a: bool) -> Obj = "objc_msgSend"
+    fn send_f(o: Obj, s: Sel, a: f64) -> Obj = "objc_msgSend"
+    fn send_f32(o: Obj, s: Sel, a: f32) -> Obj = "objc_msgSend"
+    fn send_ff(o: Obj, s: Sel, a: f64, b: f64) -> Obj = "objc_msgSend"
+    fn send_fi(o: Obj, s: Sel, a: f64, b: f64, i: i64) -> Obj = "objc_msgSend"
+    fn send_of(o: Obj, s: Sel, a: Obj, b: f64) -> Obj = "objc_msgSend"
+    fn send_4f(o: Obj, s: Sel, a: f64, b: f64, c: f64, d: f64) -> Obj = "objc_msgSend"
+    fn send_6f(o: Obj, s: Sel, a: f64, b: f64, c: f64, d: f64, e: f64, f: f64) -> Obj = "objc_msgSend"
+    fn send_window(o: Obj, s: Sel, x: f64, y: f64, w: f64, h: f64, style: u64, backing: u64, later: bool) -> Obj = "objc_msgSend"
+    fn send_popover(o: Obj, s: Sel, x: f64, y: f64, w: f64, h: f64, view: Obj, edge: u64) -> Obj = "objc_msgSend"
+    fn send_timer(o: Obj, s: Sel, every: f64, target: Obj, act: Sel, info: Obj, again: bool) -> Obj = "objc_msgSend"
+    fn send_later(o: Obj, s: Sel, act: Sel, arg: Obj, delay: f64) -> Obj = "objc_msgSend"
+    fn send_cancel(o: Obj, s: Sel, target: Obj, act: Sel, arg: Obj) -> Obj = "objc_msgSend"
+    fn send_bytes(o: Obj, s: Sel, b: [u8], enc: u64) -> Obj = "objc_msgSend"
+    fn send_c(o: Obj, s: Sel, a: std.ffi.CStr) -> Obj = "objc_msgSend"
+    fn send_time(o: Obj, s: Sel, t: Time) -> Obj = "objc_msgSend"
+    fn get_time(o: Obj, s: Sel) -> Time = "objc_msgSend"
+    fn get_i(o: Obj, s: Sel) -> i64 = "objc_msgSend"
+    fn get_f(o: Obj, s: Sel) -> f64 = "objc_msgSend"
+    fn get_b(o: Obj, s: Sel) -> bool = "objc_msgSend"
+    fn get_bo(o: Obj, s: Sel, a: Obj) -> bool = "objc_msgSend"
+    fn time_make(sec: f64, scale: i32) -> Time = "CMTimeMakeWithSeconds"
+    fn seconds(t: Time) -> f64 = "CMTimeGetSeconds"
+    fn random(below: u32) -> u32 = "arc4random_uniform"
+    fn send_area(o: Obj, s: Sel, x: f64, y: f64, w: f64, h: f64, options: u64, owner: Obj, info: Obj) -> Obj = "objc_msgSend"
+    fn view_at(o: Obj, s: Sel, column: i64, row: i64, create: bool) -> Obj = "objc_msgSend"
+    fn layer_time(o: Obj, s: Sel, t: f64, from: Obj) -> f64 = "objc_msgSend"
+    fn get_f32(o: Obj, s: Sel) -> f32 = "objc_msgSend"
+    fn media_time() -> f64 = "CACurrentMediaTime"
+    @c_symbol("systole_point") fn point_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>
+    fn send_make(o: Obj, s: Sel, a: Obj, deep: bool, c: Obj, d: Obj) -> Obj = "objc_msgSend"
+    fn send_menu(o: Obj, s: Sel, first: Obj, x: f64, y: f64, view: Obj) -> bool = "objc_msgSend"
+    fn send_wash(o: Obj, s: Sel, x: f64, y: f64, w: f64, h: f64, angle: f64) -> Obj = "objc_msgSend"
+    fn send_shot(o: Obj, s: Sel, x: f64, y: f64, w: f64, h: f64, rep: Obj) -> Obj = "objc_msgSend"
+    fn send_rep(o: Obj, s: Sel, planes: u64, w: i64, h: i64, bits: i64, samples: i64, alpha: bool, planar: bool, space: Obj, row: i64, pixel: i64) -> Obj = "objc_msgSend"
+    fn send_obs(o: Obj, s: Sel, a: Obj, b: bool, c: Sel) -> Obj = "objc_msgSend"
+    fn method_fits(c: Obj, s: Sel, f: std.ffi.CFn<fn(Obj, Sel, Obj) -> bool>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    @c_symbol("systole_fits") fn fits_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> bool>
+    @c_symbol("systole_press") fn press_cb() -> std.ffi.CFn<fn(Obj, Obj) -> Obj>
+    fn send_ob(o: Obj, s: Sel, a: Obj, b: bool) -> Obj = "objc_msgSend"
+    fn send_vis(o: Obj, s: Sel, p: f32, view: Obj) -> Obj = "objc_msgSend"
+    fn send_u(o: Obj, s: Sel, a: u64) -> Obj = "objc_msgSend"
+    fn data_bytes(o: Obj, s: Sel, b: [u8]) -> Obj = "objc_msgSend"
+    fn now() -> f64 = "CFAbsoluteTimeGetCurrent"
+    fn calloc(n: u64, size: u64) -> u64 = "calloc"
+    fn free(p: u64) = "free"
+    fn copy_out(to: u64, from: [u8]) -> u64 = "memcpy"
+    fn copy_in(from: u64, mut to: [u8]) = "bcopy"
+    fn dlsym(from: u64, name: std.ffi.CStr) -> u64 = "dlsym"
+    fn keychain_add(q: Obj, out: u64) -> i32 = "SecItemAdd"
+    fn keychain_get(q: Obj, out: u64) -> i32 = "SecItemCopyMatching"
+    fn keychain_delete(q: Obj) -> i32 = "SecItemDelete"
+    fn socket(family: i32, kind: i32, proto: i32) -> i32 = "socket"
+    fn bind(fd: i32, spot: u64, n: u32) -> i32 = "bind"
+    fn listen(fd: i32, n: i32) -> i32 = "listen"
+    fn accept(fd: i32, spot: u64, n: u64) -> i32 = "accept"
+    fn poll(p: u64, n: u32, ms: i32) -> i32 = "poll"
+    fn recv(fd: i32, p: u64, n: u64, flags: i32) -> i64 = "recv"
+    fn sendto(fd: i32, p: u64, n: u64, flags: i32) -> i64 = "send"
+    fn close(fd: i32) -> i32 = "close"
+    @c_symbol("systole_hear") fn hear_cb() -> std.ffi.CFn<fn(Obj, Obj, Obj) -> ()>
+    @c_symbol("systole_sent") fn sent_cb() -> std.ffi.CFn<fn(Obj, Obj) -> ()>
+    fn method_keys(c: Obj, s: Sel, f: std.ffi.CFn<fn(Obj, Sel, Obj, Obj, Sel) -> bool>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    fn method_writer(c: Obj, s: Sel, f: std.ffi.CFn<fn(Obj, Sel, Obj, i64) -> Obj>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    fn method_hover(c: Obj, s: Sel, f: std.ffi.CFn<fn(Obj, Sel, Obj, Obj, i64, u64) -> u64>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    fn method_drop(c: Obj, s: Sel, f: std.ffi.CFn<fn(Obj, Sel, Obj, Obj, i64, u64) -> bool>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    @c_symbol("systole_keys") fn keys_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj, Obj, Sel) -> bool>
+    @c_symbol("systole_writer") fn writer_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj, i64) -> Obj>
+    @c_symbol("systole_hover") fn hover_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj, Obj, i64, u64) -> u64>
+    @c_symbol("systole_drop") fn drop_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj, Obj, i64, u64) -> bool>
+    @c_symbol("systole_scroll") fn scroll_cb() -> std.ffi.CFn<fn(Obj, Obj) -> ()>
+    fn method_flip(c: Obj, s: Sel, f: std.ffi.CFn<fn(Obj, Sel) -> bool>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    @c_symbol("systole_flip") fn flip_cb() -> std.ffi.CFn<fn(Obj, Sel) -> bool>
+    @c_symbol("systole_bye") fn bye_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>
+    fn send_pri(o: Obj, s: Sel, p: f32, axis: i64) -> Obj = "objc_msgSend"
+    fn method_n(c: Obj, s: Sel, f: std.ffi.CFn<fn(Obj, Sel, Obj) -> i64>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    fn method_cell(c: Obj, s: Sel, f: std.ffi.CFn<fn(Obj, Sel, Obj, Obj, i64) -> Obj>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    fn method_ooo(c: Obj, s: Sel, f: std.ffi.CFn<fn(Obj, Sel, Obj, Obj, Obj) -> ()>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    fn method_reopen(c: Obj, s: Sel, f: std.ffi.CFn<fn(Obj, Sel, Obj, bool) -> bool>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    @c_symbol("systole_ready") fn ready_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>
+    @c_symbol("systole_act") fn act_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>
+    @c_symbol("systole_tick") fn tick_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>
+    @c_symbol("systole_scan") fn scan_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>
+    @c_symbol("systole_ended") fn ended_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>
+    @c_symbol("systole_count") fn count_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> i64>
+    @c_symbol("systole_key") fn key_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> i64>
+    @c_symbol("systole_cell") fn cell_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj, Obj, i64) -> Obj>
+    @c_symbol("systole_data") fn data_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj, Obj, Obj) -> ()>
+    @c_symbol("systole_done") fn done_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj, Obj, Obj) -> ()>
+    @c_symbol("systole_reopen") fn reopen_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj, bool) -> bool>
+    fn method_o(c: Obj, s: Sel, f: std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>, types: std.ffi.CStr) -> bool = "class_addMethod"
+}
+
+pub fn nil() -> Obj { Obj { raw: 0 } }
+pub fn Obj.ok(o: Obj) -> bool { o.raw != 0 }
+
+fn cls(name: std.ffi.CStr) -> Obj needs { Rt } { Rt.get_class(name) }
+fn m(o: Obj, name: std.ffi.CStr) -> Obj needs { Rt } { Rt.send(o, Rt.sel(name)) }
+fn mo(o: Obj, name: std.ffi.CStr, a: Obj) -> Obj needs { Rt } { Rt.send_o(o, Rt.sel(name), a) }
+fn moo(o: Obj, name: std.ffi.CStr, a: Obj, b: Obj) -> Obj needs { Rt } { Rt.send_oo(o, Rt.sel(name), a, b) }
+fn mi(o: Obj, name: std.ffi.CStr, a: i64) -> Obj needs { Rt } { Rt.send_i(o, Rt.sel(name), a) }
+fn mb(o: Obj, name: std.ffi.CStr, a: bool) -> Obj needs { Rt } { Rt.send_b(o, Rt.sel(name), a) }
+fn mf(o: Obj, name: std.ffi.CStr, a: f64) -> Obj needs { Rt } { Rt.send_f(o, Rt.sel(name), a) }
+fn gi(o: Obj, name: std.ffi.CStr) -> i64 needs { Rt } { Rt.get_i(o, Rt.sel(name)) }
+fn gf(o: Obj, name: std.ffi.CStr) -> f64 needs { Rt } { Rt.get_f(o, Rt.sel(name)) }
+fn gb(o: Obj, name: std.ffi.CStr) -> bool needs { Rt } { Rt.get_b(o, Rt.sel(name)) }
+fn new(name: std.ffi.CStr) -> Obj needs { Rt } { m(cls(name), c"new") }
+
+/// A string literal as NSString.
+fn k(text: std.ffi.CStr) -> Obj needs { Rt } { Rt.send_c(cls(c"NSString"), Rt.sel(c"stringWithUTF8String:"), text) }
+fn ns(text: str) -> Obj needs { Rt } {
+    let s = Rt.send_bytes(m(cls(c"NSString"), c"alloc"), Rt.sel(c"initWithBytes:length:encoding:"), std.bytes.of_str(text), 4)
+    m(s, c"autorelease")
+}
+fn join(a: Obj, b: Obj) -> Obj needs { Rt } { if b.ok() { mo(a, c"stringByAppendingString:", b) } else { a } }
+fn same(a: Obj, b: Obj) -> bool needs { Rt } { a.ok() && b.ok() && Rt.get_bo(a, Rt.sel(c"isEqual:"), b) }
+fn is_a(o: Obj, name: std.ffi.CStr) -> bool needs { Rt } { o.ok() && Rt.get_bo(o, Rt.sel(c"isKindOfClass:"), cls(name)) }
+
+fn at(dict: Obj, key: std.ffi.CStr) -> Obj needs { Rt } {
+    if is_a(dict, c"NSDictionary") { mo(dict, c"objectForKey:", k(key)) } else { nil() }
+}
+fn put(dict: Obj, key: std.ffi.CStr, v: Obj) needs { Rt } { if v.ok() { let _ = moo(dict, c"setObject:forKey:", v, k(key)) } }
+fn count(list: Obj) -> i64 needs { Rt } { if list.ok() { gi(list, c"count") } else { 0 } }
+/// What this hands out stays alive for now, even if the list lets go of it a moment later.
+fn item(list: Obj, i: i64) -> Obj needs { Rt } { if i >= 0 && i < count(list) { m(m(mi(list, c"objectAtIndex:", i), c"retain"), c"autorelease") } else { nil() } }
+fn list() -> Obj needs { Rt } { m(cls(c"NSMutableArray"), c"array") }
+fn dict() -> Obj needs { Rt } { m(cls(c"NSMutableDictionary"), c"dictionary") }
+fn num(n: i64) -> Obj needs { Rt } { mi(cls(c"NSNumber"), c"numberWithInteger:", n) }
+
+/// The app's state lives on its delegate, one object per name.
+fn keep(me: Obj, name: std.ffi.CStr, v: Obj) -> Obj needs { Rt } {
+    // 769 is "retain, atomic": what `my` hands out then outlives a replacement made while it is in use.
+    Rt.associate(me, Rt.sel(name), v, 769)
+    v
+}
+fn my(me: Obj, name: std.ffi.CStr) -> Obj needs { Rt } { Rt.associated(me, Rt.sel(name)) }
+fn keep_n(me: Obj, name: std.ffi.CStr, n: i64) needs { Rt } { let _ = keep(me, name, num(n)) }
+fn my_n(me: Obj, name: std.ffi.CStr) -> i64 needs { Rt } { 
+    let v = my(me, name)
+    if v.ok() { gi(v, c"integerValue") } else { 0 } }
+
+/// Little-endian values in C memory, moved through slices whose length is known.
+fn poke(to: u64, v: u64, bytes: u64) needs { Rt } {
+    let b = std.bytes.Bytes.new()
+    b.push_u64_le(v)
+    let _ = Rt.copy_out(to, b.view_of()[0..bytes])
+}
+fn peek(from: u64) -> u64 needs { Rt } {
+    let b: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
+    Rt.copy_in(from, mut b)
+    let v: u64 = 0
+    for i in 0..8u64 { v = v | (b[7 - i].to_u64() << ((7 - i) * 8)) }
+    v
+}

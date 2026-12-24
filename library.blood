@@ -1,0 +1,461 @@
+/// Changing things on Spotify: likes, playlists, what you follow and where it plays. Also podcasts,
+/// and the menus that lead to all of it.
+namespace systole
+
+// ---- Asking Spotify to change something. The answer comes back to `did`.
+
+fn change(me: Obj, how: std.ffi.CStr, path: Obj, body: Obj, what: Obj) needs { Rt } {
+    if !my(me, c"refresh").ok() {
+        say_briefly(me, k(c"Choose Connect Spotify first."))
+        return
+    }
+    ask_spotify(me, k(how), path, body, join(k(c"did "), what))
+}
+
+fn did(me: Obj, what: Obj, json: Obj, code: i64) needs { Rt } {
+    let kind = item(mo(what, c"componentsSeparatedByString:", k(c" ")), 1)
+    let good = code >= 200 && code < 300
+    if !good {
+        let why = at(at(json, c"error"), c"message")
+        say_briefly(me, if my_n(me, c"narrow") == 1 { k(c"Spotify needs your OK first: open Home and choose Allow.") } else { join(k(c"Spotify didn't do that: "), if text_of(why) { why } else { k(c"no answer.") }) })
+        // The heart was turned before the answer came, so it turns back.
+        if same(kind, k(c"like")) { flip_saved(me, item(mo(what, c"componentsSeparatedByString:", k(c" ")), 2)) }
+        if same(kind, k(c"take")) { show_section(me, my_n(me, c"section")) }
+        return
+    }
+    if same(kind, k(c"made")) {
+        let song = item(mo(what, c"componentsSeparatedByString:", k(c" ")), 2)
+        if text_of(song) && gi(song, c"length") > 0 { add_to_list(me, at(json, c"id"), song, at(json, c"name")) }
+        load_rail(me)
+    }
+    if same(kind, k(c"lists")) { load_rail(me) }
+    if same(kind, k(c"device")) { say(me, c"get_state") }
+}
+
+fn library_path(uri: Obj) -> Obj needs { Rt } { join(k(c"/me/library?uris="), escaped(uri)) }
+fn uri_of(kind: std.ffi.CStr, id: Obj) -> Obj needs { Rt } { join(join(join(k(c"spotify:"), k(kind)), k(c":")), id) }
+
+// ---- Likes. Spotify songs are liked on Spotify, others in Favourites on this Mac.
+
+fn is_liked(me: Obj, track: Obj) -> bool needs { Rt } {
+    let id = at(track, c"id")
+    id.ok() && (mo(my(me, c"savedIds"), c"objectForKey:", id).ok() || place(my(me, c"liked"), id) >= 0)
+}
+fn flip_saved(me: Obj, uri: Obj) needs { Rt } {
+    let ids = my(me, c"savedIds")
+    if mo(ids, c"objectForKey:", uri).ok() { let _ = mo(ids, c"removeObjectForKey:", uri) } else { let _ = moo(ids, c"setObject:forKey:", num(1), uri) }
+    reload(me)
+    refresh(me)
+}
+fn like_on_spotify(me: Obj, track: Obj) needs { Rt } {
+    let uri = at(track, c"id")
+    let on = !mo(my(me, c"savedIds"), c"objectForKey:", uri).ok()
+    change(me, if on { c"PUT" } else { c"DELETE" }, library_path(uri), nil(), join(k(c"like "), uri))
+    if my(me, c"refresh").ok() {
+        flip_saved(me, uri)
+        say_briefly(me, join(if on { k(c"Saved to your Spotify likes: ") } else { k(c"Removed from your Spotify likes: ") }, at(track, c"title")))
+    }
+}
+/// Learns which songs are liked: the newest thousand, and the one that plays.
+fn load_saved(me: Obj) needs { Rt } {
+    let _ = keep(me, c"savedIds", dict())
+    api(me, k(c"/me/tracks?limit=50"), k(c"saved"))
+    api(me, k(c"/me"), k(c"me"))
+}
+fn saved_page(me: Obj, json: Obj) needs { Rt } {
+    let songs = spotify_tracks(at(json, c"items"))
+    for i in 0..count(songs) { let _ = moo(my(me, c"savedIds"), c"setObject:forKey:", num(1), at(item(songs, i), c"id")) }
+    if text_of(at(json, c"next")) && number(at(json, c"offset")) < 950.0 { api(me, at(json, c"next"), k(c"saved")) } else {
+        reload(me)
+        refresh(me)
+    }
+}
+fn check_saved(me: Obj, uri: Obj) needs { Rt } {
+    if my(me, c"savedIds").ok() && uri.ok() && !mo(my(me, c"savedIds"), c"objectForKey:", uri).ok() {
+        api(me, join(k(c"/me/library/contains?uris="), escaped(uri)), join(k(c"has "), uri))
+    }
+}
+fn has_arrived(me: Obj, uri: Obj, json: Obj) needs { Rt } {
+    if !is_a(json, c"NSArray") || !is_a(item(json, 0), c"NSNumber") { return }
+    let on = gb(item(json, 0), c"boolValue")
+    if same(uri, page_uri(me)) { show_kept(me, on) } else if on && !mo(my(me, c"savedIds"), c"objectForKey:", uri).ok() { flip_saved(me, uri) }
+}
+
+// ---- Keeping a page: an album, an artist, a podcast or someone's playlist.
+
+fn page_uri(me: Obj) -> Obj needs { Rt } {
+    let section = my_n(me, c"section")
+    if section == 7 { uri_of(c"playlist", my(me, c"openList")) } else if section == 8 { uri_of(c"album", my(me, c"openList")) } else if section == 9 { uri_of(c"artist", my(me, c"openList")) } else if section == 13 { uri_of(c"show", my(me, c"openList")) } else { nil() }
+}
+fn show_kept(me: Obj, on: bool) needs { Rt } {
+    keep_n(me, c"kept", if on { 1 } else { 0 })
+    let b = my(me, c"keepPage")
+    let _ = mo(b, c"setTitle:", if on { k(c"Saved") } else { k(c"Save") })
+    let _ = mo(b, c"setContentTintColor:", if on { red() } else { foam() })
+    let _ = mb(b, c"setHidden:", false)
+}
+/// Runs for each page that opens; your own playlists have nothing to keep.
+fn ask_kept(me: Obj) needs { Rt } {
+    let _ = mb(my(me, c"keepPage"), c"setHidden:", true)
+    let uri = page_uri(me)
+    if uri.ok() && !is_mine(me, my(me, c"openList")) { api(me, join(k(c"/me/library/contains?uris="), escaped(uri)), join(k(c"has "), uri)) }
+}
+fn keep_page(me: Obj) needs { Rt } {
+    let on = my_n(me, c"kept") == 0
+    change(me, if on { c"PUT" } else { c"DELETE" }, library_path(page_uri(me)), nil(), k(c"lists"))
+    show_kept(me, on)
+    let _ = keep(me, c"homeAt", nil())
+}
+
+// ---- Playlists.
+
+fn is_mine(me: Obj, list_id: Obj) -> bool needs { Rt } {
+    let row = item(my(me, c"rowsLists"), place(my(me, c"rowsLists"), join(k(c"list:"), list_id)))
+    same(at(row, c"ownerId"), my(me, c"meId"))
+}
+fn json_of(name: std.ffi.CStr, v: Obj) -> Obj needs { Rt } {
+    let d = dict()
+    put(d, name, v)
+    d
+}
+fn add_to_list(me: Obj, list_id: Obj, uri: Obj, title: Obj) needs { Rt } {
+    if !list_id.ok() || !uri.ok() { return }
+    change(me, c"POST", join(join(k(c"/playlists/"), list_id), k(c"/items")), json_of(c"uris", mo(cls(c"NSArray"), c"arrayWithObject:", uri)), k(c"add"))
+    say_briefly(me, join(k(c"Added to "), title))
+}
+fn take_from_list(me: Obj, track: Obj) needs { Rt } {
+    let uri = at(track, c"id")
+    if my_n(me, c"section") != 7 || !uri.ok() { return }
+    change(me, c"DELETE", join(join(k(c"/playlists/"), my(me, c"openList")), k(c"/items")), json_of(c"items", mo(cls(c"NSArray"), c"arrayWithObject:", json_of(c"uri", uri))), k(c"take"))
+    // Spotify takes out every copy of a song, so the list here does too.
+    let all = my(me, c"rowsAll")
+    while place(all, uri) >= 0 { let _ = mi(all, c"removeObjectAtIndex:", place(all, uri)) }
+    tidy(me)
+    say_briefly(me, join(k(c"Removed: "), at(track, c"title")))
+}
+
+/// Asks for a name; nil when there is none.
+fn ask_name(title: std.ffi.CStr, now: Obj, yes: std.ffi.CStr) -> Obj needs { Rt } {
+    let alert = m(new(c"NSAlert"), c"autorelease")
+    let _ = mo(alert, c"setMessageText:", k(title))
+    let name = m(new(c"NSTextField"), c"autorelease")
+    let _ = Rt.send_ff(name, Rt.sel(c"setFrameSize:"), 260.0, 24.0)
+    write(name, now)
+    let _ = mo(alert, c"setAccessoryView:", name)
+    let _ = mo(alert, c"addButtonWithTitle:", k(yes))
+    let _ = mo(alert, c"addButtonWithTitle:", k(c"Cancel"))
+    let _ = mo(m(alert, c"window"), c"setInitialFirstResponder:", name)
+    if gi(alert, c"runModal") != 1000 { return nil() }
+    let typed = mo(m(name, c"stringValue"), c"stringByTrimmingCharactersInSet:", m(cls(c"NSCharacterSet"), c"whitespaceAndNewlineCharacterSet"))
+    if gi(typed, c"length") > 0 { typed } else { nil() }
+}
+/// Makes a playlist only you can see, with a song in it if there is one.
+fn make_list(me: Obj, song: Obj) needs { Rt } {
+    let name = ask_name(c"New playlist", nil(), c"Create")
+    if !name.ok() { return }
+    let body = json_of(c"name", name)
+    put(body, c"public", flag(false))
+    change(me, c"POST", k(c"/me/playlists"), body, join(k(c"made "), if song.ok() { song } else { k(c"") }))
+}
+fn rename_list(me: Obj, row: Obj) needs { Rt } {
+    let name = ask_name(c"Rename playlist", at(row, c"title"), c"Rename")
+    if name.ok() { change(me, c"PUT", join(k(c"/playlists/"), at(row, c"list")), json_of(c"name", name), k(c"lists")) }
+}
+fn drop_list(me: Obj, row: Obj) needs { Rt } {
+    let alert = m(new(c"NSAlert"), c"autorelease")
+    let own = is_mine(me, at(row, c"list"))
+    let _ = mo(alert, c"setMessageText:", join(join(if own { k(c"Delete “") } else { k(c"Remove “") }, at(row, c"title")), if own { k(c"”?") } else { k(c"” from your library?") }))
+    let _ = mo(alert, c"addButtonWithTitle:", if own { k(c"Delete") } else { k(c"Remove") })
+    let _ = mo(alert, c"addButtonWithTitle:", k(c"Cancel"))
+    if gi(alert, c"runModal") != 1000 { return }
+    change(me, c"DELETE", library_path(uri_of(c"playlist", at(row, c"list"))), nil(), k(c"lists"))
+    if my_n(me, c"section") == 7 && same(my(me, c"openList"), at(row, c"list")) {
+        let _ = keep(me, c"trail", list())
+        show_section(me, 10)
+    }
+}
+
+/// Spotify keeps some playlists' songs from other apps, its own above all. Its player can still play all of them.
+fn play_whole(me: Obj, uri: Obj, mixed: bool) needs { Rt } {
+    if my_n(me, c"linked") == 0 || !my(me, c"wire").ok() {
+        status(me, k(c"Spotify's player isn't ready yet. Try again in a moment."))
+        return
+    }
+    let player = my(me, c"player")
+    let _ = m(player, c"pause")
+    let _ = mo(player, c"replaceCurrentItemWithPlayerItem:", nil())
+    keep_n(me, c"follow", 1)
+    keep_n(me, c"spAsked", 0)
+    keep_n(me, c"spNear", 0)
+    keep_n(me, c"spQueued", 0)
+    keep_n(me, c"spPlaying", 1)
+    let _ = keep(me, c"spUri", nil())
+    tell(me, c"set_shuffle", c"enabled", flag(mixed))
+    tell(me, c"play", c"uri", uri)
+}
+
+// ---- A Spotify link in the search field opens what it points to.
+
+fn open_link(me: Obj, text: Obj) -> bool needs { Rt } {
+    if !Rt.get_bo(text, Rt.sel(c"hasPrefix:"), k(c"https://open.spotify.com/")) { return false }
+    let parts = m(mo(cls(c"NSURL"), c"URLWithString:", text), c"pathComponents")
+    let id = item(parts, count(parts) - 1)
+    let kind = item(parts, count(parts) - 2)
+    for known in [c"playlist", c"album", c"artist", c"show"] {
+        if same(kind, k(known)) {
+            write(my(me, c"searchLarge"), k(c""))
+            api(me, join(join(join(k(c"/"), kind), k(c"s/")), id), join(join(join(k(c"link "), kind), k(c" ")), id))
+            return true
+        }
+    }
+    false
+}
+fn link_arrived(me: Obj, what: Obj, json: Obj) needs { Rt } {
+    let words = mo(what, c"componentsSeparatedByString:", k(c" "))
+    let kind = item(words, 1)
+    let id = item(words, 2)
+    let name = at(json, c"name")
+    if same(kind, k(c"playlist")) { open_page(me, 7, id, if text_of(name) { name } else { k(c"Playlist from Spotify") }, nil()) } else if text_of(name) {
+        open_page(me, if same(kind, k(c"album")) { 8 } else if same(kind, k(c"artist")) { 9 } else { 13 }, id, name, small_art(at(json, c"images")))
+    } else { say_briefly(me, k(c"Spotify didn't open that link.")) }
+}
+
+// ---- Podcasts.
+
+fn show_rows(from: Obj) -> Obj needs { Rt } {
+    let out = list()
+    if !is_a(from, c"NSArray") { return out }
+    for i in 0..count(from) {
+        let one = item(from, i)
+        let show = if is_a(at(one, c"show"), c"NSDictionary") { at(one, c"show") } else { one }
+        if text_of(at(show, c"id")) && text_of(at(show, c"name")) {
+            let t = dict()
+            put(t, c"id", join(k(c"show:"), at(show, c"id")))
+            put(t, c"show", at(show, c"id"))
+            put(t, c"title", at(show, c"name"))
+            put(t, c"artist", if text_of(at(show, c"publisher")) { at(show, c"publisher") } else { k(c"Podcast") })
+            put(t, c"art", small_art(at(show, c"images")))
+            add_new(out, t)
+        }
+    }
+    out
+}
+fn episode_rows(from: Obj, show_name: Obj) -> Obj needs { Rt } {
+    let out = list()
+    if !is_a(from, c"NSArray") { return out }
+    for i in 0..count(from) {
+        let one = item(from, i)
+        let e = if is_a(at(one, c"episode"), c"NSDictionary") { at(one, c"episode") } else { one }
+        if text_of(at(e, c"uri")) && text_of(at(e, c"name")) {
+            let t = dict()
+            put(t, c"id", at(e, c"uri"))
+            put(t, c"url", at(e, c"uri"))
+            put(t, c"title", at(e, c"name"))
+            let from_show = if text_of(at(at(e, c"show"), c"name")) { at(at(e, c"show"), c"name") } else { show_name }
+            let day = at(e, c"release_date")
+            put(t, c"artist", if text_of(day) && from_show.ok() { join(join(day, k(c" · ")), from_show) } else { k(c"Podcast") })
+            put(t, c"art", small_art(at(e, c"images")))
+            put(t, c"secs", mf(cls(c"NSNumber"), c"numberWithDouble:", number(at(e, c"duration_ms")) / 1000.0))
+            add_new(out, t)
+        }
+    }
+    out
+}
+
+// ---- Devices.
+
+fn devices_arrived(me: Obj, json: Obj) needs { Rt } {
+    let all = at(json, c"devices")
+    let menu = m(new(c"NSMenu"), c"autorelease")
+    if is_a(all, c"NSArray") {
+        for i in 0..count(all) {
+            let one = item(all, i)
+            if text_of(at(one, c"id")) && text_of(at(one, c"name")) {
+                let line = menu_item(menu, c"", c"act:", c"")
+                let _ = mo(line, c"setTitle:", if same(at(one, c"name"), k(c"Systole")) { k(c"This Mac (Systole)") } else { at(one, c"name") })
+                wire(me, line, 91)
+                let _ = keep(line, c"device", at(one, c"id"))
+                if number(at(one, c"is_active")) > 0.0 { let _ = mi(line, c"setState:", 1) }
+            }
+        }
+    }
+    if gi(menu, c"numberOfItems") == 0 { let _ = menu_item(menu, c"No Spotify devices are on right now", c"", c"") }
+    let _ = Rt.send_menu(menu, Rt.sel(c"popUpMenuPositioningItem:atLocation:inView:"), nil(), 0.0, 0.0, my(me, c"speaker"))
+}
+fn move_to(me: Obj, device: Obj) needs { Rt } {
+    change(me, c"PUT", k(c"/me/player"), json_of(c"device_ids", mo(cls(c"NSArray"), c"arrayWithObject:", device)), k(c"device"))
+}
+
+// ---- When the queue ends: more of what you like, unless it is turned off.
+
+fn is_endless() -> bool needs { Rt } { !saved(c"endless").ok() || gi(saved(c"endless"), c"integerValue") == 1 }
+
+fn keep_going(me: Obj) -> bool needs { Rt } {
+    if !is_endless() || !is_spotify(current(me)) { return false }
+    let queue = my(me, c"queue")
+    let first = count(queue)
+    for name in [c"more", c"loved", c"faded", c"tops"] {
+        let rows = mo(my(me, c"home"), c"objectForKey:", k(name))
+        for i in 0..count(rows) {
+            let song = item(rows, i)
+            if place(queue, at(song, c"id")) < 0 && !heard_lately(me, song) && count(queue) < first + 30 { let _ = mo(queue, c"addObject:", song) }
+        }
+    }
+    if count(queue) == first { return false }
+    settle(me, queue, first)
+    reload(me)
+    true
+}
+
+// ---- Sorting and filtering the list on screen.
+
+/// Shows `rowsAll` the way the filter and the order ask for.
+fn tidy(me: Obj) needs { Rt } {
+    let all = my(me, c"rowsAll")
+    let words = m(my(me, c"filter"), c"stringValue")
+    let order = my_n(me, c"order")
+    let rows = all
+    if gi(words, c"length") > 0 {
+        let twice = mo(mo(cls(c"NSArray"), c"arrayWithObject:", words), c"arrayByAddingObject:", words)
+        rows = copy_list(mo(all, c"filteredArrayUsingPredicate:", moo(cls(c"NSPredicate"), c"predicateWithFormat:argumentArray:", k(c"title CONTAINS[cd] %@ OR artist CONTAINS[cd] %@"), twice)))
+    }
+    if order > 0 {
+        let by = if order == 3 { Rt.send_ob(cls(c"NSSortDescriptor"), Rt.sel(c"sortDescriptorWithKey:ascending:"), k(c"secs"), true) } else {
+            Rt.send_obs(cls(c"NSSortDescriptor"), Rt.sel(c"sortDescriptorWithKey:ascending:selector:"), if order == 1 { k(c"title") } else { k(c"artist") }, true, Rt.sel(c"localizedStandardCompare:"))
+        }
+        rows = copy_list(mo(rows, c"sortedArrayUsingDescriptors:", mo(cls(c"NSArray"), c"arrayWithObject:", by)))
+    }
+    let _ = keep(me, c"rowsLarge", rows)
+    reload(me)
+}
+fn order_menu(me: Obj, from: Obj) needs { Rt } {
+    let menu = m(new(c"NSMenu"), c"autorelease")
+    let names = [c"Custom order", c"Title", c"Artist", c"Length"]
+    for i in 0..4 {
+        let line = menu_item(menu, names[i], c"act:", c"")
+        wire(me, line, 111 + i.to_i64())
+        if my_n(me, c"order") == i.to_i64() { let _ = mi(line, c"setState:", 1) }
+    }
+    let _ = Rt.send_menu(menu, Rt.sel(c"popUpMenuPositioningItem:atLocation:inView:"), nil(), 0.0, 0.0, from)
+}
+
+// ---- The menu on a row.
+
+/// Adds the lines every list's menu has, after like and play next.
+fn row_menu(me: Obj, menu: Obj, t: Obj) needs { Rt } {
+    for pair in [(c"Add to queue", 93i64), (c"Add to playlist", 94i64), (c"Remove from this playlist", 95i64), (c"Go to artist", 50i64), (c"Go to album", 51i64), (c"Copy Spotify link", 96i64), (c"Rename…", 97i64), (c"Remove from your library…", 98i64)] {
+        let line = menu_item(menu, pair.0, c"act:", c"")
+        wire(me, line, pair.1)
+        let _ = keep(line, c"table", t)
+        if pair.1 == 94 {
+            let sub = m(new(c"NSMenu"), c"autorelease")
+            let _ = mo(line, c"setSubmenu:", sub)
+            let _ = keep(sub, c"table", t)
+            let _ = twin(me, c"adders", sub)
+        }
+    }
+}
+/// Fills "Add to playlist" with the playlists you can change.
+fn fill_adders(me: Obj) needs { Rt } {
+    let adders = my(me, c"adders")
+    let lists = my(me, c"rowsLists")
+    for a in 0..count(adders) {
+        let sub = item(adders, a)
+        let _ = m(sub, c"removeAllItems")
+        let first = menu_item(sub, c"New playlist…", c"act:", c"")
+        wire(me, first, 99)
+        let _ = keep(first, c"table", my(sub, c"table"))
+        let _ = mo(sub, c"addItem:", m(cls(c"NSMenuItem"), c"separatorItem"))
+        for i in 0..count(lists) {
+            let row = item(lists, i)
+            if same(at(row, c"ownerId"), my(me, c"meId")) {
+                let line = menu_item(sub, c"", c"act:", c"")
+                let _ = mo(line, c"setTitle:", at(row, c"title"))
+                wire(me, line, 99)
+                let _ = keep(line, c"table", my(sub, c"table"))
+                let _ = keep(line, c"list", row)
+            }
+        }
+    }
+}
+fn clicked(me: Obj, line: Obj) -> Obj needs { Rt } {
+    let from = my(line, c"table")
+    item(rows_of(me, from), gi(from, c"clickedRow"))
+}
+fn is_song(track: Obj) -> bool needs { Rt } { track.ok() && !opens(track) }
+
+/// Hides the lines that don't fit the row. It runs just before a menu opens.
+@c_fn("systole_fits")
+pub fn on_fits(this: Obj, cmd: Sel, line: Obj) -> bool needs { Rt } {
+    let tag = gi(line, c"tag")
+    if tag == 101 { let _ = mi(line, c"setState:", if is_endless() { 1 } else { 0 }) }
+    if !my(line, c"table").ok() { return true }
+    let row = clicked(this, line)
+    let song = is_song(row)
+    let spotify = is_spotify(row)
+    let fits = if tag == 31 || tag == 32 || tag == 93 { song } else if tag == 94 || tag == 99 { spotify } else if tag == 95 { spotify && is_table(this, my(line, c"table"), c"tableLarge") && my_n(this, c"section") == 7 && is_mine(this, my(this, c"openList")) } else if tag == 50 { at(row, c"singerId").ok() } else if tag == 51 { at(row, c"albumId").ok() } else if tag == 96 { spotify || opens(row) } else if tag == 97 { at(row, c"list").ok() && is_mine(this, at(row, c"list")) } else if tag == 98 { at(row, c"list").ok() } else { true }
+    let _ = mb(line, c"setHidden:", !fits)
+    if tag == 31 { let _ = mo(line, c"setTitle:", if is_liked(this, row) { k(c"Unlike") } else { k(c"Like") }) }
+    fits
+}
+
+fn copy_link(me: Obj, row: Obj) needs { Rt } {
+    let uri = if at(row, c"list").ok() { uri_of(c"playlist", at(row, c"list")) } else if at(row, c"album").ok() { uri_of(c"album", at(row, c"album")) } else if at(row, c"singer").ok() { uri_of(c"artist", at(row, c"singer")) } else if at(row, c"show").ok() { uri_of(c"show", at(row, c"show")) } else { at(row, c"id") }
+    let parts = mo(uri, c"componentsSeparatedByString:", k(c":"))
+    if count(parts) != 3 { return }
+    let board = m(cls(c"NSPasteboard"), c"generalPasteboard")
+    let _ = m(board, c"clearContents")
+    let _ = moo(board, c"setString:forType:", join(join(join(k(c"https://open.spotify.com/"), item(parts, 1)), k(c"/")), item(parts, 2)), k(c"public.utf8-plain-text"))
+    say_briefly(me, k(c"Link copied."))
+}
+fn queue_last(me: Obj, track: Obj) needs { Rt } {
+    if !is_song(track) { return }
+    if my_n(me, c"follow") == 1 {
+        // Another app's queue is playing, so the song goes at the end of that one.
+        if is_spotify(track) { tell(me, c"add_to_queue", c"uri", at(track, c"id")) }
+    } else {
+        let _ = mo(my(me, c"queue"), c"addObject:", track)
+        save(c"queue", my(me, c"queue"))
+        reload(me)
+    }
+    say_briefly(me, join(k(c"Added to the queue: "), at(track, c"title")))
+}
+
+/// Everything here that a control can ask for, by its tag.
+fn library_act(me: Obj, tag: i64, sender: Obj) needs { Rt } {
+    if tag == 90 { api(me, k(c"/me/player/devices"), k(c"devices")) }
+    if tag == 91 { move_to(me, my(sender, c"device")) }
+    if tag == 92 { keep_page(me) }
+    if tag == 93 { queue_last(me, clicked(me, sender)) }
+    if tag == 95 { take_from_list(me, clicked(me, sender)) }
+    if tag == 96 { copy_link(me, clicked(me, sender)) }
+    if tag == 97 { rename_list(me, clicked(me, sender)) }
+    if tag == 98 { drop_list(me, clicked(me, sender)) }
+    if tag == 99 {
+        let song = clicked(me, sender)
+        let to = my(sender, c"list")
+        if to.ok() { add_to_list(me, at(to, c"list"), at(song, c"id"), at(to, c"title")) } else { make_list(me, at(song, c"id")) }
+    }
+    if tag == 100 { make_list(me, nil()) }
+    if tag == 101 { save(c"endless", num(if is_endless() { 0 } else { 1 })) }
+    if tag == 102 { seek(me, std.num.max(position(me) - 15.0, 0.0)) }
+    if tag == 103 { seek(me, position(me) + 15.0) }
+    if tag == 110 { order_menu(me, sender) }
+    if tag >= 111 && tag < 115 {
+        keep_n(me, c"order", tag - 111)
+        tidy(me)
+    }
+    if tag == 115 { tidy(me) }
+}
+
+/// Space plays and pauses, except while you type.
+@c_fn("systole_press")
+pub fn on_press(block: Obj, event: Obj) -> Obj needs { Rt } {
+    let me = app_delegate()
+    let typing = is_a(m(m(event, c"window"), c"firstResponder"), c"NSText")
+    // The mask leaves shift, control, option and command.
+    let held = Rt.get_i(event, Rt.sel(c"modifierFlags")) & 1966080
+    if gi(event, c"keyCode") != 49 || typing || held != 0 || m(event, c"window").raw != my(me, c"window").raw { return event }
+    toggle(me)
+    nil()
+}

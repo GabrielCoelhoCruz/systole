@@ -1,0 +1,792 @@
+/// Spotify, in two halves. Soloist, Spotify's own player without a window, runs beside Systole and
+/// takes commands over a WebSocket on this Mac. The Web API finds songs, likes and playlists.
+/// Systole keeps the queue, so songs from Spotify, Audius and this Mac mix in it.
+namespace systole
+
+fn text_of(o: Obj) -> bool needs { Rt } { is_a(o, c"NSString") }
+fn is_spotify(track: Obj) -> bool needs { Rt } {
+    let id = at(track, c"id")
+    id.ok() && Rt.get_bo(id, Rt.sel(c"hasPrefix:"), k(c"spotify:"))
+}
+fn words_of(text: std.ffi.CStr) -> Obj needs { Rt } { copy_list(mo(k(text), c"componentsSeparatedByString:", k(c" "))) }
+fn files() -> Obj needs { Rt } { m(cls(c"NSFileManager"), c"defaultManager") }
+fn exists(path: Obj) -> bool needs { Rt } { Rt.get_bo(files(), Rt.sel(c"fileExistsAtPath:"), path) }
+
+fn support() -> Obj needs { Rt } {
+    let dir = join(m(m(files(), c"homeDirectoryForCurrentUser"), c"path"), k(c"/Library/Application Support/Systole"))
+    let _ = Rt.send_make(files(), Rt.sel(c"createDirectoryAtPath:withIntermediateDirectories:attributes:error:"), dir, true, nil(), nil())
+    dir
+}
+fn soloist() -> Obj needs { Rt } { join(support(), k(c"/soloist")) }
+fn soloist_data() -> Obj needs { Rt } { join(support(), k(c"/soloist-data")) }
+
+/// Runs a system tool to its end and gives its exit status. `input` goes to its stdin, never to its arguments.
+fn run_tool(path: Obj, args: Obj, input: Obj) -> i64 needs { Rt } {
+    if !exists(path) { return -1 }
+    let task = m(new(c"NSTask"), c"autorelease")
+    let _ = mo(task, c"setLaunchPath:", path)
+    let _ = mo(task, c"setArguments:", args)
+    let quiet = m(cls(c"NSFileHandle"), c"fileHandleWithNullDevice")
+    let _ = mo(task, c"setStandardOutput:", quiet)
+    let _ = mo(task, c"setStandardError:", quiet)
+    let pipe = m(cls(c"NSPipe"), c"pipe")
+    let _ = mo(task, c"setStandardInput:", pipe)
+    let _ = m(task, c"launch")
+    let hand = m(pipe, c"fileHandleForWriting")
+    if input.ok() { let _ = mo(hand, c"writeData:", mi(input, c"dataUsingEncoding:", 4)) }
+    let _ = m(hand, c"closeFile")
+    let _ = m(task, c"waitUntilExit")
+    gi(task, c"terminationStatus") % 256
+}
+
+// ---- Soloist: getting it, running it.
+
+/// Spotify forbids shipping Soloist inside other apps, so it comes from Spotify and must carry its signature.
+fn get_soloist(me: Obj) needs { Rt } {
+    status(me, k(c"Getting Spotify's player…"))
+    fetch(me, k(c"https://soloist-builds.spotifycdn.com/soloist_release_osx_arm64.tar.gz"), k(c"soloist"))
+}
+
+fn soloist_arrived(me: Obj, bytes: Obj, problem: Obj) needs { Rt } {
+    let archive = join(support(), k(c"/soloist.tgz"))
+    let fresh = join(support(), k(c"/fresh"))
+    let _ = moo(files(), c"removeItemAtPath:error:", fresh, nil())
+    let _ = Rt.send_make(files(), Rt.sel(c"createDirectoryAtPath:withIntermediateDirectories:attributes:error:"), fresh, true, nil(), nil())
+    let _ = Rt.send_oi(bytes, Rt.sel(c"writeToFile:atomically:"), archive, 1)
+    let unpack = words_of(c"-xzf")
+    for part in [archive, k(c"-C"), fresh, k(c"soloist")] { let _ = mo(unpack, c"addObject:", part) }
+    let found = join(fresh, k(c"/soloist"))
+    let check = words_of(c"--verify --strict")
+    let _ = mo(check, c"addObject:", k(c"-R=anchor apple generic and certificate leaf[subject.OU] = \"2FNC3A47ZF\""))
+    let _ = mo(check, c"addObject:", found)
+    let good = !problem.ok() && run_tool(k(c"/usr/bin/tar"), unpack, nil()) == 0 && run_tool(k(c"/usr/bin/codesign"), check, nil()) == 0
+    let _ = moo(files(), c"removeItemAtPath:error:", archive, nil())
+    if !good {
+        let _ = moo(files(), c"removeItemAtPath:error:", fresh, nil())
+        status(me, k(c"Spotify's player couldn't be downloaded. Try Connect Spotify again."))
+        return
+    }
+    stop_soloist(me)
+    let _ = moo(files(), c"removeItemAtPath:error:", soloist(), nil())
+    let _ = Rt.send_ooo(files(), Rt.sel(c"moveItemAtPath:toPath:error:"), found, soloist(), nil())
+    let _ = moo(files(), c"removeItemAtPath:error:", fresh, nil())
+    save(c"soloistAge", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.now()))
+    status(me, k(c""))
+    use_key(me)
+}
+
+/// Hands the key to Soloist, which keeps it in its own data folder, and starts it.
+fn use_key(me: Obj) needs { Rt } {
+    let key = my(me, c"key")
+    if key.ok() {
+        stop_soloist(me)
+        let args = words_of(c"setup-api-key --data-dir")
+        let _ = mo(args, c"addObject:", soloist_data())
+        let done = run_tool(soloist(), args, join(key, k(c"\n")))
+        let _ = keep(me, c"key", nil())
+        if done != 0 {
+            status(me, k(c"Spotify's player didn't accept that key."))
+            return
+        }
+        save(c"soloistKey", num(1))
+    }
+    start_soloist(me)
+}
+
+fn stop_soloist(me: Obj) needs { Rt } {
+    let task = my(me, c"soloist")
+    if task.ok() && gb(task, c"isRunning") {
+        let _ = m(task, c"terminate")
+        let _ = m(task, c"waitUntilExit")
+    }
+    let _ = keep(me, c"soloist", nil())
+    let _ = keep(me, c"wire", nil())
+    keep_n(me, c"linked", 0)
+}
+
+fn start_soloist(me: Obj) needs { Rt } {
+    if !exists(soloist()) || !saved(c"soloistKey").ok() { return }
+    // One left behind by a crash would hold on to the data folder.
+    let old = words_of(c"-f")
+    let _ = mo(old, c"addObject:", join(soloist(), k(c" -n Systole")))
+    let _ = run_tool(k(c"/usr/bin/pkill"), old, nil())
+    let _ = moo(files(), c"removeItemAtPath:error:", join(soloist_data(), k(c"/ws.port")), nil())
+    let task = keep(me, c"soloist", m(new(c"NSTask"), c"autorelease"))
+    let args = words_of(c"-n Systole --integrator-name systole --ws 127.0.0.1:0 -i")
+    let _ = mo(args, c"addObject:", m(num((loudness() * 100.0).to_i64()), c"stringValue"))
+    let _ = mo(args, c"addObject:", k(c"--data-dir"))
+    let _ = mo(args, c"addObject:", soloist_data())
+    let _ = mo(task, c"setLaunchPath:", soloist())
+    let _ = mo(task, c"setArguments:", args)
+    let quiet = m(cls(c"NSFileHandle"), c"fileHandleWithNullDevice")
+    let _ = mo(task, c"setStandardOutput:", quiet)
+    let _ = mo(task, c"setStandardError:", quiet)
+    let _ = m(task, c"launch")
+}
+
+fn loudness() -> f64 needs { Rt } {
+    let v = saved(c"volume")
+    if v.ok() { gf(v, c"doubleValue") } else { 0.8 }
+}
+
+// ---- Soloist: talking to it.
+
+/// A block with no captured state, laid out as the Objective-C runtime expects one.
+/// The app makes three, once, and never frees them.
+fn make_block(call: u64) -> Obj needs { Rt } {
+    let about = Rt.calloc(1, 16)
+    poke(about + 8, 32, 8)
+    let b = Rt.calloc(1, 32)
+    poke(b, Rt.dlsym(18446744073709551614, c"_NSConcreteGlobalBlock"), 8)
+    poke(b + 8, 268435456, 8)
+    poke(b + 16, call, 8)
+    poke(b + 24, about, 8)
+    Obj { raw: b }
+}
+
+fn app_delegate() -> Obj needs { Rt } { m(m(cls(c"NSApplication"), c"sharedApplication"), c"delegate") }
+
+fn listen(me: Obj) needs { Rt } { let _ = mo(my(me, c"wire"), c"receiveMessageWithCompletionHandler:", my(me, c"hear")) }
+
+@c_fn("systole_sent")
+pub fn on_sent(block: Obj, problem: Obj) {}
+
+@c_fn("systole_hear")
+pub fn on_hear(block: Obj, message: Obj, problem: Obj) needs { Rt } {
+    let me = app_delegate()
+    if problem.ok() || !message.ok() {
+        let _ = keep(me, c"wire", nil())
+        return
+    }
+    let words = m(message, c"string")
+    if words.ok() {
+        let json = Rt.send_oio(cls(c"NSJSONSerialization"), Rt.sel(c"JSONObjectWithData:options:error:"), mi(words, c"dataUsingEncoding:", 4), 0, nil())
+        soloist_says(me, json)
+    }
+    if my(me, c"wire").ok() { listen(me) }
+}
+
+fn tell(me: Obj, what: std.ffi.CStr, field: std.ffi.CStr, v: Obj) needs { Rt } {
+    if !my(me, c"wire").ok() { return }
+    let d = dict()
+    put(d, c"type", k(c"command"))
+    put(d, c"command", k(what))
+    if v.ok() { put(d, field, v) }
+    let bytes = Rt.send_oio(cls(c"NSJSONSerialization"), Rt.sel(c"dataWithJSONObject:options:error:"), d, 0, nil())
+    let words = m(Rt.send_oi(m(cls(c"NSString"), c"alloc"), Rt.sel(c"initWithData:encoding:"), bytes, 4), c"autorelease")
+    let message = m(mo(m(cls(c"NSURLSessionWebSocketMessage"), c"alloc"), c"initWithString:", words), c"autorelease")
+    let _ = moo(my(me, c"wire"), c"sendMessage:completionHandler:", message, my(me, c"sent"))
+}
+fn say(me: Obj, what: std.ffi.CStr) needs { Rt } { tell(me, what, c"", nil()) }
+fn flag(on: bool) -> Obj needs { Rt } { mb(cls(c"NSNumber"), c"numberWithBool:", on) }
+
+fn number(o: Obj) -> f64 needs { Rt } { if is_a(o, c"NSNumber") { gf(o, c"doubleValue") } else { 0.0 } }
+
+fn hold_position(me: Obj, p: Obj) needs { Rt } {
+    if !p.ok() { return }
+    let _ = keep(me, c"spPos", mf(cls(c"NSNumber"), c"numberWithDouble:", number(at(p, c"position_ms")) / 1000.0))
+    let _ = keep(me, c"spAt", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.now()))
+    let _ = keep(me, c"spSpeed", at(p, c"speed"))
+}
+fn spotify_position(me: Obj) -> f64 needs { Rt } {
+    number(my(me, c"spPos")) + (Rt.now() - number(my(me, c"spAt"))) * number(my(me, c"spSpeed"))
+}
+
+/// A Soloist entity as one of Systole's tracks.
+fn entity_track(e: Obj) -> Obj needs { Rt } {
+    let about = at(e, c"decorations")
+    let t = dict()
+    put(t, c"id", at(e, c"uri"))
+    put(t, c"url", at(e, c"uri"))
+    let title = at(at(about, c"identity"), c"name")
+    put(t, c"title", if text_of(title) { title } else { k(c"Spotify") })
+    let who = at(at(at(at(item(at(about, c"creators"), 0), c"entity"), c"decorations"), c"identity"), c"name")
+    put(t, c"artist", if text_of(who) { join(who, k(c" · Spotify")) } else { k(c"Spotify") })
+    let covers = at(at(about, c"visual_identity"), c"cover")
+    let art = at(item(covers, count(covers) - 1), c"url")
+    put(t, c"art", if text_of(art) { art } else { k(c"") })
+    put(t, c"secs", mf(cls(c"NSNumber"), c"numberWithDouble:", number(at(at(about, c"playback"), c"duration_ms")) / 1000.0))
+    t
+}
+
+fn soloist_says(me: Obj, json: Obj) needs { Rt } {
+    let kind = at(json, c"type")
+    if same(kind, k(c"auth_state")) {
+        keep_n(me, c"linked", if number(at(json, c"logged_in")) > 0.0 { 1 } else { 0 })
+        if my_n(me, c"linked") == 1 { say(me, c"get_state") }
+        show_link(me)
+    }
+    if same(kind, k(c"playback_state")) || same(kind, k(c"playback_changed")) {
+        let state = at(json, c"status")
+        let idle = same(state, k(c"idle"))
+        keep_n(me, c"spPlaying", if same(state, k(c"playing")) || same(state, k(c"buffering")) { 1 } else { 0 })
+        hold_position(me, at(json, c"position"))
+        spotify_item(me, at(json, c"item"))
+        follow_options(me, at(json, c"options"))
+        let _ = keep(me, c"tier", at(at(json, c"audio_quality"), c"tier"))
+        if idle && my_n(me, c"spNear") == 1 && my_n(me, c"follow") == 0 && is_spotify(current(me)) {
+            keep_n(me, c"spNear", 0)
+            advance(me, true)
+        }
+        refresh(me)
+    }
+    if same(kind, k(c"options_changed")) { follow_options(me, at(json, c"options")) }
+    if same(kind, k(c"track_changed")) { spotify_item(me, at(json, c"item")) }
+    if same(kind, k(c"position_sync")) { hold_position(me, at(json, c"position")) }
+    if same(kind, k(c"queue_changed")) && my_n(me, c"follow") == 1 {
+        let queue = list()
+        let _ = mo(queue, c"addObject:", current(me))
+        let ahead = at(json, c"upcoming")
+        for i in 0..count(ahead) { let _ = mo(queue, c"addObject:", entity_track(at(item(ahead, i), c"item"))) }
+        let _ = keep(me, c"queue", queue)
+        keep_n(me, c"index", 0)
+        reload(me)
+    }
+    if same(kind, k(c"error")) && text_of(at(json, c"message")) { status(me, join(k(c"Spotify: "), at(json, c"message"))) }
+}
+
+/// Shuffle and repeat belong to whoever's queue plays; when it isn't Systole's, the buttons show that one's.
+fn follow_options(me: Obj, options: Obj) needs { Rt } {
+    if my_n(me, c"follow") == 0 || !options.ok() { return }
+    keep_n(me, c"shuffle", if number(at(options, c"shuffle")) > 0.0 { 1 } else { 0 })
+    let again = at(options, c"repeat")
+    keep_n(me, c"repeat", if same(again, k(c"track")) { 2 } else if same(again, k(c"context")) { 1 } else { 0 })
+}
+/// Back to Systole's own queue, and its own shuffle and repeat.
+fn own_options(me: Obj) needs { Rt } {
+    if my_n(me, c"follow") == 0 { return }
+    keep_n(me, c"shuffle", if saved(c"shuffle").ok() { gi(saved(c"shuffle"), c"integerValue") } else { 0 })
+    keep_n(me, c"repeat", if saved(c"repeat").ok() { gi(saved(c"repeat"), c"integerValue") % 3 } else { 0 })
+    // Left on, these would change what follows each song Systole asks for.
+    tell(me, c"set_shuffle", c"enabled", flag(false))
+    tell(me, c"set_repeat_track", c"enabled", flag(false))
+    tell(me, c"set_repeat_context", c"enabled", flag(false))
+}
+
+/// Soloist moved to a song. It is the one Systole asked for, the next in Systole's queue,
+/// Spotify's own idea of what follows, or something picked in another Spotify app.
+fn spotify_item(me: Obj, entity: Obj) needs { Rt } {
+    let uri = at(entity, c"uri")
+    if !text_of(uri) || gi(uri, c"length") == 0 { return }
+    if same(uri, my(me, c"spUri")) {
+        // The first word of a song can come without its name; this is the rest of it.
+        let named = text_of(at(at(at(entity, c"decorations"), c"identity"), c"name"))
+        let fuller = entity_track(entity)
+        if named && my_n(me, c"follow") == 1 && !same(at(fuller, c"title"), at(current(me), c"title")) {
+            let _ = Rt.send_io(my(me, c"queue"), Rt.sel(c"replaceObjectAtIndex:withObject:"), my_n(me, c"index"), fuller)
+            show_track(me)
+            reload(me)
+        }
+        return
+    }
+    // A paused song says nothing about what to show; it counts once it plays.
+    if my_n(me, c"spAsked") == 0 && my_n(me, c"spPlaying") == 0 && my_n(me, c"follow") == 0 { return }
+    let _ = keep(me, c"spUri", uri)
+    if my_n(me, c"spAsked") == 1 {
+        // Spotify may answer with another release of the song, so any first answer counts.
+        keep_n(me, c"spAsked", 0)
+        return
+    }
+    if my_n(me, c"follow") == 0 && is_spotify(current(me)) && my_n(me, c"spNear") == 1 {
+        keep_n(me, c"spNear", 0)
+        let next = next_index(my_n(me, c"index"), count(my(me, c"queue")), Repeat.from_i64(my_n(me, c"repeat")), true)
+        if same(at(item(my(me, c"queue"), next), c"id"), uri) && my_n(me, c"spQueued") == 1 {
+            keep_n(me, c"spQueued", 0)
+            keep_n(me, c"index", next)
+            save(c"index", num(next))
+            show_track(me)
+            reload(me)
+        } else {
+            say(me, c"pause")
+            advance(me, true)
+        }
+        return
+    }
+    let _ = m(my(me, c"player"), c"pause")
+    keep_n(me, c"follow", 1)
+    let queue = list()
+    let _ = mo(queue, c"addObject:", entity_track(entity))
+    let _ = keep(me, c"queue", queue)
+    keep_n(me, c"index", 0)
+    show_track(me)
+    reload(me)
+    say(me, c"get_queue")
+}
+
+fn play_spotify(me: Obj, track: Obj) needs { Rt } {
+    let player = my(me, c"player")
+    let _ = m(player, c"pause")
+    let _ = mo(player, c"replaceCurrentItemWithPlayerItem:", nil())
+    if my_n(me, c"linked") == 0 || !my(me, c"wire").ok() {
+        status(me, if saved(c"soloistKey").ok() { k(c"Open Spotify on this network, play a song and pick Systole as the device.") } else { k(c"Choose Connect Spotify to play this song.") })
+        return
+    }
+    status(me, k(c""))
+    keep_n(me, c"follow", 0)
+    keep_n(me, c"spAsked", if same(at(track, c"id"), my(me, c"spUri")) { 0 } else { 1 })
+    keep_n(me, c"spNear", 0)
+    keep_n(me, c"spQueued", 0)
+    let zero = dict()
+    put(zero, c"position_ms", num(0))
+    put(zero, c"speed", num(0))
+    hold_position(me, zero)
+    keep_n(me, c"spPlaying", 1)
+    tell(me, c"play", c"uri", at(track, c"id"))
+}
+
+/// Twice a second: finds Soloist's port, brings it back if it stopped, and hands it the next song in time.
+fn tick_spotify(me: Obj) needs { Rt } {
+    tick_login(me)
+    let task = my(me, c"soloist")
+    if !task.ok() { return }
+    if !gb(task, c"isRunning") {
+        let _ = keep(me, c"wire", nil())
+        keep_n(me, c"linked", 0)
+        let tries = my_n(me, c"spTries") + 1
+        keep_n(me, c"spTries", tries)
+        if tries <= 3 { start_soloist(me) } else {
+            let _ = keep(me, c"soloist", nil())
+            status(me, k(c"Spotify's player keeps stopping. Choose Connect Spotify to try again."))
+        }
+        show_link(me)
+        return
+    }
+    if !my(me, c"wire").ok() {
+        let port = Rt.send_oio(cls(c"NSString"), Rt.sel(c"stringWithContentsOfFile:encoding:error:"), join(soloist_data(), k(c"/ws.port")), 4, nil())
+        if !port.ok() { return }
+        let clean = mo(port, c"stringByTrimmingCharactersInSet:", m(cls(c"NSCharacterSet"), c"whitespaceAndNewlineCharacterSet"))
+        let url = mo(cls(c"NSURL"), c"URLWithString:", join(k(c"ws://127.0.0.1:"), clean))
+        if !url.ok() { return }
+        let _ = keep(me, c"wire", mo(my(me, c"net"), c"webSocketTaskWithURL:", url))
+        let _ = m(my(me, c"wire"), c"resume")
+        listen(me)
+        return
+    }
+    let track = current(me)
+    if !is_spotify(track) || my_n(me, c"follow") == 1 || my_n(me, c"spPlaying") == 0 { return }
+    let left = number(at(track, c"secs")) - spotify_position(me)
+    if left < 4.0 && number(my(me, c"spSpeed")) > 0.0 { keep_n(me, c"spNear", 1) }
+    if left < 10.0 && my_n(me, c"spQueued") == 0 && my_n(me, c"repeat") != 2 {
+        let next = item(my(me, c"queue"), next_index(my_n(me, c"index"), count(my(me, c"queue")), Repeat.from_i64(my_n(me, c"repeat")), true))
+        // Soloist's queue takes songs only; an episode is asked for when this one ends.
+        if Rt.get_bo(at(next, c"id"), Rt.sel(c"hasPrefix:"), k(c"spotify:track:")) {
+            keep_n(me, c"spQueued", 1)
+            tell(me, c"add_to_queue", c"uri", at(next, c"id"))
+        }
+    }
+}
+
+// ---- The Web API: signing in the way Spotify asks desktop apps to (PKCE, on a local address).
+
+fn token_place() -> Obj needs { Rt } {
+    let q = dict()
+    put(q, c"class", k(c"genp"))
+    put(q, c"svce", k(c"Systole Spotify"))
+    put(q, c"acct", k(c"refresh"))
+    q
+}
+fn store_token(token: Obj) needs { Rt } {
+    let _ = Rt.keychain_delete(token_place())
+    if !token.ok() { return }
+    let q = token_place()
+    put(q, c"v_Data", mi(token, c"dataUsingEncoding:", 4))
+    let _ = Rt.keychain_add(q, 0)
+}
+fn stored_token() -> Obj needs { Rt } {
+    let q = token_place()
+    put(q, c"r_Data", flag(true))
+    let slot = Rt.calloc(1, 8)
+    defer Rt.free(slot)
+    if Rt.keychain_get(q, slot) != 0 { return nil() }
+    let bytes = Obj { raw: peek(slot) }
+    let _ = m(bytes, c"autorelease")
+    m(Rt.send_oi(m(cls(c"NSString"), c"alloc"), Rt.sel(c"initWithData:encoding:"), bytes, 4), c"autorelease")
+}
+
+/// Spotify's address, or a stand-in on this Mac when a test names one.
+fn site(name: std.ffi.CStr, real: std.ffi.CStr) -> Obj needs { Rt } {
+    let other = saved(name)
+    if text_of(other) && Rt.get_bo(other, Rt.sel(c"hasPrefix:"), k(c"http://127.0.0.1:")) { other } else { k(real) }
+}
+
+fn random_text(n: i64) -> str needs { Rt } {
+    let letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+    let out = ""
+    for _ in 0..n {
+        let i = Rt.random(62).to_u64()
+        out.push(letters[i..i + 1])
+    }
+    out
+}
+
+fn sign_in(me: Obj) needs { Rt } {
+    let client = saved(c"spotifyClient")
+    if !text_of(client) { return }
+    let secret = random_text(64)
+    let state = ns(random_text(24))
+    let digest = std.crypto.sha256(std.bytes.of_str(secret))
+    let data = Rt.data_bytes(cls(c"NSData"), Rt.sel(c"dataWithBytes:length:"), digest)
+    let mark = mi(data, c"base64EncodedStringWithOptions:", 0)
+    mark = moo(mark, c"stringByReplacingOccurrencesOfString:withString:", k(c"+"), k(c"-"))
+    mark = moo(mark, c"stringByReplacingOccurrencesOfString:withString:", k(c"/"), k(c"_"))
+    mark = moo(mark, c"stringByReplacingOccurrencesOfString:withString:", k(c"="), k(c""))
+    let _ = keep(me, c"verifier", ns(secret))
+    let _ = keep(me, c"loginState", state)
+    if !open_door(me) {
+        status(me, k(c"Port 8989 is in use, so Spotify can't answer. Close the app that uses it and try again."))
+        return
+    }
+    let address = join(site(c"spotifyAccounts", c"https://accounts.spotify.com"), k(c"/authorize?response_type=code&code_challenge_method=S256&redirect_uri=http%3A%2F%2F127.0.0.1%3A8989%2Flogin&scope=user-library-read%20user-top-read%20user-read-recently-played%20user-library-modify%20user-follow-read%20user-follow-modify%20playlist-modify-private%20playlist-modify-public%20user-read-playback-state%20user-modify-playback-state%20playlist-read-private%20playlist-read-collaborative&client_id="))
+    address = join(join(join(join(join(address, escaped(client)), k(c"&code_challenge=")), mark), k(c"&state=")), state)
+    status(me, k(c"Allow Systole in your browser…"))
+    let _ = mo(m(cls(c"NSWorkspace"), c"sharedWorkspace"), c"openURL:", mo(cls(c"NSURL"), c"URLWithString:", address))
+}
+
+/// Listens on 127.0.0.1:8989 for the one answer the browser brings back.
+fn open_door(me: Obj) -> bool needs { Rt } {
+    shut_door(me)
+    let fd = Rt.socket(2, 1, 0)
+    if fd < 0 { return false }
+    let spot = Rt.calloc(1, 16)
+    defer Rt.free(spot)
+    // sockaddr_in: length 16, family 2, port 8989 and address 127.0.0.1 in network order.
+    for pair in [(0u64, 16u8), (1u64, 2u8), (2u64, 35u8), (3u64, 29u8), (4u64, 127u8), (7u64, 1u8)] {
+        poke(spot + pair.0, (pair.1).to_u64(), 1)
+    }
+    if Rt.bind(fd, spot, 16) != 0 || Rt.listen(fd, 4) != 0 {
+        let _ = Rt.close(fd)
+        return false
+    }
+    keep_n(me, c"door", fd.to_i64())
+    true
+}
+fn shut_door(me: Obj) needs { Rt } {
+    let fd = my_n(me, c"door")
+    if fd > 0 { let _ = Rt.close(fd.to_i32()) }
+    keep_n(me, c"door", 0)
+}
+
+fn waiting(fd: i32, ms: i32) -> bool needs { Rt } {
+    let p = Rt.calloc(1, 8)
+    defer Rt.free(p)
+    poke(p, fd.to_u64(), 4)
+    poke(p + 4, 1, 1)
+    Rt.poll(p, 1, ms) > 0
+}
+
+fn tick_login(me: Obj) needs { Rt } {
+    let door = my_n(me, c"door").to_i32()
+    if door <= 0 || !waiting(door, 0) { return }
+    let fd = Rt.accept(door, 0, 0)
+    if fd < 0 { return }
+    defer { let _ = Rt.close(fd) }
+    if !waiting(fd, 200) { return }
+    let buffer = Rt.calloc(1, 8193)
+    defer Rt.free(buffer)
+    if Rt.recv(fd, buffer, 8192, 0) <= 0 { return }
+    let asked = Rt.send_u(cls(c"NSString"), Rt.sel(c"stringWithUTF8String:"), buffer)
+    let path = item(mo(asked, c"componentsSeparatedByString:", k(c" ")), 1)
+    let parts = mo(cls(c"NSURLComponents"), c"componentsWithString:", join(k(c"http://127.0.0.1"), path))
+    let right = same(m(parts, c"path"), k(c"/login"))
+    let code = nil()
+    let state = nil()
+    let asks = m(parts, c"queryItems")
+    for i in 0..count(asks) {
+        if same(m(item(asks, i), c"name"), k(c"code")) { code = m(item(asks, i), c"value") }
+        if same(m(item(asks, i), c"name"), k(c"state")) { state = m(item(asks, i), c"value") }
+    }
+    let ours = right && same(state, my(me, c"loginState"))
+    let page = if ours && code.ok() { k(c"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n<title>Systole</title><body style='font:20px system-ui;padding:3em'>Systole is connected. You can close this tab.") } else { k(c"HTTP/1.1 400 Bad Request\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\nSystole was not connected.") }
+    let reply = mi(page, c"dataUsingEncoding:", 4)
+    let _ = Rt.sendto(fd, m(reply, c"bytes").raw, gi(reply, c"length").to_u64(), 0)
+    if !ours { return }
+    shut_door(me)
+    if !code.ok() {
+        status(me, k(c"Spotify sign-in was cancelled."))
+        return
+    }
+    let form = join(join(k(c"grant_type=authorization_code&redirect_uri=http%3A%2F%2F127.0.0.1%3A8989%2Flogin&code="), escaped(code)), k(c"&code_verifier="))
+    keep_n(me, c"signing", 1)
+    ask_token(me, join(form, my(me, c"verifier")))
+}
+
+fn ask_token(me: Obj, form: Obj) needs { Rt } {
+    let url = mo(cls(c"NSURL"), c"URLWithString:", join(site(c"spotifyAccounts", c"https://accounts.spotify.com"), k(c"/api/token")))
+    let r = mo(cls(c"NSMutableURLRequest"), c"requestWithURL:", url)
+    let _ = mo(r, c"setHTTPMethod:", k(c"POST"))
+    let _ = moo(r, c"setValue:forHTTPHeaderField:", k(c"application/x-www-form-urlencoded"), k(c"Content-Type"))
+    let body = join(join(form, k(c"&client_id=")), saved(c"spotifyClient"))
+    let _ = mo(r, c"setHTTPBody:", mi(body, c"dataUsingEncoding:", 4))
+    keep_n(me, c"tokenAsked", 1)
+    fetch_request(me, r, k(c"token"))
+}
+
+fn token_arrived(me: Obj, json: Obj) needs { Rt } {
+    keep_n(me, c"tokenAsked", 0)
+    let token = at(json, c"access_token")
+    if !text_of(token) {
+        let _ = keep(me, c"later", list())
+        if same(at(json, c"error"), k(c"invalid_grant")) {
+            store_token(nil())
+            let _ = keep(me, c"refresh", nil())
+            status(me, k(c"Spotify signed Systole out. Choose Connect Spotify to sign in again."))
+        } else { status(me, k(c"Spotify didn't answer the sign-in.")) }
+        show_link(me)
+        return
+    }
+    let _ = keep(me, c"token", token)
+    // An older sign-in allowed less than Systole can do now.
+    let allowed = at(json, c"scope")
+    keep_n(me, c"narrow", if text_of(allowed) && !Rt.get_bo(allowed, Rt.sel(c"containsString:"), k(c"user-modify-playback-state")) { 1 } else { 0 })
+    let _ = keep(me, c"tokenEnds", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.now() + number(at(json, c"expires_in")) - 60.0))
+    if text_of(at(json, c"refresh_token")) {
+        // Signing in again also counts: it may have allowed more than before.
+        let first = !my(me, c"refresh").ok() || my_n(me, c"signing") == 1
+        keep_n(me, c"signing", 0)
+        store_token(at(json, c"refresh_token"))
+        let _ = keep(me, c"refresh", at(json, c"refresh_token"))
+        if first {
+            status(me, k(c""))
+            load_rail(me)
+            load_saved(me)
+        }
+        if first {
+            let _ = keep(me, c"homeAt", nil())
+            show_section(me, 10)
+        }
+    }
+    show_link(me)
+    let later = my(me, c"later")
+    let _ = keep(me, c"later", list())
+    for i in 0..count(later) { ask_spotify(me, at(item(later, i), c"how"), at(item(later, i), c"path"), at(item(later, i), c"body"), at(item(later, i), c"what")) }
+}
+
+fn api(me: Obj, path: Obj, what: Obj) needs { Rt } { ask_spotify(me, k(c"GET"), path, nil(), what) }
+
+fn ask_spotify(me: Obj, how: Obj, path: Obj, body: Obj, what: Obj) needs { Rt } {
+    if is_demo() || !my(me, c"refresh").ok() { return }
+    if !my(me, c"token").ok() || number(my(me, c"tokenEnds")) < Rt.now() {
+        let d = dict()
+        put(d, c"path", path)
+        put(d, c"what", what)
+        put(d, c"how", how)
+        put(d, c"body", body)
+        let _ = mo(my(me, c"later"), c"addObject:", d)
+        if my_n(me, c"tokenAsked") == 0 { ask_token(me, join(k(c"grant_type=refresh_token&refresh_token="), escaped(my(me, c"refresh")))) }
+        return
+    }
+    let whole = if Rt.get_bo(path, Rt.sel(c"hasPrefix:"), k(c"/")) { join(site(c"spotifyApi", c"https://api.spotify.com/v1"), path) } else { path }
+    let url = mo(cls(c"NSURL"), c"URLWithString:", whole)
+    if !url.ok() { return }
+    let r = mo(cls(c"NSMutableURLRequest"), c"requestWithURL:", url)
+    let _ = moo(r, c"setValue:forHTTPHeaderField:", join(k(c"Bearer "), my(me, c"token")), k(c"Authorization"))
+    let _ = mo(r, c"setHTTPMethod:", how)
+    if body.ok() {
+        let _ = moo(r, c"setValue:forHTTPHeaderField:", k(c"application/json"), k(c"Content-Type"))
+        let _ = mo(r, c"setHTTPBody:", Rt.send_oio(cls(c"NSJSONSerialization"), Rt.sel(c"dataWithJSONObject:options:error:"), body, 0, nil()))
+    }
+    fetch_request(me, r, what)
+}
+
+/// Spotify asks for a pause when questions come too fast. True when this one will be asked again.
+fn asked_too_fast(me: Obj, task: Obj, what: Obj) -> bool needs { Rt } {
+    let answer = m(task, c"response")
+    if !is_a(answer, c"NSHTTPURLResponse") || gi(answer, c"statusCode") != 429 || !my(me, c"refresh").ok() { return false }
+    let request = m(task, c"originalRequest")
+    if !same(m(request, c"HTTPMethod"), k(c"GET")) { return false }
+    let pause = mo(answer, c"valueForHTTPHeaderField:", k(c"Retry-After"))
+    let seconds = if pause.ok() { gf(pause, c"doubleValue") } else { 3.0 }
+    if seconds > 120.0 {
+        say_briefly(me, k(c"Spotify is limiting requests for a while. Playing still works."))
+        return false
+    }
+    let d = dict()
+    put(d, c"path", m(m(request, c"URL"), c"absoluteString"))
+    put(d, c"what", what)
+    put(d, c"at", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.now() + seconds + 0.5))
+    if !my(me, c"again").ok() { let _ = keep(me, c"again", list()) }
+    let _ = mo(my(me, c"again"), c"addObject:", d)
+    true
+}
+fn tick_again(me: Obj) needs { Rt } {
+    let all = my(me, c"again")
+    // One at a time, or the same pause would be asked for once more.
+    if count(all) == 0 || number(at(item(all, 0), c"at")) > Rt.now() { return }
+    let first = m(m(item(all, 0), c"retain"), c"autorelease")
+    let _ = mi(all, c"removeObjectAtIndex:", 0)
+    api(me, at(first, c"path"), at(first, c"what"))
+}
+
+/// Songs out of a search, the likes or a playlist; each has its song one level deeper.
+fn spotify_tracks(rows: Obj) -> Obj needs { Rt } {
+    let out = list()
+    if !is_a(rows, c"NSArray") { return out }
+    for i in 0..count(rows) {
+        let row = item(rows, i)
+        let song = if is_a(at(row, c"item"), c"NSDictionary") { at(row, c"item") } else if is_a(at(row, c"track"), c"NSDictionary") { at(row, c"track") } else { row }
+        let uri = at(song, c"uri")
+        if text_of(uri) && Rt.get_bo(uri, Rt.sel(c"hasPrefix:"), k(c"spotify:track:")) && text_of(at(song, c"name")) {
+            let t = dict()
+            put(t, c"id", uri)
+            put(t, c"url", uri)
+            put(t, c"title", at(song, c"name"))
+            let who = at(item(at(song, c"artists"), 0), c"name")
+            put(t, c"artist", if text_of(who) { join(who, k(c" · Spotify")) } else { k(c"Spotify") })
+            put(t, c"art", small_art(at(at(song, c"album"), c"images")))
+            // Where "Go to artist" and "Go to album" lead.
+            put(t, c"singerName", who)
+            put(t, c"singerId", at(item(at(song, c"artists"), 0), c"id"))
+            put(t, c"albumId", at(at(song, c"album"), c"id"))
+            put(t, c"albumName", at(at(song, c"album"), c"name"))
+            put(t, c"secs", mf(cls(c"NSNumber"), c"numberWithDouble:", number(at(song, c"duration_ms")) / 1000.0))
+            let _ = mo(out, c"addObject:", t)
+        }
+    }
+    out
+}
+
+fn spotify_lists(rows: Obj) -> Obj needs { Rt } {
+    let out = list()
+    if !is_a(rows, c"NSArray") { return out }
+    for i in 0..count(rows) {
+        let row = item(rows, i)
+        if text_of(at(row, c"id")) && text_of(at(row, c"name")) {
+            let t = dict()
+            put(t, c"id", join(k(c"list:"), at(row, c"id")))
+            put(t, c"list", at(row, c"id"))
+            put(t, c"title", at(row, c"name"))
+            let owner = at(at(row, c"owner"), c"display_name")
+            put(t, c"artist", if text_of(owner) { owner } else { k(c"Spotify") })
+            put(t, c"ownerId", at(at(row, c"owner"), c"id"))
+            put(t, c"art", small_art(at(row, c"images")))
+            let _ = mo(out, c"addObject:", t)
+        }
+    }
+    out
+}
+
+/// Asks for a Spotify section's first page; the rest follow by themselves.
+fn spotify_section(me: Obj, section: i64) needs { Rt } {
+    if !my(me, c"refresh").ok() {
+        status(me, k(c"Choose Connect Spotify to see this."))
+        return
+    }
+    status(me, k(c"Loading…"))
+    let n = my_n(me, c"asked") + 1
+    keep_n(me, c"asked", n)
+    let what = keep(me, c"wantPage", join(k(c"page "), m(num(n), c"stringValue")))
+    let path = if section == 5 { k(c"/me/tracks?limit=50") } else if section == 6 { k(c"/me/playlists?limit=50") } else if section == 12 { k(c"/me/shows?limit=50") } else if section == 13 { join(join(k(c"/shows/"), my(me, c"openList")), k(c"/episodes?limit=50")) } else if section == 8 { join(join(k(c"/albums/"), my(me, c"openList")), k(c"/tracks?limit=50")) } else if section == 9 { songs_by(my(me, c"openTitle")) } else { join(join(k(c"/playlists/"), my(me, c"openList")), k(c"/items?limit=50")) }
+    if section == 12 { api(me, k(c"/me/episodes?limit=50"), join(k(c"strip "), what)) }
+    if section == 9 { api(me, join(join(k(c"/artists/"), my(me, c"openList")), k(c"/albums?include_groups=album,single&limit=10")), join(k(c"strip "), what)) }
+    api(me, path, what)
+}
+
+fn spotify_page(me: Obj, what: Obj, json: Obj) needs { Rt } {
+    if !same(what, my(me, c"wantPage")) || my_n(me, c"section") < 5 { return }
+    let rows = my(me, c"rowsAll")
+    let section = my_n(me, c"section")
+    let part = if section == 9 { at(json, c"tracks") } else { json }
+    let more = if section == 6 { spotify_lists(at(part, c"items")) } else if section == 12 { show_rows(at(part, c"items")) } else if section == 13 { episode_rows(at(part, c"items"), my(me, c"openTitle")) } else { spotify_tracks(at(part, c"items")) }
+    if section == 9 { more = by_artist(more, my(me, c"openTitle")) }
+    if section == 8 {
+        // An album's songs come without the album they are on.
+        for i in 0..count(more) {
+            put(item(more, i), c"art", my(me, c"openArt"))
+            put(item(more, i), c"albumId", my(me, c"openList"))
+            put(item(more, i), c"albumName", my(me, c"openTitle"))
+        }
+    }
+    let _ = mo(rows, c"addObjectsFromArray:", more)
+    let problem = at(at(json, c"error"), c"message")
+    let closed = section == 7 && count(rows) == 0 && (problem.ok() || !is_a(at(json, c"items"), c"NSArray"))
+    keep_n(me, c"closed", if closed { 1 } else { 0 })
+    status(me, if closed { k(c"Spotify doesn't share this playlist's songs with other apps. Play still plays all of it.") } else if text_of(problem) { join(k(c"Spotify: "), problem) } else if count(rows) == 0 { k(c"Nothing here yet.") } else { k(c"") })
+    tidy(me)
+    // Search goes on long after an artist's own songs run out, so it stops after five pages.
+    let enough = section == 9 && number(at(part, c"offset")) >= 40.0
+    if text_of(at(part, c"next")) && !enough && count(rows) < 2000 { api(me, at(part, c"next"), what) }
+}
+
+/// Your playlists, always at hand in the rail.
+fn load_rail(me: Obj) needs { Rt } {
+    // The old list stays on screen until the new one is whole.
+    let _ = keep(me, c"railNew", list())
+    if !my(me, c"rowsLists").ok() { let _ = keep(me, c"rowsLists", my(me, c"railNew")) }
+    api(me, k(c"/me/playlists?limit=50"), k(c"rail"))
+}
+fn rail_page(me: Obj, json: Obj) needs { Rt } {
+    if !is_a(at(json, c"items"), c"NSArray") { return }
+    let rows = my(me, c"railNew")
+    let _ = mo(rows, c"addObjectsFromArray:", spotify_lists(at(json, c"items")))
+    if !text_of(at(json, c"next")) { let _ = keep(me, c"rowsLists", rows) }
+    let _ = m(my(me, c"tableLists"), c"reloadData")
+    if text_of(at(json, c"next")) { api(me, at(json, c"next"), k(c"rail")) } else { fill_adders(me) }
+    if !text_of(at(json, c"next")) && at(my(me, c"home"), c"recentRaw").ok() { show_home(me) }
+}
+
+// ---- Connecting.
+
+fn show_link(me: Obj) needs { Rt } {
+    let running = my(me, c"soloist").ok()
+    let words = if !running && !my(me, c"refresh").ok() { k(c"Connect Spotify…") } else if running && my_n(me, c"linked") == 0 { k(c"Pair with Spotify…") } else { k(c"Spotify ready") }
+    let _ = mo(my(me, c"link"), c"setTitle:", join(k(c"  "), words))
+}
+
+fn connect_dialog(me: Obj) needs { Rt } {
+    let form = stack(true, 6.0)
+    let first = label(12.0, 0.23, m(cls(c"NSColor"), c"labelColor"))
+    write(first, if saved(c"soloistKey").ok() { k(c"Soloist key (saved, leave empty to keep it)") } else { k(c"Soloist key: plays Spotify on this Mac") })
+    let key = m(new(c"NSSecureTextField"), c"autorelease")
+    let second = label(12.0, 0.23, m(cls(c"NSColor"), c"labelColor"))
+    write(second, k(c"Client ID: search, likes and playlists"))
+    let client = m(new(c"NSTextField"), c"autorelease")
+    write(client, saved(c"spotifyClient"))
+    for v in [first, key, second, client] { add(form, v) }
+    size(key, c"widthAnchor", 330.0)
+    size(client, c"widthAnchor", 330.0)
+    let _ = Rt.send_ff(form, Rt.sel(c"setFrameSize:"), 330.0, 104.0)
+    let alert = m(new(c"NSAlert"), c"autorelease")
+    let _ = mo(alert, c"setMessageText:", k(c"Connect Spotify"))
+    let _ = mo(alert, c"setInformativeText:", k(c"You need Spotify Premium.\n\n1. Open Spotify's pages and sign in.\n2. Create a Soloist key.\n3. Create an app with Web API ticked and this redirect URI: http://127.0.0.1:8989/login. Copy its Client ID.\n\nThen, in the Spotify app on this network, play a song and pick Systole as the device. You do this once."))
+    let _ = mo(alert, c"setAccessoryView:", form)
+    for title in [c"Connect", c"Cancel", c"Open Spotify's pages"] { let _ = mo(alert, c"addButtonWithTitle:", k(title)) }
+    let answer = gi(alert, c"runModal")
+    while answer == 1002 {
+        let space = m(cls(c"NSWorkspace"), c"sharedWorkspace")
+        let _ = mo(space, c"openURL:", mo(cls(c"NSURL"), c"URLWithString:", k(c"https://developer.spotify.com/dashboard/soloist")))
+        let _ = mo(space, c"openURL:", mo(cls(c"NSURL"), c"URLWithString:", k(c"https://developer.spotify.com/dashboard/create")))
+        answer = gi(alert, c"runModal")
+    }
+    if answer != 1000 { return }
+    let blank = m(cls(c"NSCharacterSet"), c"whitespaceAndNewlineCharacterSet")
+    let typed_key = mo(m(key, c"stringValue"), c"stringByTrimmingCharactersInSet:", blank)
+    let typed_client = mo(m(client, c"stringValue"), c"stringByTrimmingCharactersInSet:", blank)
+    keep_n(me, c"spTries", 0)
+    if gi(typed_key, c"length") > 0 { let _ = keep(me, c"key", typed_key) }
+    if my(me, c"key").ok() || saved(c"soloistKey").ok() {
+        if !exists(soloist()) { get_soloist(me) } else if my(me, c"key").ok() || !my(me, c"soloist").ok() { use_key(me) }
+    }
+    let changed = !same(typed_client, saved(c"spotifyClient"))
+    if gi(typed_client, c"length") > 0 && (changed || !my(me, c"refresh").ok()) {
+        save(c"spotifyClient", typed_client)
+        store_token(nil())
+        let _ = keep(me, c"refresh", nil())
+        let _ = keep(me, c"token", nil())
+        sign_in(me)
+    }
+    show_link(me)
+}
+
+fn start_spotify(me: Obj) needs { Rt } {
+    let _ = keep(me, c"later", list())
+    Rt.associate(me, Rt.sel(c"hear"), make_block(Rt.hear_cb().raw()), 0)
+    Rt.associate(me, Rt.sel(c"sent"), make_block(Rt.sent_cb().raw()), 0)
+    if text_of(saved(c"spotifyClient")) { let _ = keep(me, c"refresh", stored_token()) }
+    // Soloist builds stop working after 90 days, so an old one is replaced early.
+    let old = saved(c"soloistAge").ok() && Rt.now() - number(saved(c"soloistAge")) > 5184000.0
+    if exists(soloist()) { start_soloist(me) }
+    load_rail(me)
+    load_saved(me)
+    if old { get_soloist(me) }
+    show_link(me)
+}

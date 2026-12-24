@@ -1,0 +1,17 @@
+namespace film
+
+test "moves start and end where they should" {
+    assert ease(0.0, 1.0, 2.0) == 0.0
+    assert ease(3.0, 1.0, 2.0) == 1.0
+    assert glide(1.5, 1.0, 2.0) == 0.5
+}
+test "a trace is flat at its ends and peaks at the knock" {
+    assert trace(0.0) == 0.0
+    assert trace(1.0) == 0.0
+    assert trace(0.51) > 0.99
+}
+test "text is gone when its scene ends" {
+    assert show(10.0, 4.0, 10.0) == 0.0
+    assert show(4.0, 4.0, 10.0) == 0.0
+    assert show(7.0, 4.0, 10.0) > 0.99
+}

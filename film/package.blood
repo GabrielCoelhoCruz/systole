@@ -1,0 +1,8 @@
+Package {
+    name: "film"
+    entry: "film.main"
+    ffi: Ffi {
+        symbols: ["objc_*", "sel_*", "CG*", "write"]
+        macos: Link { frameworks: ["Cocoa", "CoreGraphics"] }
+    }
+}

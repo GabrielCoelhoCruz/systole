@@ -1,0 +1,1009 @@
+/// The window and the menu bar popover. Both show the same player, so each control
+/// is kept in a list and updated wherever it appears.
+namespace systole
+
+fn rgb(r: f64, g: f64, b: f64) -> Obj needs { Rt } {
+    Rt.send_4f(cls(c"NSColor"), Rt.sel(c"colorWithSRGBRed:green:blue:alpha:"), r / 255.0, g / 255.0, b / 255.0, 1.0)
+}
+fn ink() -> Obj needs { Rt } { rgb(13.0, 10.0, 11.0) }
+fn deep() -> Obj needs { Rt } { rgb(24.0, 18.0, 19.0) }
+fn foam() -> Obj needs { Rt } { rgb(246.0, 238.0, 238.0) }
+fn mist() -> Obj needs { Rt } { rgb(184.0, 168.0, 170.0) }
+/// Lifted a step above the background: what the pointer or the arrow keys are on.
+fn lift() -> Obj needs { Rt } { rgb(46.0, 31.0, 34.0) }
+fn clear() -> Obj needs { Rt } { m(cls(c"NSColor"), c"clearColor") }
+fn red() -> Obj needs { Rt } { rgb(242.0, 62.0, 84.0) }
+
+fn size(v: Obj, side: std.ffi.CStr, n: f64) needs { Rt } { let _ = mb(mf(m(v, side), c"constraintEqualToConstant:", n), c"setActive:", true) }
+fn track_width(v: Obj, of: Obj, less: f64) needs { Rt } {
+    let _ = mb(Rt.send_of(m(v, c"widthAnchor"), Rt.sel(c"constraintEqualToAnchor:constant:"), m(of, c"widthAnchor"), 0.0 - less), c"setActive:", true)
+}
+fn stack(vertical: bool, gap: f64) -> Obj needs { Rt } {
+    let s = m(new(c"NSStackView"), c"autorelease")
+    let _ = mi(s, c"setOrientation:", if vertical { 1 } else { 0 })
+    if vertical { let _ = mi(s, c"setAlignment:", 5) }
+    let _ = mf(s, c"setSpacing:", gap)
+    // Fill: whatever holds on to its size least takes the room that is left.
+    let _ = mi(s, c"setDistribution:", 0)
+    s
+}
+fn pad(s: Obj, y: f64, x: f64) needs { Rt } { let _ = Rt.send_4f(s, Rt.sel(c"setEdgeInsets:"), y, x, y, x) }
+fn add(s: Obj, v: Obj) needs { Rt } { let _ = mo(s, c"addArrangedSubview:", v) }
+fn paint(v: Obj, color: Obj, radius: f64) needs { Rt } {
+    let _ = mb(v, c"setWantsLayer:", true)
+    let layer = m(v, c"layer")
+    let _ = mo(layer, c"setBackgroundColor:", m(color, c"CGColor"))
+    let _ = mf(layer, c"setCornerRadius:", radius)
+    let _ = mb(layer, c"setMasksToBounds:", true)
+}
+
+/// Holds a view to all four edges of the one it is in.
+fn fill(v: Obj, of: Obj) needs { Rt } {
+    let _ = mo(of, c"addSubview:", v)
+    let _ = mb(v, c"setTranslatesAutoresizingMaskIntoConstraints:", false)
+    for edge in [c"topAnchor", c"bottomAnchor", c"leadingAnchor", c"trailingAnchor"] {
+        let _ = mb(mo(m(v, edge), c"constraintEqualToAnchor:", m(of, edge)), c"setActive:", true)
+    }
+}
+fn spacer() -> Obj needs { Rt } { m(new(c"NSView"), c"autorelease") }
+
+/// The cover again, large and out of focus, behind whatever is on top. The song sets the colour of the place.
+fn backdrop(me: Obj, content: Obj) -> Obj needs { Rt } {
+    let base = m(new(c"NSView"), c"autorelease")
+    let back = m(new(c"NSView"), c"autorelease")
+    paint(back, deep(), 0.0)
+    let _ = mo(m(back, c"layer"), c"setContentsGravity:", k(c"resizeAspectFill"))
+    fill(twin(me, c"backs", back), base)
+    let glass = m(new(c"NSVisualEffectView"), c"autorelease")
+    let _ = mi(glass, c"setMaterial:", 13)
+    let _ = mi(glass, c"setBlendingMode:", 1)
+    let _ = mi(glass, c"setState:", 1)
+    fill(glass, base)
+    // A coat of the app's own dark keeps small text readable over any cover.
+    let coat = m(new(c"NSView"), c"autorelease")
+    paint(coat, mf(ink(), c"colorWithAlphaComponent:", 0.58), 0.0)
+    fill(coat, base)
+    fill(content, base)
+    base
+}
+
+fn label(points: f64, weight: f64, color: Obj) -> Obj needs { Rt } {
+    let t = mo(cls(c"NSTextField"), c"labelWithString:", k(c""))
+    let _ = mo(t, c"setFont:", Rt.send_ff(cls(c"NSFont"), Rt.sel(c"systemFontOfSize:weight:"), points, weight))
+    let _ = mo(t, c"setTextColor:", color)
+    let _ = mi(t, c"setLineBreakMode:", 4)
+    let _ = Rt.send_pri(t, Rt.sel(c"setContentCompressionResistancePriority:forOrientation:"), 1.0, 0)
+    t
+}
+fn write(t: Obj, text: Obj) needs { Rt } { let _ = mo(t, c"setStringValue:", if text.ok() { text } else { k(c"") }) }
+
+fn symbol(name: std.ffi.CStr, about: std.ffi.CStr, points: f64) -> Obj needs { Rt } {
+    let image = moo(cls(c"NSImage"), c"imageWithSystemSymbolName:accessibilityDescription:", k(name), k(about))
+    mo(image, c"imageWithSymbolConfiguration:", Rt.send_ff(cls(c"NSImageSymbolConfiguration"), Rt.sel(c"configurationWithPointSize:weight:"), points, 0.23))
+}
+
+/// Every control sends `act:`, and its tag says what it does.
+fn wire(me: Obj, control: Obj, tag: i64) needs { Rt } {
+    let _ = mo(control, c"setTarget:", me)
+    let _ = Rt.send_s(control, Rt.sel(c"setAction:"), Rt.sel(c"act:"))
+    let _ = mi(control, c"setTag:", tag)
+}
+fn button(me: Obj, name: std.ffi.CStr, about: std.ffi.CStr, points: f64, tag: i64, side: f64 = 32.0) -> Obj needs { Rt } {
+    let b = m(new(c"NSButton"), c"autorelease")
+    let _ = mi(b, c"setBezelStyle:", 6)
+    let _ = mb(b, c"setBordered:", false)
+    let _ = mo(b, c"setImage:", symbol(name, about, points))
+    let _ = mi(b, c"setImagePosition:", 1)
+    let _ = mo(b, c"setToolTip:", k(about))
+    let _ = mo(b, c"setAccessibilityLabel:", k(about))
+    let _ = mo(b, c"setContentTintColor:", foam())
+    size(b, c"widthAnchor", side)
+    size(b, c"heightAnchor", side)
+    wire(me, b, tag)
+    b
+}
+fn words(me: Obj, text: std.ffi.CStr, tag: i64) -> Obj needs { Rt } {
+    let b = m(new(c"NSButton"), c"autorelease")
+    let _ = mb(b, c"setBordered:", false)
+    let _ = mo(b, c"setTitle:", k(text))
+    let _ = mo(b, c"setFont:", Rt.send_ff(cls(c"NSFont"), Rt.sel(c"systemFontOfSize:weight:"), 13.0, 0.23))
+    let _ = mo(b, c"setContentTintColor:", mist())
+    wire(me, b, tag)
+    b
+}
+fn slider(me: Obj, about: std.ffi.CStr, tag: i64) -> Obj needs { Rt } {
+    let s = m(new(c"NSSlider"), c"autorelease")
+    let _ = mi(s, c"setControlSize:", 1)
+    let _ = mo(s, c"setTrackFillColor:", red())
+    let _ = mo(s, c"setAccessibilityLabel:", k(about))
+    wire(me, s, tag)
+    s
+}
+fn picture(side: f64, radius: f64) -> Obj needs { Rt } {
+    let v = m(new(c"NSView"), c"autorelease")
+    paint(v, rgb(58.0, 38.0, 42.0), radius)
+    let _ = mo(m(v, c"layer"), c"setContentsGravity:", k(c"resizeAspectFill"))
+    size(v, c"widthAnchor", side)
+    size(v, c"heightAnchor", side)
+    v
+}
+
+// ---- Covers.
+
+/// The layer crops a cover to its circle, where an image view would leave gaps.
+fn hang(view: Obj, image: Obj) needs { Rt } {
+    let disc = my(view, c"disc")
+    let _ = mo(if disc.ok() { disc } else { m(view, c"layer") }, c"setContents:", image)
+}
+
+/// A cover cut as a record, with its hole. It turns while music plays, unless the Mac is set to reduce motion.
+fn turning(side: f64) -> Obj needs { Rt } {
+    let v = picture(side, side / 2.0)
+    let disc = m(cls(c"CALayer"), c"layer")
+    let _ = Rt.send_4f(disc, Rt.sel(c"setFrame:"), 0.0, 0.0, side, side)
+    let _ = mo(disc, c"setContentsGravity:", k(c"resizeAspectFill"))
+    let _ = mb(disc, c"setMasksToBounds:", true)
+    let _ = mf(disc, c"setCornerRadius:", side / 2.0)
+    let _ = mo(m(v, c"layer"), c"addSublayer:", disc)
+    let hole = m(cls(c"CALayer"), c"layer")
+    let r = side * 0.055
+    let _ = Rt.send_4f(hole, Rt.sel(c"setFrame:"), side / 2.0 - r, side / 2.0 - r, r * 2.0, r * 2.0)
+    let _ = mf(hole, c"setCornerRadius:", r)
+    let _ = mo(hole, c"setBackgroundColor:", m(ink(), c"CGColor"))
+    let _ = mo(m(v, c"layer"), c"addSublayer:", hole)
+    let still = gb(m(cls(c"NSWorkspace"), c"sharedWorkspace"), c"accessibilityDisplayShouldReduceMotion")
+    if !still {
+        let turn = mo(cls(c"CABasicAnimation"), c"animationWithKeyPath:", k(c"transform.rotation.z"))
+        let _ = mo(turn, c"setToValue:", mf(cls(c"NSNumber"), c"numberWithDouble:", -6.283185307))
+        let _ = mf(turn, c"setDuration:", 24.0)
+        let _ = Rt.send_f32(turn, Rt.sel(c"setRepeatCount:"), 1000000.0)
+        let _ = mb(turn, c"setRemovedOnCompletion:", false)
+        let _ = moo(disc, c"addAnimation:forKey:", turn, k(c"turn"))
+        let _ = Rt.send_f32(disc, Rt.sel(c"setSpeed:"), 0.0)
+    }
+    let _ = keep(v, c"disc", disc)
+    v
+}
+/// Stops the record where it is, and later lets it go on from there.
+fn spin(me: Obj, on: bool) needs { Rt } {
+    let arts = my(me, c"arts")
+    for i in 0..count(arts) {
+        let disc = my(item(arts, i), c"disc")
+        if disc.ok() && (Rt.get_f32(disc, Rt.sel(c"speed")) > 0.0) != on {
+            let here = Rt.layer_time(disc, Rt.sel(c"convertTime:fromLayer:"), Rt.media_time(), nil())
+            if on {
+                let held = gf(disc, c"timeOffset")
+                let _ = Rt.send_f32(disc, Rt.sel(c"setSpeed:"), 1.0)
+                let _ = mf(disc, c"setTimeOffset:", 0.0)
+                let _ = mf(disc, c"setBeginTime:", 0.0)
+                let _ = mf(disc, c"setBeginTime:", Rt.layer_time(disc, Rt.sel(c"convertTime:fromLayer:"), Rt.media_time(), nil()) - held)
+            } else {
+                let _ = Rt.send_f32(disc, Rt.sel(c"setSpeed:"), 0.0)
+                let _ = mf(disc, c"setTimeOffset:", here)
+            }
+        }
+    }
+}
+
+fn cover(me: Obj, view: Obj, track: Obj) needs { Rt } {
+    // Titles show in more places than covers and backdrops do.
+    if !view.ok() { return }
+    let address = at(track, c"art")
+    let _ = keep(view, c"shows", address)
+    hang(view, nil())
+    if !address.ok() || gi(address, c"length") == 0 { return }
+    let have = mo(my(me, c"covers"), c"objectForKey:", address)
+    if !have.ok() { have = mo(my(me, c"ownCovers"), c"objectForKey:", address) }
+    if have.ok() {
+        hang(view, have)
+        return
+    }
+    let waiting = my(me, c"waiting")
+    let others = mo(waiting, c"objectForKey:", address)
+    if others.ok() {
+        let _ = mo(others, c"addObject:", view)
+        return
+    }
+    let _ = moo(waiting, c"setObject:forKey:", mo(cls(c"NSMutableArray"), c"arrayWithObject:", view), address)
+    fetch(me, address, join(k(c"art "), address))
+}
+
+fn art_arrived(me: Obj, address: Obj, image: Obj) needs { Rt } {
+    let _ = moo(my(me, c"covers"), c"setObject:forKey:", image, address)
+    let views = mo(my(me, c"waiting"), c"objectForKey:", address)
+    for i in 0..count(views) {
+        let view = item(views, i)
+        if same(my(view, c"shows"), address) { hang(view, image) }
+    }
+    let _ = mo(my(me, c"waiting"), c"removeObjectForKey:", address)
+}
+
+// ---- Song lists.
+
+const ROW: f64 = 54.0
+
+fn is_table(me: Obj, table: Obj, name: std.ffi.CStr) -> bool needs { Rt } { table.raw == my(me, name).raw }
+fn rows_of(me: Obj, table: Obj) -> Obj needs { Rt } {
+    if is_table(me, table, c"tableSmall") { my(me, c"rowsSmall") } else if is_table(me, table, c"tableNext") { my(me, c"rowsNext") } else if is_table(me, table, c"tableLists") { my(me, c"rowsLists") } else { my(me, c"rowsLarge") }
+}
+
+@c_fn("systole_count")
+pub fn on_count(this: Obj, cmd: Sel, table: Obj) -> i64 needs { Rt } { count(rows_of(this, table)) }
+
+@c_fn("systole_cell")
+pub fn on_cell(this: Obj, cmd: Sel, table: Obj, column: Obj, row: i64) -> Obj needs { Rt } {
+    let track = item(rows_of(this, table), row)
+    let cell = moo(table, c"makeViewWithIdentifier:owner:", k(c"song"), nil())
+    if !cell.ok() {
+        cell = stack(false, 12.0)
+        pad(cell, 5.0, 8.0)
+        let _ = mo(cell, c"setIdentifier:", k(c"song"))
+        let art = keep(cell, c"art", picture(42.0, 8.0))
+        // Shown over the cover: play under the pointer, a sound mark on the song that plays.
+        let veil = keep(cell, c"veil", m(new(c"NSImageView"), c"autorelease"))
+        paint(veil, mf(ink(), c"colorWithAlphaComponent:", 0.62), 8.0)
+        let _ = mo(veil, c"setContentTintColor:", foam())
+        fill(veil, art)
+        let names = stack(true, 2.0)
+        add(names, keep(cell, c"title", label(13.5, 0.23, foam())))
+        add(names, keep(cell, c"artist", label(11.5, 0.0, mist())))
+        let _ = Rt.send_pri(names, Rt.sel(c"setHuggingPriority:forOrientation:"), 1.0, 0)
+        add(cell, art)
+        add(cell, names)
+        let love = keep(cell, c"love", mo(cls(c"NSImageView"), c"imageViewWithImage:", symbol(c"heart.fill", c"Liked", 10.0)))
+        let _ = mo(love, c"setContentTintColor:", red())
+        add(cell, love)
+        let time = keep(cell, c"time", label(11.5, 0.0, mist()))
+        let _ = mo(time, c"setFont:", Rt.send_ff(cls(c"NSFont"), Rt.sel(c"monospacedDigitSystemFontOfSize:weight:"), 11.5, 0.0))
+        let _ = Rt.send_pri(time, Rt.sel(c"setContentCompressionResistancePriority:forOrientation:"), 900.0, 0)
+        add(cell, time)
+    }
+    let playing = same(at(track, c"id"), at(current(this), c"id")) && !is_table(this, table, c"tableNext")
+    keep_n(cell, c"playing", if playing { 1 } else { 0 })
+    write(my(cell, c"title"), at(track, c"title"))
+    let _ = mo(my(cell, c"title"), c"setTextColor:", if playing { red() } else { foam() })
+    write(my(cell, c"artist"), at(track, c"artist"))
+    let secs = at(track, c"secs")
+    write(my(cell, c"time"), if secs.ok() { ns(clock(gf(secs, c"doubleValue"))) } else { k(c"") })
+    let _ = mb(my(cell, c"love"), c"setHidden:", !is_liked(this, track))
+    let art = my(cell, c"art")
+    if !same(my(art, c"shows"), at(track, c"art")) || !m(m(art, c"layer"), c"contents").ok() { cover(this, art, track) }
+    dress(table, cell, row)
+    cell
+}
+
+/// How a row looks for where the pointer and the arrow keys are.
+fn dress(table: Obj, cell: Obj, row: i64) needs { Rt } {
+    if !cell.ok() { return }
+    let under = my_n(table, c"under") == row + 1
+    let lit = under || my_n(table, c"cursor") == row + 1
+    paint(cell, if lit { lift() } else { clear() }, 10.0)
+    let playing = my_n(cell, c"playing") == 1
+    let veil = my(cell, c"veil")
+    let _ = mb(veil, c"setHidden:", !under && !playing)
+    if under || playing { let _ = mo(veil, c"setImage:", if playing { symbol(c"waveform", c"Playing", 15.0) } else { symbol(c"play.fill", c"Play", 14.0) }) }
+}
+
+/// Finds the row under the pointer from the frames above the list; row 0 is none.
+fn row_under(table: Obj, event: Obj) -> i64 needs { Rt } {
+    let scroll = m(table, c"enclosingScrollView")
+    let spot = mo(event, c"valueForKey:", k(c"locationInWindow"))
+    let x = part(spot, 0)
+    let y = part(spot, 1)
+    let v = scroll
+    let height = part(mo(scroll, c"valueForKey:", k(c"frame")), 3)
+    let width = part(mo(scroll, c"valueForKey:", k(c"frame")), 2)
+    while v.ok() {
+        let frame = mo(v, c"valueForKey:", k(c"frame"))
+        x -= part(frame, 0)
+        y -= part(frame, 1)
+        v = m(v, c"superview")
+    }
+    if x < 0.0 || x > width || y < 0.0 || y > height { return 0 }
+    let down = height - y + part(mo(m(scroll, c"contentView"), c"valueForKey:", k(c"bounds")), 1)
+    if down < 0.0 { return 0 }
+    let row = (down / ROW).to_i64()
+    if row < gi(table, c"numberOfRows") { row + 1 } else { 0 }
+}
+
+@c_fn("systole_point")
+pub fn on_point(this: Obj, cmd: Sel, event: Obj) needs { Rt } {
+    if is_demo() || light_card(event) { return }
+    for name in [c"tableLarge", c"tableNext", c"tableSmall", c"tableLists"] {
+        let table = my(this, name)
+        let inside = table.ok() && m(table, c"window").raw == m(event, c"window").raw
+        let row = if inside { row_under(table, event) } else { 0 }
+        let old = my_n(table, c"under")
+        if table.ok() && row != old {
+            keep_n(table, c"under", row)
+            for r in [old, row] {
+                if r > 0 && r <= gi(table, c"numberOfRows") { dress(table, Rt.view_at(table, Rt.sel(c"viewAtColumn:row:makeIfNecessary:"), 0, r - 1, false), r - 1) }
+            }
+        }
+    }
+}
+/// Points the app's delegate at the pointer's moves over a view.
+fn watch_pointer(me: Obj, v: Obj) needs { Rt } {
+    // Moves, entering and leaving, in the key window, over whatever part shows.
+    let area = Rt.send_area(m(cls(c"NSTrackingArea"), c"alloc"), Rt.sel(c"initWithRect:options:owner:userInfo:"), 0.0, 0.0, 0.0, 0.0, 547, me, nil())
+    let _ = mo(v, c"addTrackingArea:", m(area, c"autorelease"))
+}
+
+fn reload(me: Obj) needs { Rt } {
+    let queue = my(me, c"queue")
+    let next = list()
+    for i in my_n(me, c"index") + 1..count(queue) { let _ = mo(next, c"addObject:", item(queue, i)) }
+    let _ = keep(me, c"rowsNext", next)
+    let _ = m(my(me, c"tableNext"), c"reloadData")
+    let _ = m(my(me, c"tableLarge"), c"reloadData")
+    let _ = m(my(me, c"tableSmall"), c"reloadData")
+    head_line(me)
+}
+
+fn table(me: Obj, name: std.ffi.CStr) -> Obj needs { Rt } {
+    let t = keep(me, name, m(new(c"NSTableView"), c"autorelease"))
+    let _ = mo(t, c"addTableColumn:", m(new(c"NSTableColumn"), c"autorelease"))
+    let _ = mo(t, c"setHeaderView:", nil())
+    let _ = mf(t, c"setRowHeight:", ROW)
+    let _ = Rt.send_ff(t, Rt.sel(c"setIntercellSpacing:"), 0.0, 0.0)
+    let _ = mo(t, c"setBackgroundColor:", m(cls(c"NSColor"), c"clearColor"))
+    let _ = mi(t, c"setStyle:", 4)
+    let _ = mi(t, c"setSelectionHighlightStyle:", -1)
+    let _ = mo(t, c"setDataSource:", me)
+    let _ = mo(t, c"setDelegate:", me)
+    wire(me, t, 30)
+    let menu = m(new(c"NSMenu"), c"autorelease")
+    let love = Rt.send_oso(menu, Rt.sel(c"addItemWithTitle:action:keyEquivalent:"), k(c"Like or unlike"), Rt.sel(c"act:"), k(c""))
+    let soon = Rt.send_oso(menu, Rt.sel(c"addItemWithTitle:action:keyEquivalent:"), k(c"Play next"), Rt.sel(c"act:"), k(c""))
+    wire(me, love, 31)
+    wire(me, soon, 32)
+    row_menu(me, menu, t)
+    let _ = keep(love, c"table", t)
+    let _ = keep(soon, c"table", t)
+    let _ = mo(t, c"setMenu:", menu)
+    let scroll = m(new(c"NSScrollView"), c"autorelease")
+    let _ = mo(scroll, c"setDocumentView:", t)
+    let _ = mb(scroll, c"setDrawsBackground:", false)
+    let _ = mb(scroll, c"setHasVerticalScroller:", true)
+    let _ = mi(scroll, c"setScrollerStyle:", 1)
+    let _ = mb(scroll, c"setAutohidesScrollers:", true)
+    watch_pointer(me, scroll)
+    scroll
+}
+
+fn field(me: Obj, name: std.ffi.CStr, tag: i64) -> Obj needs { Rt } {
+    let f = keep(me, name, m(new(c"NSSearchField"), c"autorelease"))
+    let _ = mo(f, c"setPlaceholderString:", k(c"Search songs and artists"))
+    let _ = mi(f, c"setControlSize:", 3)
+    let _ = mi(f, c"setFocusRingType:", 1)
+    wire(me, f, tag)
+    let _ = mo(f, c"setDelegate:", me)
+    f
+}
+
+/// Moves the highlighted row; the arrow keys do it while the search field keeps the cursor.
+fn move_cursor(me: Obj, table: Obj, by: i64) needs { Rt } {
+    let last = count(rows_of(me, table))
+    let to = my_n(table, c"cursor") + by
+    if to < 1 || to > last { return }
+    keep_n(table, c"cursor", to)
+    let _ = m(table, c"reloadData")
+    let _ = mi(table, c"scrollRowToVisible:", to - 1)
+}
+
+@c_fn("systole_keys")
+pub fn on_keys(this: Obj, cmd: Sel, field: Obj, text: Obj, key: Sel) -> bool needs { Rt } {
+    let small = field.raw == my(this, c"searchSmall").raw
+    let table = my(this, if small { c"tableSmall" } else { c"tableLarge" })
+    if key.raw == Rt.sel(c"moveDown:").raw { move_cursor(this, table, 1) } else if key.raw == Rt.sel(c"moveUp:").raw { move_cursor(this, table, -1) } else if key.raw == Rt.sel(c"insertNewline:").raw {
+        let row = my_n(table, c"cursor")
+        choose(this, rows_of(this, table), if row > 0 { row - 1 } else { 0 })
+    } else { return false }
+    true
+}
+
+// ---- Dragging in "Up next". What is dragged is the row's number.
+
+@c_fn("systole_writer")
+pub fn on_writer(this: Obj, cmd: Sel, table: Obj, row: i64) -> Obj needs { Rt } {
+    if is_table(this, table, c"tableNext") && my_n(this, c"follow") == 0 { m(num(row), c"stringValue") } else { nil() }
+}
+@c_fn("systole_hover")
+pub fn on_hover(this: Obj, cmd: Sel, table: Obj, info: Obj, row: i64, how: u64) -> u64 needs { Rt } {
+    // 1 is "between rows", 16 is a move. Only rows of this same list may land here.
+    if how == 1 && m(info, c"draggingSource").raw == table.raw { 16 } else { 0 }
+}
+@c_fn("systole_drop")
+pub fn on_drop(this: Obj, cmd: Sel, table: Obj, info: Obj, row: i64, how: u64) -> bool needs { Rt } {
+    let words = mo(m(info, c"draggingPasteboard"), c"stringForType:", k(c"public.utf8-plain-text"))
+    if !words.ok() { return false }
+    reorder(this, gi(words, c"integerValue"), row)
+    true
+}
+
+// ---- The player, once in the window and once in the popover.
+
+/// Puts a control among its twins, so one update reaches all of them.
+fn twin(me: Obj, name: std.ffi.CStr, v: Obj) -> Obj needs { Rt } {
+    if !my(me, name).ok() { let _ = keep(me, name, list()) }
+    let _ = mo(my(me, name), c"addObject:", v)
+    v
+}
+
+fn transport(me: Obj) -> Obj needs { Rt } {
+    let row = stack(false, 8.0)
+    add(row, twin(me, c"shuffles", button(me, c"shuffle", c"Shuffle", 13.0, 4)))
+    add(row, button(me, c"backward.end.fill", c"Previous", 15.0, 3))
+    let play = twin(me, c"plays", button(me, c"play.fill", c"Play", 16.0, 1, 36.0))
+    let _ = mo(play, c"setContentTintColor:", ink())
+    // The symbol pads its button, so the circle is a view of its own.
+    let disc = stack(false, 0.0)
+    pad(disc, 0.0, 2.0)
+    size(disc, c"widthAnchor", 40.0)
+    size(disc, c"heightAnchor", 40.0)
+    paint(disc, red(), 20.0)
+    add(disc, play)
+    add(row, disc)
+    add(row, button(me, c"forward.end.fill", c"Next", 15.0, 2))
+    add(row, twin(me, c"repeats", button(me, c"repeat", c"Repeat", 13.0, 5)))
+    row
+}
+
+fn timeline(me: Obj, width: f64) -> Obj needs { Rt } {
+    let row = stack(false, 8.0)
+    add(row, twin(me, c"elapsed", label(11.0, 0.0, mist())))
+    add(row, twin(me, c"seeks", slider(me, c"Position", 8)))
+    add(row, twin(me, c"lengths", label(11.0, 0.0, mist())))
+    for name in [c"elapsed", c"lengths"] { size(m(my(me, name), c"lastObject"), c"widthAnchor", 36.0) }
+    size(row, c"widthAnchor", width)
+    row
+}
+
+/// The bar under everything: what plays, the controls and the volume.
+fn player_bar(me: Obj) -> Obj needs { Rt } {
+    let bar = stack(false, 16.0)
+    pad(bar, 12.0, 18.0)
+    paint(bar, deep(), 0.0)
+    size(bar, c"heightAnchor", 92.0)
+    let left = stack(false, 12.0)
+    size(left, c"widthAnchor", 250.0)
+    add(left, twin(me, c"arts", picture(56.0, 8.0)))
+    let names = stack(true, 2.0)
+    add(names, twin(me, c"titles", label(14.0, 0.4, foam())))
+    add(names, twin(me, c"artists", label(12.0, 0.0, mist())))
+    let _ = Rt.send_pri(names, Rt.sel(c"setHuggingPriority:forOrientation:"), 1.0, 0)
+    add(left, names)
+    add(left, twin(me, c"hearts", button(me, c"heart", c"Like", 15.0, 6)))
+    let middle = stack(true, 0.0)
+    let _ = mi(middle, c"setAlignment:", 9)
+    let _ = Rt.send_pri(middle, Rt.sel(c"setHuggingPriority:forOrientation:"), 1.0, 0)
+    add(middle, transport(me))
+    add(middle, timeline(me, 420.0))
+    let right = stack(false, 8.0)
+    size(right, c"widthAnchor", 250.0)
+    let place = keep(me, c"speaker", button(me, c"hifispeaker", c"Choose a device", 13.0, 90, 26.0))
+    let _ = mo(place, c"setContentTintColor:", mist())
+    add(right, place)
+    let moon = keep(me, c"moon", button(me, c"moon.zzz", c"Sleep timer", 13.0, 53, 26.0))
+    let _ = mo(moon, c"setContentTintColor:", mist())
+    add(right, moon)
+    let speaker = mo(cls(c"NSImageView"), c"imageViewWithImage:", symbol(c"speaker.wave.2.fill", c"Volume", 11.0))
+    let _ = mo(speaker, c"setContentTintColor:", mist())
+    add(right, speaker)
+    add(right, twin(me, c"volumes", slider(me, c"Volume", 7)))
+    add(bar, left)
+    add(bar, middle)
+    add(bar, right)
+    bar
+}
+
+fn now_panel(me: Obj) -> Obj needs { Rt } {
+    let side = stack(true, 12.0)
+    let _ = mi(side, c"setAlignment:", 9)
+    pad(side, 32.0, 24.0)
+    size(side, c"widthAnchor", 308.0)
+    let art = twin(me, c"arts", turning(196.0))
+    add(side, art)
+    let names = stack(true, 4.0)
+    let _ = mi(names, c"setAlignment:", 9)
+    add(names, twin(me, c"titles", label(19.0, 0.4, foam())))
+    add(names, twin(me, c"artists", label(13.0, 0.0, mist())))
+    add(names, keep(me, c"quality", label(10.5, 0.3, mist())))
+    add(side, names)
+    track_width(names, side, 48.0)
+    let head = label(12.0, 0.4, mist())
+    write(keep(me, c"nextHead", head), k(c"Up next"))
+    let _ = Rt.send_pri(head, Rt.sel(c"setContentHuggingPriority:forOrientation:"), 1.0, 0)
+    let top = stack(false, 8.0)
+    add(top, head)
+    add(top, keep(me, c"lyricsKey", words(me, c"Lyrics", 52)))
+    add(side, top)
+    track_width(top, side, 48.0)
+    let songs = table(me, c"tableNext")
+    let _ = mo(my(me, c"tableNext"), c"registerForDraggedTypes:", mo(cls(c"NSArray"), c"arrayWithObject:", k(c"public.utf8-plain-text")))
+    add(side, songs)
+    track_width(songs, side, 24.0)
+    let sung = words_view(me)
+    add(side, sung)
+    track_width(sung, side, 24.0)
+    backdrop(me, side)
+}
+
+/// A symbol centred on a canvas of one width, so the names beside them line up.
+fn even_symbol(icon: std.ffi.CStr, about: std.ffi.CStr) -> Obj needs { Rt } {
+    let drawn = symbol(icon, about, 14.0)
+    let box = mo(drawn, c"valueForKey:", k(c"size"))
+    let w = part(box, 0)
+    let h = part(box, 1)
+    let image = m(Rt.send_ff(m(cls(c"NSImage"), c"alloc"), Rt.sel(c"initWithSize:"), 24.0, 20.0), c"autorelease")
+    let _ = m(image, c"lockFocus")
+    let _ = Rt.send_4f(drawn, Rt.sel(c"drawInRect:"), (24.0 - w) / 2.0, (20.0 - h) / 2.0, w, h)
+    let _ = m(image, c"unlockFocus")
+    let _ = mb(image, c"setTemplate:", true)
+    image
+}
+
+/// One place to go: an icon and a name on a pill that fills when you are there.
+fn place_button(me: Obj, icon: std.ffi.CStr, name: std.ffi.CStr, tag: i64) -> Obj needs { Rt } {
+    let b = words(me, name, tag)
+    let _ = mo(b, c"setImage:", even_symbol(icon, name))
+    let _ = mi(b, c"setImagePosition:", 7)
+    let _ = mb(b, c"setImageHugsTitle:", true)
+    let _ = mi(b, c"setAlignment:", 0)
+    let _ = mo(b, c"setTitle:", join(k(c"  "), k(name)))
+    size(b, c"heightAnchor", 34.0)
+    size(b, c"widthAnchor", 192.0)
+    let pill = stack(false, 0.0)
+    pad(pill, 0.0, 10.0)
+    add(pill, b)
+    let _ = keep(b, c"pill", pill)
+    pill
+}
+fn caption(text: std.ffi.CStr) -> Obj needs { Rt } {
+    let t = label(11.0, 0.3, mist())
+    write(t, k(text))
+    let s = stack(false, 0.0)
+    pad(s, 0.0, 12.0)
+    add(s, t)
+    s
+}
+
+fn rail(me: Obj) -> Obj needs { Rt } {
+    let side = stack(true, 2.0)
+    pad(side, 40.0, 12.0)
+    size(side, c"widthAnchor", 236.0)
+    let brand = stack(false, 8.0)
+    pad(brand, 0.0, 12.0)
+    let mark = beat(20.0, false)
+    let _ = mb(mark, c"setTemplate:", true)
+    let logo = mo(cls(c"NSImageView"), c"imageViewWithImage:", mark)
+    let _ = mo(logo, c"setContentTintColor:", red())
+    let name = label(20.0, 0.56, foam())
+    write(name, k(c"Systole"))
+    add(brand, logo)
+    add(brand, name)
+    add(side, brand)
+    let _ = Rt.send_of(side, Rt.sel(c"setCustomSpacing:afterView:"), brand, 22.0)
+    let icons = [c"house", c"heart.circle", c"mic", c"sparkles", c"heart", c"internaldrive", c"list.bullet"]
+    let names = [c"Home", c"Liked songs", c"Podcasts", c"Discover", c"Favourites", c"On this Mac", c"Queue"]
+    let tags = [70i64, 65i64, 72i64, 60i64, 62i64, 61i64, 63i64]
+    for i in 0..7 {
+        let pill = place_button(me, icons[i], names[i], tags[i])
+        let _ = twin(me, c"sections", item(m(pill, c"arrangedSubviews"), 0))
+        add(side, pill)
+        if i == 6 { let _ = Rt.send_of(side, Rt.sel(c"setCustomSpacing:afterView:"), pill, 18.0) }
+    }
+    let head = caption(c"Your playlists")
+    add(head, spacer())
+    let more = button(me, c"plus", c"New playlist", 12.0, 100, 22.0)
+    let _ = mo(more, c"setContentTintColor:", mist())
+    add(head, more)
+    add(side, head)
+    track_width(head, side, 24.0)
+    let lists = table(me, c"tableLists")
+    add(side, lists)
+    track_width(lists, side, 16.0)
+    let link = place_button(me, c"dot.radiowaves.left.and.right", c"Connect Spotify…", 27)
+    let _ = keep(me, c"link", item(m(link, c"arrangedSubviews"), 0))
+    add(side, link)
+    add(side, place_button(me, c"folder.badge.plus", c"Add a folder…", 22))
+    side
+}
+
+/// A rounded button with a word in the middle of it.
+fn chip(me: Obj, text: Obj, tag: i64) -> Obj needs { Rt } {
+    let b = words(me, c"", tag)
+    let _ = mo(b, c"setTitle:", text)
+    let _ = mo(b, c"setFont:", Rt.send_ff(cls(c"NSFont"), Rt.sel(c"systemFontOfSize:weight:"), 12.5, 0.23))
+    let _ = mi(b, c"setAlignment:", 1)
+    size(b, c"widthAnchor", part(mo(b, c"valueForKey:", k(c"intrinsicContentSize")), 0) + 26.0)
+    size(b, c"heightAnchor", 30.0)
+    paint(b, lift(), 15.0)
+    let _ = mo(b, c"setContentTintColor:", foam())
+    b
+}
+fn light_chips(me: Obj) needs { Rt } {
+    let chips = my(me, c"chips")
+    for i in 0..count(chips) {
+        let on = i == my_n(me, c"genre")
+        paint(item(chips, i), if on { foam() } else { lift() }, 15.0)
+        let _ = mo(item(chips, i), c"setContentTintColor:", if on { ink() } else { foam() })
+    }
+}
+
+/// What this list is, how much is in it, and the two ways to start all of it.
+fn header(me: Obj) -> Obj needs { Rt } {
+    let row = stack(false, 8.0)
+    add(row, keep(me, c"back", button(me, c"chevron.left", c"Back", 15.0, 37)))
+    let names = stack(true, 2.0)
+    add(names, keep(me, c"head", label(28.0, 0.56, foam())))
+    add(names, keep(me, c"tally", label(12.0, 0.0, mist())))
+    let _ = Rt.send_pri(names, Rt.sel(c"setHuggingPriority:forOrientation:"), 1.0, 0)
+    add(row, names)
+    let sift = keep(me, c"filter", m(new(c"NSSearchField"), c"autorelease"))
+    let _ = mo(sift, c"setPlaceholderString:", k(c"Filter"))
+    let _ = mi(sift, c"setFocusRingType:", 1)
+    size(sift, c"widthAnchor", 110.0)
+    wire(me, sift, 115)
+    add(row, sift)
+    let order = keep(me, c"orderKey", button(me, c"arrow.up.arrow.down", c"Sort", 12.0, 110, 28.0))
+    let _ = mo(order, c"setContentTintColor:", mist())
+    add(row, order)
+    let kept = keep(me, c"keepPage", chip(me, k(c"Saved"), 92))
+    let _ = mb(kept, c"setHidden:", true)
+    add(row, kept)
+    let play = keep(me, c"playAll", chip(me, k(c"Play"), 33))
+    paint(play, red(), 15.0)
+    let _ = mo(play, c"setContentTintColor:", ink())
+    add(row, keep(me, c"mixAll", chip(me, k(c"Shuffle"), 34)))
+    add(row, play)
+    let allow = keep(me, c"allow", chip(me, k(c"Allow"), 38))
+    paint(allow, red(), 15.0)
+    let _ = mo(allow, c"setContentTintColor:", ink())
+    let _ = mb(allow, c"setHidden:", true)
+    add(row, allow)
+    row
+}
+
+fn head_line(me: Obj) needs { Rt } {
+    let names = [c"Discover", c"On this Mac", c"Favourites", c"Queue", c"Search", c"Liked songs", c"Playlists", c"", c"", c"", c"Home", c"", c"Podcasts", c""]
+    let here = my_n(me, c"section")
+    let mixed = here == 6 || here == 12 || here == 10 || (here == 11 && opens(item(my(me, c"rowsLarge"), 0)))
+    write(my(me, c"head"), if here >= 7 && here != 10 && here != 12 { my(me, c"openTitle") } else { k(names[here.to_u64()]) })
+    let rows = my(me, c"rowsLarge")
+    let secs = 0.0
+    for i in 0..count(rows) { secs += number(at(item(rows, i), c"secs")) }
+    write(my(me, c"tally"), if here == 10 { k(c"From what you play on Spotify") } else if count(rows) == 0 { k(c" ") } else if mixed { ns(tally(count(rows), 0.0, if here == 6 { "playlist" } else if here == 12 { "podcast" } else { "item" })) } else { ns(tally(count(rows), secs, if here == 13 { "episode" } else { "song" })) })
+    for name in [c"playAll", c"mixAll"] { let _ = mb(my(me, name), c"setHidden:", (count(rows) == 0 && !(here == 7 && my_n(me, c"closed") == 1)) || mixed) }
+    let sorts = (here == 1 || here == 2 || here == 5 || here == 7) && count(my(me, c"rowsAll")) > 1
+    for name in [c"filter", c"orderKey"] { let _ = mb(my(me, name), c"setHidden:", !sorts) }
+    let ahead = count(my(me, c"rowsNext"))
+    write(my(me, c"nextHead"), if ahead == 0 { k(c"Up next: nothing yet") } else { join(k(c"Up next · "), m(num(ahead), c"stringValue")) })
+}
+
+fn build_window(me: Obj) needs { Rt } {
+    let w = Rt.send_window(m(cls(c"NSWindow"), c"alloc"), Rt.sel(c"initWithContentRect:styleMask:backing:defer:"), 0.0, 0.0, 1240.0, 780.0, 32783, 2, false)
+    let _ = keep(me, c"window", w)
+    let _ = mb(w, c"setReleasedWhenClosed:", false)
+    let _ = mo(w, c"setTitle:", k(c"Systole"))
+    let _ = mb(w, c"setTitlebarAppearsTransparent:", true)
+    let _ = mi(w, c"setTitleVisibility:", 1)
+    let _ = mo(w, c"setBackgroundColor:", ink())
+    let _ = mo(w, c"setAppearance:", mo(cls(c"NSAppearance"), c"appearanceNamed:", k(c"NSAppearanceNameDarkAqua")))
+    let _ = Rt.send_ff(w, Rt.sel(c"setContentMinSize:"), 1080.0, 680.0)
+
+    let middle = stack(true, 14.0)
+    pad(middle, 20.0, 20.0)
+    let search = field(me, c"searchLarge", 20)
+    let genre = keep(me, c"genres", stack(false, 8.0))
+    let all = genres()
+    for i in 0..count(all) { add(genre, twin(me, c"chips", chip(me, item(all, i), 40 + i))) }
+    light_chips(me)
+    let top = header(me)
+    let songs = table(me, c"tableLarge")
+    let note = keep(me, c"status", label(12.0, 0.0, mist()))
+    let _ = Rt.send_pri(middle, Rt.sel(c"setHuggingPriority:forOrientation:"), 1.0, 0)
+    add(middle, search)
+    add(middle, top)
+    track_width(top, middle, 40.0)
+    add(middle, genre)
+    add(middle, note)
+    let strip = shelf(me, c"strip", c"Albums and singles")
+    add(middle, strip)
+    track_width(strip, middle, 40.0)
+    add(middle, songs)
+    let home = home_page(me)
+    add(middle, home)
+    track_width(home, middle, 28.0)
+    track_width(search, middle, 40.0)
+    track_width(songs, middle, 24.0)
+
+    let root = stack(false, 0.0)
+    let _ = mi(root, c"setAlignment:", 3)
+    let right = now_panel(me)
+    let left = rail(me)
+    add(root, left)
+    add(root, middle)
+    add(root, right)
+    for part in [left, middle, right] {
+        let _ = mb(mo(m(part, c"heightAnchor"), c"constraintEqualToAnchor:", m(root, c"heightAnchor")), c"setActive:", true)
+    }
+    let whole = stack(true, 0.0)
+    paint(whole, ink(), 0.0)
+    let bar = player_bar(me)
+    add(whole, root)
+    add(whole, bar)
+    track_width(root, whole, 0.0)
+    track_width(bar, whole, 0.0)
+    let _ = mo(w, c"setContentView:", whole)
+    let _ = Rt.send_ff(w, Rt.sel(c"setContentSize:"), 1240.0, 780.0)
+    let _ = m(w, c"center")
+    if !is_demo() { let _ = mo(w, c"setFrameAutosaveName:", k(c"main")) }
+    let _ = mo(w, c"makeKeyAndOrderFront:", nil())
+}
+
+fn build_popover(me: Obj) needs { Rt } {
+    let all = stack(true, 12.0)
+    pad(all, 14.0, 14.0)
+    size(all, c"widthAnchor", 340.0)
+    size(all, c"heightAnchor", 520.0)
+    let top = stack(false, 12.0)
+    add(top, twin(me, c"arts", turning(60.0)))
+    let names = stack(true, 2.0)
+    add(names, twin(me, c"titles", label(14.0, 0.4, foam())))
+    add(names, twin(me, c"artists", label(12.0, 0.0, mist())))
+    let _ = Rt.send_pri(names, Rt.sel(c"setHuggingPriority:forOrientation:"), 1.0, 0)
+    add(top, names)
+    add(top, twin(me, c"hearts", button(me, c"heart", c"Like", 14.0, 6)))
+    add(all, top)
+    add(all, timeline(me, 312.0))
+    let keys = transport(me)
+    add(all, keys)
+    let _ = mb(mo(m(keys, c"centerXAnchor"), c"constraintEqualToAnchor:", m(all, c"centerXAnchor")), c"setActive:", true)
+    let search = field(me, c"searchSmall", 21)
+    let songs = table(me, c"tableSmall")
+    add(all, search)
+    add(all, songs)
+    let foot = stack(false, 8.0)
+    add(foot, words(me, c"Open Systole", 23))
+    let gap = m(new(c"NSView"), c"autorelease")
+    add(foot, gap)
+    add(foot, words(me, c"Quit", 24))
+    add(all, foot)
+    for v in [top, search, songs, foot] { track_width(v, all, 28.0) }
+
+    let host = m(new(c"NSViewController"), c"autorelease")
+    let _ = mo(host, c"setView:", backdrop(me, all))
+    let pop = keep(me, c"popover", m(new(c"NSPopover"), c"autorelease"))
+    let _ = mo(pop, c"setContentViewController:", host)
+    let _ = mi(pop, c"setBehavior:", 1)
+    let _ = mb(pop, c"setAnimates:", false)
+    let _ = mo(pop, c"setAppearance:", mo(cls(c"NSAppearance"), c"appearanceNamed:", k(c"NSAppearanceNameDarkAqua")))
+
+    let bar = m(cls(c"NSStatusBar"), c"systemStatusBar")
+    let spot = keep(me, c"spot", mf(bar, c"statusItemWithLength:", -1.0))
+    let b = m(spot, c"button")
+    let icon = beat(18.0, false)
+    let _ = mb(icon, c"setTemplate:", true)
+    let _ = mo(b, c"setImage:", icon)
+    let _ = mi(b, c"setImagePosition:", 2)
+    let _ = mo(b, c"setToolTip:", k(c"Systole. Scroll here to change the volume."))
+    let _ = mo(b, c"setAccessibilityLabel:", k(c"Systole"))
+    // The mask has one bit, for scrolling. The monitor lasts as long as the app.
+    let _ = keep(me, c"wheel", Rt.send_io(cls(c"NSEvent"), Rt.sel(c"addGlobalMonitorForEventsMatchingMask:handler:"), 4194304, make_block(Rt.scroll_cb().raw())))
+    wire(me, b, 26)
+}
+
+/// The numbers in an NSValue that holds a point or a rect.
+fn part(value: Obj, i: u64) -> f64 needs { Rt } {
+    let buffer = Rt.calloc(1, 32)
+    defer Rt.free(buffer)
+    let _ = Rt.send_u(value, Rt.sel(c"getValue:"), buffer)
+    std.f64.from_bits(peek(buffer + i * 8))
+}
+
+/// The wheel over the menu bar icon turns the volume. Another process draws the menu bar,
+/// so the app only sees these events by watching all of them, and keeps those on its icon.
+@c_fn("systole_scroll")
+pub fn on_scroll(block: Obj, event: Obj) needs { Rt } {
+    let me = app_delegate()
+    let icon = mo(m(m(my(me, c"spot"), c"button"), c"window"), c"valueForKey:", k(c"frame"))
+    let spot = mo(event, c"valueForKey:", k(c"locationInWindow"))
+    if !icon.ok() || !spot.ok() { return }
+    let x = part(spot, 0) - part(icon, 0)
+    let y = part(spot, 1) - part(icon, 1)
+    if x < 0.0 || y < 0.0 || x > part(icon, 2) || y > part(icon, 3) { return }
+    let fine = gb(event, c"hasPreciseScrollingDeltas")
+    let by = gf(event, c"scrollingDeltaY") * if fine { 0.004 } else { 0.03 }
+    set_volume(me, std.num.clamp(loudness() + by, 0.0, 1.0))
+}
+
+/// The song beside the menu bar icon while it plays, short enough to leave room for others.
+fn show_in_bar(me: Obj) needs { Rt } {
+    let b = m(my(me, c"spot"), c"button")
+    let line = sung(me)
+    let title = if line.ok() { line } else { at(current(me), c"title") }
+    if !is_playing(me) || !title.ok() {
+        let _ = mo(b, c"setTitle:", k(c""))
+        return
+    }
+    let most = if line.ok() { 40 } else { 24 }
+    let short = if gi(title, c"length") > most { join(mi(title, c"substringToIndex:", most - 1), k(c"…")) } else { title }
+    let _ = mo(b, c"setTitle:", join(k(c" "), short))
+}
+
+/// Systole's mark: one heartbeat as a line. With `tile`, on the app icon's dark square.
+fn beat(side: f64, tile: bool) -> Obj needs { Rt } {
+    let image = m(Rt.send_ff(m(cls(c"NSImage"), c"alloc"), Rt.sel(c"initWithSize:"), side, side), c"autorelease")
+    let _ = m(image, c"lockFocus")
+    if tile {
+        let _ = m(ink(), c"setFill")
+        let edge = side * 0.09
+        let square = Rt.send_6f(cls(c"NSBezierPath"), Rt.sel(c"bezierPathWithRoundedRect:xRadius:yRadius:"), edge, edge, side - edge * 2.0, side - edge * 2.0, side * 0.19, side * 0.19)
+        let _ = m(square, c"fill")
+    }
+    let _ = m(if tile { red() } else { m(cls(c"NSColor"), c"blackColor") }, c"set")
+    // Points on a square of one, then scaled; the tile leaves a margin around them.
+    let u = side * if tile { 0.62 } else { 1.0 }
+    let o = (side - u) / 2.0
+    let p = m(cls(c"NSBezierPath"), c"bezierPath")
+    let _ = Rt.send_ff(p, Rt.sel(c"moveToPoint:"), o + 0.04 * u, o + 0.46 * u)
+    for spot in [(0.24f64, 0.46f64), (0.34f64, 0.62f64), (0.46f64, 0.12f64), (0.60f64, 0.90f64), (0.71f64, 0.46f64), (0.96f64, 0.46f64)] {
+        let _ = Rt.send_ff(p, Rt.sel(c"lineToPoint:"), o + spot.0 * u, o + spot.1 * u)
+    }
+    let _ = mf(p, c"setLineWidth:", u * 0.1)
+    let _ = mi(p, c"setLineCapStyle:", 1)
+    let _ = mi(p, c"setLineJoinStyle:", 1)
+    let _ = m(p, c"stroke")
+    let _ = m(image, c"unlockFocus")
+    image
+}
+
+// ---- Keeping the screen true.
+
+fn status(me: Obj, text: Obj) needs { Rt } {
+    let note = my(me, c"status")
+    write(note, text)
+    let _ = mb(note, c"setHidden:", gi(text, c"length") == 0)
+    keep_n(me, c"brief", 0)
+}
+/// Says what just happened, and takes it back after about three seconds.
+fn say_briefly(me: Obj, text: Obj) needs { Rt } {
+    status(me, text)
+    keep_n(me, c"brief", 6)
+}
+
+fn show_track(me: Obj) needs { Rt } {
+    let track = current(me)
+    let titles = my(me, c"titles")
+    for i in 0..count(titles) {
+        write(item(titles, i), if track.ok() { at(track, c"title") } else { k(c"Pick a song") })
+        write(item(my(me, c"artists"), i), at(track, c"artist"))
+        cover(me, item(my(me, c"arts"), i), track)
+        cover(me, item(my(me, c"backs"), i), track)
+    }
+    if is_spotify(track) { check_saved(me, at(track, c"id")) }
+    refresh(me)
+    show_in_bar(me)
+    announce(me)
+}
+
+fn tint(me: Obj, name: std.ffi.CStr, image: Obj, on: bool) needs { Rt } {
+    let all = my(me, name)
+    for i in 0..count(all) {
+        let _ = mo(item(all, i), c"setImage:", image)
+        let _ = mo(item(all, i), c"setContentTintColor:", if on { red() } else { mist() })
+        // What a press does changes with it, for VoiceOver as well.
+        let _ = mo(item(all, i), c"setAccessibilityLabel:", m(image, c"accessibilityDescription"))
+        let _ = mo(item(all, i), c"setToolTip:", m(image, c"accessibilityDescription"))
+    }
+}
+
+fn refresh(me: Obj) needs { Rt } {
+    let playing = if is_playing(me) { 1 } else { 0 }
+    if playing != my_n(me, c"wasPlaying") {
+        keep_n(me, c"wasPlaying", playing)
+        let face = if playing == 1 { symbol(c"pause.fill", c"Pause", 16.0) } else { symbol(c"play.fill", c"Play", 16.0) }
+        let plays = my(me, c"plays")
+        for i in 0..count(plays) {
+            let _ = mo(item(plays, i), c"setImage:", face)
+            let _ = mo(item(plays, i), c"setAccessibilityLabel:", if playing == 1 { k(c"Pause") } else { k(c"Play") })
+        }
+        show_in_bar(me)
+        announce(me)
+    }
+    spin(me, playing == 1)
+    let tier = my(me, c"tier")
+    let grade = if !is_spotify(current(me)) { k(c"") } else if same(tier, k(c"lossless")) { k(c"Lossless") } else if same(tier, k(c"very_high")) { k(c"Very high quality") } else if same(tier, k(c"high")) { k(c"High quality") } else { k(c"") }
+    write(my(me, c"quality"), grade)
+    let _ = mb(my(me, c"quality"), c"setHidden:", gi(grade, c"length") == 0)
+    let secs = at(current(me), c"secs")
+    let length = if secs.ok() { gf(secs, c"doubleValue") } else { 0.0 }
+    let now = position(me)
+    let seeks = my(me, c"seeks")
+    for i in 0..count(seeks) {
+        let _ = mf(item(seeks, i), c"setDoubleValue:", if length > 0.0 && now > 0.0 { now / length } else { 0.0 })
+        write(item(my(me, c"elapsed"), i), ns(clock(now)))
+        write(item(my(me, c"lengths"), i), ns(clock(length)))
+    }
+    let repeat = my_n(me, c"repeat")
+    tint(me, c"shuffles", symbol(c"shuffle", c"Shuffle", 13.0), my_n(me, c"shuffle") == 1)
+    tint(me, c"repeats", if repeat == 2 { symbol(c"repeat.1", c"Repeat this song", 13.0) } else { symbol(c"repeat", c"Repeat", 13.0) }, repeat > 0)
+    let liked = is_liked(me, current(me))
+    tint(me, c"hearts", if liked { symbol(c"heart.fill", c"Unlike", 15.0) } else { symbol(c"heart", c"Like", 15.0) }, liked)
+}
+
+/// 0 discover, 1 my music, 2 liked, 3 up next, 4 search results, 5 Spotify likes, 6 playlists, 7 one playlist,
+/// 8 an album, 9 an artist, 10 Home, 11 all of one shelf, 12 podcasts, 13 one podcast.
+fn mark_section(me: Obj, section: i64) needs { Rt } {
+    keep_n(me, c"section", section)
+    let _ = mb(my(me, c"genres"), c"setHidden:", section != 0)
+    let tabs = my(me, c"sections")
+    let _ = mb(my(me, c"homePage"), c"setHidden:", section != 10)
+    let _ = mb(m(my(me, c"tableLarge"), c"enclosingScrollView"), c"setHidden:", section == 10)
+    let _ = mb(my(me, c"back"), c"setHidden:", section < 7 || section == 10 || count(my(me, c"trail")) == 0)
+    let _ = mb(my(me, c"allow"), c"setHidden:", true)
+    let _ = mb(my(me, c"keepPage"), c"setHidden:", true)
+    fill_shelf(me, my(me, c"strip"), list())
+    for i in 0..count(tabs) {
+        let on = gi(item(tabs, i), c"tag") - 60 == section
+        let _ = mo(item(tabs, i), c"setContentTintColor:", if on { red() } else { foam() })
+        paint(my(item(tabs, i), c"pill"), if on { lift() } else { clear() }, 10.0)
+    }
+}
+
+fn show_section(me: Obj, section: i64) needs { Rt } {
+    mark_section(me, section)
+    keep_n(my(me, c"tableLarge"), c"cursor", 0)
+    if section == 4 { return }
+    let _ = keep(me, c"wantLarge", nil())
+    let _ = keep(me, c"wantPage", nil())
+    if section == 11 {
+        // Opened from a shelf, or come back to: either way its rows are at hand.
+        if my(me, c"nextShelf").ok() { let _ = keep(me, c"openShelf", my(me, c"nextShelf")) }
+        let _ = keep(me, c"nextShelf", nil())
+    }
+    let rows = if section == 11 { my(me, c"openShelf") } else if section == 1 { my(me, c"local") } else if section == 2 { my(me, c"liked") } else if section == 3 { my(me, c"queue") } else { list() }
+    let _ = keep(me, c"rowsAll", rows)
+    keep_n(me, c"closed", 0)
+    keep_n(me, c"order", 0)
+    write(my(me, c"filter"), k(c""))
+    ask_kept(me)
+    let empty = if section == 1 { k(c"No music found in your folders yet.") } else if section == 2 { k(c"Songs you like will be here.") } else { k(c"Nothing is queued.") }
+    status(me, if count(rows) > 0 { k(c"") } else { empty })
+    if section == 0 { trending(me) }
+    if section == 10 {
+        load_home(me)
+        show_home(me)
+    } else if section >= 5 && section != 11 { spotify_section(me, section) }
+    tidy(me)
+}
+
+fn clip(me: Obj) -> Obj needs { Rt } { m(m(my(me, c"tableLarge"), c"enclosingScrollView"), c"contentView") }
+
+/// Remembers the list, and how far down it was, before a search covers it.
+fn leave_for_search(me: Obj) needs { Rt } {
+    keep_n(me, c"before", my_n(me, c"section"))
+    let _ = keep(me, c"beforeOpen", here(me))
+    let _ = keep(me, c"beforeRows", my(me, c"rowsAll"))
+    // The value holds x, y, width and height; y is the second number.
+    let _ = keep(me, c"beforeSpot", mo(clip(me), c"valueForKey:", k(c"bounds")))
+}
+fn return_from_search(me: Obj) needs { Rt } {
+    let section = my_n(me, c"before")
+    let rows = my(me, c"beforeRows")
+    let _ = keep(me, c"wantLarge", nil())
+    go_to(me, my(me, c"beforeOpen"))
+    if count(rows) == 0 || section == 9 || section == 10 {
+        show_section(me, section)
+        return
+    }
+    mark_section(me, section)
+    keep_n(my(me, c"tableLarge"), c"cursor", 0)
+    let _ = keep(me, c"rowsAll", rows)
+    status(me, k(c""))
+    tidy(me)
+    let y = part(my(me, c"beforeSpot"), 1)
+    let _ = m(my(me, c"tableLarge"), c"layoutSubtreeIfNeeded")
+    let _ = Rt.send_ff(my(me, c"tableLarge"), Rt.sel(c"scrollPoint:"), 0.0, y)
+}

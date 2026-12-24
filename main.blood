@@ -1,0 +1,288 @@
+/// Systole: a music player with a window and a menu bar popover, written in Blood.
+/// It plays the music on this Mac and the open catalogue at audius.co.
+namespace systole
+
+@c_fn("systole_act")
+pub fn on_act(this: Obj, cmd: Sel, sender: Obj) needs { Rt } {
+    let tag = gi(sender, c"tag")
+    if tag >= 90 { library_act(this, tag, sender) }
+    if tag == 1 { toggle(this) }
+    if tag == 2 { advance(this, false) }
+    if tag == 3 { back(this) }
+    if tag == 4 { shuffle(this) }
+    if tag == 5 {
+        let next = (my_n(this, c"repeat") + 1) % 3
+        keep_n(this, c"repeat", next)
+        if my_n(this, c"follow") == 1 {
+            // Spotify wants the one that goes off first.
+            tell(this, if next == 2 { c"set_repeat_context" } else { c"set_repeat_track" }, c"enabled", flag(false))
+            tell(this, if next == 2 { c"set_repeat_track" } else { c"set_repeat_context" }, c"enabled", flag(next > 0))
+        } else { save(c"repeat", num(next)) }
+        refresh(this)
+    }
+    if tag == 6 { like(this, current(this)) }
+    if tag == 7 { set_volume(this, gf(sender, c"doubleValue")) }
+    if tag == 8 {
+        let secs = at(current(this), c"secs")
+        if secs.ok() { seek(this, gf(sender, c"doubleValue") * gf(secs, c"doubleValue")) }
+    }
+    if tag >= 60 && tag < 80 {
+        write(my(this, c"searchLarge"), k(c""))
+        let _ = keep(this, c"trail", list())
+        show_section(this, tag - 60)
+    }
+    if tag == 20 { typed(this, m(sender, c"stringValue"), false) }
+    if tag == 21 { typed(this, m(sender, c"stringValue"), true) }
+    if tag == 22 { add_folder(this) }
+    if tag == 23 { open_window(this) }
+    if tag == 24 { let _ = mo(m(cls(c"NSApplication"), c"sharedApplication"), c"terminate:", nil()) }
+    if tag >= 40 && tag < 50 {
+        keep_n(this, c"genre", tag - 40)
+        light_chips(this)
+        show_section(this, 0)
+    }
+    let whole = my_n(this, c"section") == 7 && my_n(this, c"closed") == 1
+    if whole && (tag == 33 || tag == 34) {
+        play_whole(this, page_uri(this), tag == 34)
+        return
+    }
+    if tag == 33 { choose(this, my(this, c"rowsLarge"), 0) }
+    if tag == 34 {
+        // Turned on first, so `choose` mixes the rest behind a song picked at random.
+        keep_n(this, c"shuffle", 1)
+        save(c"shuffle", num(1))
+        choose(this, my(this, c"rowsLarge"), fresh_start(this, my(this, c"rowsLarge")))
+    }
+    if tag == 35 {
+        let s = my(sender, c"shelf")
+        let _ = keep(this, c"nextShelf", my(s, c"rows"))
+        open_page(this, 11, nil(), m(my(s, c"head"), c"stringValue"), nil())
+    }
+    if tag == 36 { choose(this, my(my(sender, c"shelf"), c"rows"), my_n(sender, c"n")) }
+    if tag == 37 { go_back(this) }
+    if tag == 38 { sign_in(this) }
+    if tag == 26 { flip_popover(this, m(my(this, c"spot"), c"button")) }
+    if tag == 27 { connect_dialog(this) }
+    if tag == 28 {
+        open_window(this)
+        let _ = mo(my(this, c"window"), c"makeFirstResponder:", my(this, c"searchLarge"))
+    }
+    if tag == 30 { choose(this, rows_of(this, sender), gi(sender, c"clickedRow")) }
+    if tag == 31 || tag == 32 {
+        let from = my(sender, c"table")
+        let track = item(rows_of(this, from), gi(from, c"clickedRow"))
+        if tag == 31 { like(this, track) } else { play_next(this, track) }
+    }
+    if tag == 52 { show_lyrics(this, !lyrics_on(this)) }
+    if tag == 53 { sleep_menu(this, sender) }
+    if tag >= 80 && tag < 85 { set_sleep(this, tag - 80) }
+    if tag == 50 || tag == 51 {
+        let from = my(sender, c"table")
+        let track = item(rows_of(this, from), gi(from, c"clickedRow"))
+        let id = at(track, if tag == 50 { c"singerId" } else { c"albumId" })
+        if id.ok() {
+            open_window(this)
+            if tag == 50 { open_page(this, 9, id, at(track, c"singerName"), nil()) } else { open_page(this, 8, id, at(track, c"albumName"), at(track, c"art")) }
+        } else if track.ok() { say_briefly(this, k(c"Only Spotify songs have that page.")) }
+    }
+}
+
+fn typed(me: Obj, text: Obj, small: bool) needs { Rt } {
+    if !small && open_link(me, text) { return }
+    if gi(text, c"length") == 0 {
+        if small {
+            let _ = keep(me, c"wantSmall", nil())
+            let _ = keep(me, c"rowsSmall", my(me, c"queue"))
+            keep_n(my(me, c"tableSmall"), c"cursor", 0)
+            reload(me)
+        } else if my_n(me, c"section") == 4 { return_from_search(me) }
+        return
+    }
+    keep_n(my(me, if small { c"tableSmall" } else { c"tableLarge" }), c"cursor", 0)
+    if !small {
+        if my_n(me, c"section") != 4 { leave_for_search(me) }
+        show_section(me, 4)
+        status(me, k(c"Searching…"))
+    }
+    let mine = local_matches(me, text)
+    let _ = keep(me, if small { c"matchSmall" } else { c"matchLarge" }, mine)
+    let _ = keep(me, if small { c"rowsSmall" } else { c"rowsLarge" }, copy_list(mine))
+    reload(me)
+    search(me, text, small)
+}
+
+fn open_window(me: Obj) needs { Rt } {
+    let _ = m(my(me, c"popover"), c"close")
+    let _ = mo(my(me, c"window"), c"makeKeyAndOrderFront:", nil())
+    let _ = mb(m(cls(c"NSApplication"), c"sharedApplication"), c"activateIgnoringOtherApps:", true)
+}
+
+fn flip_popover(me: Obj, from: Obj) needs { Rt } {
+    let pop = my(me, c"popover")
+    if gb(pop, c"isShown") {
+        let _ = m(pop, c"close")
+        return
+    }
+    if gi(m(my(me, c"searchSmall"), c"stringValue"), c"length") == 0 { let _ = keep(me, c"rowsSmall", my(me, c"queue")) }
+    reload(me)
+    // An empty rect stands for the whole button.
+    let _ = Rt.send_popover(pop, Rt.sel(c"showRelativeToRect:ofView:preferredEdge:"), 0.0, 0.0, 0.0, 0.0, from, 1)
+    let _ = mb(m(cls(c"NSApplication"), c"sharedApplication"), c"activateIgnoringOtherApps:", true)
+    let _ = m(m(m(m(pop, c"contentViewController"), c"view"), c"window"), c"makeKeyWindow")
+}
+
+fn add_folder(me: Obj) needs { Rt } {
+    let panel = m(cls(c"NSOpenPanel"), c"openPanel")
+    let _ = mb(panel, c"setCanChooseDirectories:", true)
+    let _ = mb(panel, c"setCanChooseFiles:", false)
+    if gi(panel, c"runModal") != 1 { return }
+    let all = copy_list(saved(c"folders"))
+    if count(all) == 0 {
+        let home = m(m(cls(c"NSFileManager"), c"defaultManager"), c"homeDirectoryForCurrentUser")
+        let _ = mo(all, c"addObject:", m(mo(home, c"URLByAppendingPathComponent:", k(c"Music")), c"path"))
+    }
+    let _ = mo(all, c"addObject:", m(m(panel, c"URL"), c"path"))
+    save(c"folders", all)
+    start_scan(me)
+    show_section(me, 1)
+}
+
+fn menu_item(menu: Obj, title: std.ffi.CStr, act: std.ffi.CStr, key: std.ffi.CStr) -> Obj needs { Rt } {
+    Rt.send_oso(menu, Rt.sel(c"addItemWithTitle:action:keyEquivalent:"), k(title), Rt.sel(act), k(key))
+}
+
+fn build_menu(me: Obj) needs { Rt } {
+    let bar = m(new(c"NSMenu"), c"autorelease")
+    let app = m(new(c"NSMenu"), c"autorelease")
+    let _ = menu_item(app, c"Quit Systole", c"terminate:", c"q")
+    let edit = m(mo(m(cls(c"NSMenu"), c"alloc"), c"initWithTitle:", k(c"Edit")), c"autorelease")
+    let _ = menu_item(edit, c"Cut", c"cut:", c"x")
+    let _ = menu_item(edit, c"Copy", c"copy:", c"c")
+    let _ = menu_item(edit, c"Paste", c"paste:", c"v")
+    let _ = menu_item(edit, c"Select All", c"selectAll:", c"a")
+    wire(me, menu_item(edit, c"Search", c"act:", c"f"), 28)
+    let play = m(mo(m(cls(c"NSMenu"), c"alloc"), c"initWithTitle:", k(c"Playback")), c"autorelease")
+    wire(me, menu_item(play, c"Play or pause", c"act:", c"p"), 1)
+    wire(me, menu_item(play, c"Next", c"act:", c"]"), 2)
+    wire(me, menu_item(play, c"Previous", c"act:", c"["), 3)
+    for pair in [(c"Back 15 seconds", c"", 102i64), (c"Forward 15 seconds", c"", 103i64)] {
+        let line = menu_item(play, pair.0, c"act:", pair.1)
+        // Shift and command.
+        let _ = mi(line, c"setKeyEquivalentModifierMask:", 1179648)
+        wire(me, line, pair.2)
+    }
+    wire(me, menu_item(play, c"Keep playing when the queue ends", c"act:", c""), 101)
+    wire(me, menu_item(play, c"Mini player", c"act:", c"j"), 26)
+    wire(me, menu_item(play, c"Lyrics", c"act:", c"l"), 52)
+    let window = m(mo(m(cls(c"NSMenu"), c"alloc"), c"initWithTitle:", k(c"Window")), c"autorelease")
+    let _ = menu_item(window, c"Close", c"performClose:", c"w")
+    let _ = menu_item(window, c"Minimize", c"performMiniaturize:", c"m")
+    for sub in [app, edit, play, window] { let _ = mo(menu_item(bar, c"", c"", c""), c"setSubmenu:", sub) }
+    let _ = mo(m(cls(c"NSApplication"), c"sharedApplication"), c"setMainMenu:", bar)
+}
+
+@c_fn("systole_ready")
+pub fn on_ready(this: Obj, cmd: Sel, note: Obj) needs { Rt } {
+    let player = keep(this, c"player", m(new(c"AVPlayer"), c"autorelease"))
+    let config = m(cls(c"NSURLSessionConfiguration"), c"defaultSessionConfiguration")
+    let _ = keep(this, c"net", Rt.send_ooo(cls(c"NSURLSession"), Rt.sel(c"sessionWithConfiguration:delegate:delegateQueue:"), config, this, m(cls(c"NSOperationQueue"), c"mainQueue")))
+    // Lets go of old covers by itself; one that is needed again is fetched again.
+    let _ = mi(keep(this, c"covers", m(new(c"NSCache"), c"autorelease")), c"setCountLimit:", 80)
+    let _ = keep(this, c"waiting", dict())
+    let _ = keep(this, c"queue", copy_list(saved(c"queue")))
+    let _ = keep(this, c"liked", copy_list(saved(c"liked")))
+    let _ = keep(this, c"heard", saved(c"heard"))
+    let _ = keep(this, c"rowsSmall", my(this, c"queue"))
+    let old = saved(c"index")
+    if old.ok() && gi(old, c"integerValue") < count(my(this, c"queue")) { keep_n(this, c"index", gi(old, c"integerValue")) }
+    let mixed = saved(c"shuffle")
+    if mixed.ok() { keep_n(this, c"shuffle", gi(mixed, c"integerValue")) }
+    let again = saved(c"repeat")
+    if again.ok() { keep_n(this, c"repeat", gi(again, c"integerValue") % 3) }
+    let loud = saved(c"volume")
+    let volume = if loud.ok() { gf(loud, c"doubleValue") } else { 0.8 }
+    let _ = Rt.send_f32(player, Rt.sel(c"setVolume:"), (volume * volume).to_f32())
+
+    let _ = keep(this, c"savedIds", dict())
+    // The mask is for keys going down.
+    let _ = keep(this, c"space", Rt.send_io(cls(c"NSEvent"), Rt.sel(c"addLocalMonitorForEventsMatchingMask:handler:"), 1024, make_block(Rt.press_cb().raw())))
+    build_menu(this)
+    build_window(this)
+    build_popover(this)
+    let volumes = my(this, c"volumes")
+    for i in 0..count(volumes) { let _ = mf(item(volumes, i), c"setDoubleValue:", volume) }
+
+    let _ = Rt.send_osoo(m(cls(c"NSNotificationCenter"), c"defaultCenter"), Rt.sel(c"addObserver:selector:name:object:"), this, Rt.sel(c"ended:"), k(c"AVPlayerItemDidPlayToEndTimeNotification"), nil())
+    let _ = Rt.send_timer(cls(c"NSTimer"), Rt.sel(c"scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:"), 0.5, this, Rt.sel(c"tick:"), nil(), true)
+    let keys = m(cls(c"MPRemoteCommandCenter"), c"sharedCommandCenter")
+    for name in [c"togglePlayPauseCommand", c"playCommand", c"pauseCommand", c"nextTrackCommand", c"previousTrackCommand"] {
+        let _ = Rt.send_os(m(keys, name), Rt.sel(c"addTarget:action:"), this, Rt.sel(c"key:"))
+    }
+    if is_demo() {
+        start_demo(this)
+        show_track(this)
+        return
+    }
+    start_scan(this)
+    start_spotify(this)
+    show_section(this, if my(this, c"refresh").ok() { 10 } else { 0 })
+    show_lyrics(this, saved(c"lyrics").ok() && gi(saved(c"lyrics"), c"integerValue") == 1)
+    show_track(this)
+}
+
+/// Soloist must not outlive the app that started it.
+@c_fn("systole_bye")
+pub fn on_bye(this: Obj, cmd: Sel, note: Obj) needs { Rt } { stop_soloist(this) }
+
+@c_fn("systole_reopen")
+pub fn on_reopen(this: Obj, cmd: Sel, app: Obj, visible: bool) -> bool needs { Rt } {
+    open_window(this)
+    true
+}
+
+/// The Objective-C class AppKit talks to; its methods are the `@c_fn`s above.
+fn delegate() -> Obj needs { Rt } {
+    let c = Rt.pair(cls(c"NSObject"), c"SystoleDelegate", 0)
+    let _ = Rt.method_o(c, Rt.sel(c"applicationDidFinishLaunching:"), Rt.ready_cb(), c"v@:@")
+    let _ = Rt.method_o(c, Rt.sel(c"act:"), Rt.act_cb(), c"v@:@")
+    let _ = Rt.method_o(c, Rt.sel(c"tick:"), Rt.tick_cb(), c"v@:@")
+    let _ = Rt.method_o(c, Rt.sel(c"scan:"), Rt.scan_cb(), c"v@:@")
+    let _ = Rt.method_o(c, Rt.sel(c"ended:"), Rt.ended_cb(), c"v@:@")
+    for name in [c"mouseMoved:", c"mouseEntered:", c"mouseExited:"] { let _ = Rt.method_o(c, Rt.sel(name), Rt.point_cb(), c"v@:@") }
+    let _ = Rt.method_fits(c, Rt.sel(c"validateMenuItem:"), Rt.fits_cb(), c"B@:@")
+    let _ = Rt.method_n(c, Rt.sel(c"key:"), Rt.key_cb(), c"q@:@")
+    let _ = Rt.method_n(c, Rt.sel(c"numberOfRowsInTableView:"), Rt.count_cb(), c"q@:@")
+    let _ = Rt.method_cell(c, Rt.sel(c"tableView:viewForTableColumn:row:"), Rt.cell_cb(), c"@@:@@q")
+    let _ = Rt.method_ooo(c, Rt.sel(c"URLSession:dataTask:didReceiveData:"), Rt.data_cb(), c"v@:@@@")
+    let _ = Rt.method_ooo(c, Rt.sel(c"URLSession:task:didCompleteWithError:"), Rt.done_cb(), c"v@:@@@")
+    let _ = Rt.method_reopen(c, Rt.sel(c"applicationShouldHandleReopen:hasVisibleWindows:"), Rt.reopen_cb(), c"B@:@B")
+    let _ = Rt.method_o(c, Rt.sel(c"applicationWillTerminate:"), Rt.bye_cb(), c"v@:@")
+    let _ = Rt.method_keys(c, Rt.sel(c"control:textView:doCommandBySelector:"), Rt.keys_cb(), c"B@:@@:")
+    let _ = Rt.method_writer(c, Rt.sel(c"tableView:pasteboardWriterForRow:"), Rt.writer_cb(), c"@@:@q")
+    let _ = Rt.method_hover(c, Rt.sel(c"tableView:validateDrop:proposedRow:proposedDropOperation:"), Rt.hover_cb(), c"Q@:@@qQ")
+    let _ = Rt.method_drop(c, Rt.sel(c"tableView:acceptDrop:row:dropOperation:"), Rt.drop_cb(), c"B@:@@qQ")
+    Rt.register(c)
+    m(c, c"new")
+}
+
+/// `systole --icon FILE` draws the app icon for the build script.
+fn write_icon(path: str) needs { Rt } {
+    let rep = mo(cls(c"NSBitmapImageRep"), c"imageRepWithData:", m(beat(512.0, true), c"TIFFRepresentation"))
+    let png = Rt.send_io(rep, Rt.sel(c"representationUsingType:properties:"), 4, dict())
+    let _ = Rt.send_oi(png, Rt.sel(c"writeToFile:atomically:"), ns(path), 1)
+}
+
+pub fn main() -> u8 {
+    provide { Rt, std.sys.Host } {
+        let app = m(cls(c"NSApplication"), c"sharedApplication")
+        let args = std.os.args()
+        if args.len() == 2 && args[0] == "--icon" {
+            write_icon(args[1])
+            return 0
+        }
+        let _ = mi(app, c"setActivationPolicy:", 0)
+        let _ = mo(app, c"setDelegate:", delegate())
+        let _ = m(app, c"run")
+    }
+    0
+}

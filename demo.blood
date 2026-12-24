@@ -1,0 +1,170 @@
+/// `systole --demo SCENE [FILE [MS]]` shows the app with invented music: nothing is asked of the network,
+/// read from your settings or saved. With FILE it takes its own picture, at twice the size, and quits.
+/// Scenes: home, forgotten, likes, artist, podcasts. MS is how far into the song it is.
+namespace systole
+
+fn args() -> Obj needs { Rt } { m(m(cls(c"NSProcessInfo"), c"processInfo"), c"arguments") }
+fn is_demo() -> bool needs { Rt } { same(item(args(), 1), k(c"--demo")) }
+
+fn hue(h: f64, s: f64, b: f64) -> Obj needs { Rt } { Rt.send_4f(cls(c"NSColor"), Rt.sel(c"colorWithHue:saturation:brightness:alpha:"), h - h.floor(), s, b, 1.0) }
+fn oval(x: f64, y: f64, w: f64, h: f64) needs { Rt } { let _ = m(Rt.send_4f(cls(c"NSBezierPath"), Rt.sel(c"bezierPathWithOvalInRect:"), x, y, w, h), c"fill") }
+fn bar(x: f64, y: f64, w: f64, h: f64) needs { Rt } { let _ = m(Rt.send_4f(cls(c"NSBezierPath"), Rt.sel(c"bezierPathWithRect:"), x, y, w, h), c"fill") }
+
+/// A cover for number `n`: one of six simple drawings, in colours of its own.
+fn drawn_cover(n: i64) -> Obj needs { Rt } {
+    let side = 480.0
+    let image = m(Rt.send_ff(m(cls(c"NSImage"), c"alloc"), Rt.sel(c"initWithSize:"), side, side), c"autorelease")
+    let _ = m(image, c"lockFocus")
+    let base = 0.74 + (n * 37 % 100).to_f64() * 0.0029
+    let from = hue(base, 0.72, 0.30)
+    let to = hue(base + 0.10, 0.62, 0.88)
+    let wash = m(moo(m(cls(c"NSGradient"), c"alloc"), c"initWithStartingColor:endingColor:", from, to), c"autorelease")
+    let _ = Rt.send_wash(wash, Rt.sel(c"drawInRect:angle:"), 0.0, 0.0, side, side, 40.0 + (n * 53 % 180).to_f64())
+    let kind = n % 6
+    let _ = m(hue(base + 0.02, 0.35, 0.98), c"setFill")
+    if kind == 0 {
+        oval(130.0, 170.0, 220.0, 220.0)
+        let _ = m(hue(base, 0.8, 0.16), c"setFill")
+        bar(0.0, 0.0, side, 190.0)
+    } else if kind == 1 {
+        for i in 0..7 {
+            let h = 60.0 + ((n * 31 + i.to_i64() * 67) % 230).to_f64()
+            bar(54.0 + i.to_f64() * 54.0, 240.0 - h / 2.0, 30.0, h)
+        }
+    } else if kind == 2 {
+        for i in 0..5 {
+            let r = 200.0 - i.to_f64() * 40.0
+            let _ = m(hue(base + i.to_f64() * 0.03, 0.75, 0.25 + i.to_f64() * 0.17), c"setFill")
+            oval(240.0 - r, 240.0 - r, r * 2.0, r * 2.0)
+        }
+    } else if kind == 3 {
+        oval(70.0, 90.0, 210.0, 300.0)
+        let _ = m(hue(base + 0.12, 0.35, 0.95), c"setFill")
+        oval(205.0, 90.0, 210.0, 300.0)
+    } else if kind == 4 {
+        for i in 0..6 { for j in 0..6 {
+            let r = 8.0 + ((n + i.to_i64() * 5 + j.to_i64() * 3) % 7).to_f64() * 4.0
+            oval(65.0 + i.to_f64() * 70.0 - r, 65.0 + j.to_f64() * 70.0 - r, r * 2.0, r * 2.0)
+        } }
+    } else {
+        let _ = m(hue(base, 0.85, 0.14), c"setFill")
+        bar(0.0, 0.0, 240.0, side)
+        let _ = m(hue(base + 0.04, 0.2, 1.0), c"setFill")
+        oval(150.0, 150.0, 180.0, 180.0)
+    }
+    let _ = m(image, c"unlockFocus")
+    image
+}
+
+fn demo_row(me: Obj, n: i64, title: std.ffi.CStr, who: std.ffi.CStr, kind: std.ffi.CStr) -> Obj needs { Rt } {
+    let number = m(num(n), c"stringValue")
+    let art = join(k(c"demo:"), number)
+    if !mo(my(me, c"covers"), c"objectForKey:", art).ok() { let _ = moo(my(me, c"covers"), c"setObject:forKey:", drawn_cover(n), art) }
+    let t = dict()
+    let song = same(k(kind), k(c"song"))
+    put(t, c"id", join(if song { k(c"spotify:track:demo") } else { k(c"demo-") }, number))
+    if !song { put(t, kind, number) }
+    put(t, c"title", k(title))
+    put(t, c"artist", if song { join(k(who), k(c" · Spotify")) } else { k(who) })
+    put(t, c"art", art)
+    if song { put(t, c"secs", num(148 + n * 41 % 120)) }
+    t
+}
+
+/// A run of rows from a list of "title|artist" pairs; `first` picks their covers.
+fn demo_rows(me: Obj, first: i64, kind: std.ffi.CStr, pairs: Vec<(std.ffi.CStr, std.ffi.CStr)>) -> Obj needs { Rt } {
+    let out = list()
+    let n = first
+    for pair in pairs {
+        let _ = mo(out, c"addObject:", demo_row(me, n, pair.0, pair.1, kind))
+        n += 1
+    }
+    out
+}
+
+fn demo_songs(me: Obj) -> Obj needs { Rt } {
+    demo_rows(me, 1, c"song", [(c"Slow Lightning", c"Vela Norte"), (c"Paper Moon Hotel", c"The Quiet Engines"), (c"Pulse Theory", c"Mira Quade"), (c"Salt and Neon", c"Hollow Coast"), (c"Second Heart", c"Vela Norte"), (c"Night Bus to Anywhere", c"Oslo Parade"), (c"Red Shift", c"Mira Quade"), (c"Everything Hums", c"Tin Cathedral"), (c"Low Tide Radio", c"Hollow Coast"), (c"Arteries", c"Ada Vermelho"), (c"Glass Orchard", c"The Quiet Engines"), (c"Marathon in Slippers", c"Oslo Parade"), (c"Warm Machines", c"Tin Cathedral"), (c"Half Past Forever", c"Ada Vermelho")])
+}
+
+fn demo_lyrics() -> Obj needs { Rt } {
+    let out = list()
+    let at_second = 40.0
+    for text in [c"There's a storm that keeps its voice down", c"Counting rooms inside my chest", c"Every light in town is breathing", c"In and out and never rest", c"Slow lightning, take your time", c"Draw the night in one red line", c"I can hear it through the wire", c"Your heart keeping up with mine", c"Slow lightning, slow lightning", c"Let the morning run behind"] {
+        let line = dict()
+        put(line, c"at", mf(cls(c"NSNumber"), c"numberWithDouble:", at_second))
+        put(line, c"text", k(text))
+        let _ = mo(out, c"addObject:", line)
+        at_second += 3.0
+    }
+    out
+}
+
+/// Everything the app would have learned from Spotify by now.
+fn start_demo(me: Obj) needs { Rt } {
+    let songs = demo_songs(me)
+    let _ = keep(me, c"refresh", k(c"demo"))
+    let _ = keep(me, c"homeAt", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.now()))
+    let _ = keep(me, c"queue", songs)
+    keep_n(me, c"linked", 1)
+    keep_n(me, c"spPlaying", 1)
+    let _ = keep(me, c"tier", k(c"lossless"))
+    let start = dict()
+    let spot = item(args(), 4)
+    put(start, c"position_ms", num(if spot.ok() { gi(spot, c"integerValue") } else { 46500 }))
+    put(start, c"speed", num(1))
+    hold_position(me, start)
+    for i in [0i64, 2i64, 4i64, 5i64, 9i64] { let _ = moo(my(me, c"savedIds"), c"setObject:forKey:", num(1), at(item(songs, i), c"id")) }
+    let _ = keep(me, c"rowsLists", demo_rows(me, 40, c"list", [(c"Coffee, then code", c"You"), (c"Blood pumping", c"You"), (c"Rainy commits", c"You"), (c"Long runs", c"You"), (c"Sunday kitchen", c"You"), (c"Deep focus, no words", c"You"), (c"Songs for night trains", c"You"), (c"Loud in the car", c"You")]))
+    let home = keep(me, c"home", dict())
+    put(home, c"recent", demo_rows(me, 60, c"album", [(c"Weather Systems", c"Vela Norte"), (c"Soft Machinery", c"Tin Cathedral"), (c"Coastline FM", c"Hollow Coast"), (c"Red Shift", c"Mira Quade"), (c"Small Hours", c"Oslo Parade"), (c"Lanterns", c"Ada Vermelho")]))
+    put(home, c"fresh", demo_rows(me, 71, c"album", [(c"Aorta", c"Ada Vermelho"), (c"Night Bus", c"Oslo Parade"), (c"Pulse Theory", c"Mira Quade"), (c"Hums", c"Tin Cathedral"), (c"Low Tide", c"Hollow Coast"), (c"Orchards", c"The Quiet Engines")]))
+    put(home, c"loved", demo_rows(me, 82, c"song", [(c"Old Friends, New Teeth", c"The Quiet Engines"), (c"Summer Static", c"Hollow Coast"), (c"Telephone Garden", c"Vela Norte"), (c"Ghost in the Gym", c"Oslo Parade"), (c"Velvet Alarm", c"Mira Quade"), (c"Kite Weather", c"Ada Vermelho")]))
+    put(home, c"faded", demo_rows(me, 93, c"song", [(c"Tiny Apartments", c"Tin Cathedral"), (c"Blue Receipt", c"Ada Vermelho"), (c"Last Bus Waltz", c"Oslo Parade"), (c"Copper Sky", c"Vela Norte"), (c"Honest Robots", c"Mira Quade"), (c"Porch Light", c"Hollow Coast")]))
+    let _ = keep(me, c"wordsFor", at(item(songs, 0), c"id"))
+    let _ = keep(me, c"words", demo_lyrics())
+    let _ = m(my(me, c"tableLists"), c"reloadData")
+    let scene = item(args(), 2)
+    show_link(me)
+    show_section(me, 10)
+    if same(scene, k(c"likes")) { demo_page(me, 5, songs) }
+    if same(scene, k(c"podcasts")) { demo_page(me, 12, demo_rows(me, 110, c"show", [(c"Compile Time", c"Two people, one parser"), (c"The Long Way Home", c"Stories on foot"), (c"Small Engines", c"How little things work"), (c"Kitchen Table Physics", c"With tea")])) }
+    if same(scene, k(c"artist")) {
+        let _ = keep(me, c"openTitle", k(c"Vela Norte"))
+        let _ = keep(me, c"openList", k(c"1"))
+        let _ = keep(me, c"trail", list())
+        let _ = mo(my(me, c"trail"), c"addObject:", here(me))
+        demo_page(me, 9, demo_rows(me, 1, c"song", [(c"Slow Lightning", c"Vela Norte"), (c"Second Heart", c"Vela Norte"), (c"Telephone Garden", c"Vela Norte"), (c"Copper Sky", c"Vela Norte"), (c"Weather Systems", c"Vela Norte"), (c"Tall Grass", c"Vela Norte")]))
+        fill_shelf(me, my(me, c"strip"), demo_rows(me, 60, c"album", [(c"Weather Systems", c"Vela Norte"), (c"Slow Lightning", c"Vela Norte"), (c"Telephone Garden", c"Vela Norte"), (c"Copper Sky (Live)", c"Vela Norte"), (c"First Tapes", c"Vela Norte")]))
+        show_kept(me, true)
+    }
+    if same(scene, k(c"forgotten")) {
+        let _ = m(m(my(me, c"window"), c"contentView"), c"layoutSubtreeIfNeeded")
+        let clip = m(my(me, c"homePage"), c"contentView")
+        let _ = Rt.send_ff(clip, Rt.sel(c"scrollToPoint:"), 0.0, 474.0)
+        let _ = mo(my(me, c"homePage"), c"reflectScrolledClipView:", clip)
+    }
+    show_lyrics(me, !same(scene, k(c"likes")))
+}
+fn demo_page(me: Obj, section: i64, rows: Obj) needs { Rt } {
+    show_section(me, section)
+    let _ = keep(me, c"rowsAll", rows)
+    status(me, k(c""))
+    tidy(me)
+}
+
+/// Draws the window into a picture with two pixels for each point, whatever the screen has.
+fn take_picture(me: Obj) needs { Rt } {
+    let file = item(args(), 3)
+    keep_n(me, c"ticks", my_n(me, c"ticks") + 1)
+    if !file.ok() || my_n(me, c"ticks") != 4 { return }
+    let view = m(my(me, c"window"), c"contentView")
+    let frame = mo(view, c"valueForKey:", k(c"bounds"))
+    let w = part(frame, 2)
+    let h = part(frame, 3)
+    let rep = Rt.send_rep(m(cls(c"NSBitmapImageRep"), c"alloc"), Rt.sel(c"initWithBitmapDataPlanes:pixelsWide:pixelsHigh:bitsPerSample:samplesPerPixel:hasAlpha:isPlanar:colorSpaceName:bytesPerRow:bitsPerPixel:"), 0, (w * 2.0).to_i64(), (h * 2.0).to_i64(), 8, 4, true, false, k(c"NSDeviceRGBColorSpace"), 0, 32)
+    let _ = Rt.send_ff(rep, Rt.sel(c"setSize:"), w, h)
+    let _ = Rt.send_shot(view, Rt.sel(c"cacheDisplayInRect:toBitmapImageRep:"), 0.0, 0.0, w, h, rep)
+    let png = Rt.send_io(rep, Rt.sel(c"representationUsingType:properties:"), 4, dict())
+    let _ = Rt.send_oi(png, Rt.sel(c"writeToFile:atomically:"), file, 1)
+    let _ = mo(m(cls(c"NSApplication"), c"sharedApplication"), c"terminate:", nil())
+}

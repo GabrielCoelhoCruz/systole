@@ -1,0 +1,377 @@
+/// Home, album and artist pages. Spotify keeps its own recommendations from personal apps,
+/// so the suggestions here are worked out from what the account plays most.
+namespace systole
+
+/// How many of your top artists the suggestions start from.
+const SEEDS: i64 = 6
+
+fn shelf_names() -> [std.ffi.CStr; 9] { [c"recent", c"fresh", c"loved", c"faded", c"tops", c"more", c"singers", c"follows", c"albums"] }
+
+// ---- What Spotify sends, as rows. A row opens an album or an artist when it has that key.
+
+/// The middle of Spotify's three sizes is sharp enough for every cover here.
+fn small_art(images: Obj) -> Obj needs { Rt } {
+    if !is_a(images, c"NSArray") || count(images) == 0 { return k(c"") }
+    let url = at(item(images, std.num.min(1, count(images) - 1)), c"url")
+    if text_of(url) { url } else { k(c"") }
+}
+
+fn album_row(album: Obj) -> Obj needs { Rt } {
+    if !text_of(at(album, c"id")) || !text_of(at(album, c"name")) { return nil() }
+    let t = dict()
+    put(t, c"id", join(k(c"album:"), at(album, c"id")))
+    put(t, c"album", at(album, c"id"))
+    put(t, c"title", at(album, c"name"))
+    let who = at(item(at(album, c"artists"), 0), c"name")
+    put(t, c"artist", if text_of(who) { who } else { k(c"Album") })
+    put(t, c"art", small_art(at(album, c"images")))
+    put(t, c"date", if text_of(at(album, c"release_date")) { at(album, c"release_date") } else { k(c"") })
+    t
+}
+fn artist_row(artist: Obj) -> Obj needs { Rt } {
+    if !text_of(at(artist, c"id")) || !text_of(at(artist, c"name")) { return nil() }
+    let t = dict()
+    put(t, c"id", join(k(c"artist:"), at(artist, c"id")))
+    put(t, c"singer", at(artist, c"id"))
+    put(t, c"title", at(artist, c"name"))
+    put(t, c"artist", k(c"Artist"))
+    put(t, c"art", small_art(at(artist, c"images")))
+    t
+}
+/// Adds a row unless it is empty or already there.
+fn add_new(rows: Obj, row: Obj) needs { Rt } {
+    if row.ok() && place(rows, at(row, c"id")) < 0 { let _ = mo(rows, c"addObject:", row) }
+}
+fn each_row(from: Obj, inner: std.ffi.CStr, artists: bool) -> Obj needs { Rt } {
+    let out = list()
+    if !is_a(from, c"NSArray") { return out }
+    for i in 0..count(from) {
+        let one = item(from, i)
+        if is_a(at(one, inner), c"NSDictionary") { one = at(one, inner) }
+        add_new(out, if artists { artist_row(one) } else { album_row(one) })
+    }
+    out
+}
+/// A row that opens a page instead of playing.
+fn opens(row: Obj) -> bool needs { Rt } { at(row, c"list").ok() || at(row, c"album").ok() || at(row, c"singer").ok() || at(row, c"show").ok() }
+
+// ---- Home.
+
+/// Asks for everything on Home, at most once in ten minutes.
+fn load_home(me: Obj) needs { Rt } {
+    if !my(me, c"refresh").ok() { return }
+    let last = my(me, c"homeAt")
+    if last.ok() && Rt.now() - number(last) < 600.0 { return }
+    let _ = keep(me, c"homeAt", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.now()))
+    let _ = keep(me, c"home", dict())
+    api(me, k(c"/me/player/recently-played?limit=50"), k(c"home recent"))
+    api(me, k(c"/me/top/tracks?limit=50&time_range=short_term"), k(c"home tops"))
+    api(me, k(c"/me/top/artists?limit=20&time_range=short_term"), k(c"home singers"))
+    api(me, k(c"/me/top/tracks?limit=50&time_range=long_term"), k(c"home always"))
+    api(me, k(c"/me/tracks?limit=50"), k(c"home likes"))
+    api(me, k(c"/me/following?type=artist&limit=50"), k(c"home follows"))
+    api(me, k(c"/me/albums?limit=50"), k(c"home albums"))
+}
+
+/// The album or playlist each recent song came from, newest first.
+fn recent_rows(me: Obj, plays: Obj) -> Obj needs { Rt } {
+    let out = list()
+    if !is_a(plays, c"NSArray") { return out }
+    for i in 0..count(plays) {
+        let play = item(plays, i)
+        let uri = at(at(play, c"context"), c"uri")
+        let mine = if text_of(uri) { place(my(me, c"rowsLists"), join(k(c"list:"), m(mo(uri, c"componentsSeparatedByString:", k(c":")), c"lastObject"))) } else { -1 }
+        add_new(out, if mine >= 0 { item(my(me, c"rowsLists"), mine) } else { album_row(at(at(play, c"track"), c"album")) })
+    }
+    out
+}
+
+fn home_part(me: Obj, what: Obj, json: Obj) needs { Rt } {
+    let part = mi(what, c"substringFromIndex:", 5)
+    let home = my(me, c"home")
+    if at(json, c"error").ok() || !json.ok() {
+        // Everything else stays; a shelf without an answer is left out.
+        note_home(me)
+        return
+    }
+    if same(part, k(c"recent")) {
+        put(home, c"recentRaw", at(json, c"items"))
+        put(home, c"recent", recent_rows(me, at(json, c"items")))
+    } else if same(part, k(c"tops")) {
+        put(home, c"tops", spotify_tracks(at(json, c"items")))
+    } else if same(part, k(c"always")) {
+        put(home, c"always", spotify_tracks(at(json, c"items")))
+    } else if same(part, k(c"likes")) {
+        // Newest first, so the forgotten ones are on the last page.
+        let all = number(at(json, c"total")).to_i64()
+        if all <= 50 { put(home, c"oldest", spotify_tracks(at(json, c"items"))) } else { api(me, join(k(c"/me/tracks?limit=50&offset="), m(num(all - 50), c"stringValue")), k(c"home oldest")) }
+    } else if same(part, k(c"oldest")) {
+        put(home, c"oldest", spotify_tracks(at(json, c"items")))
+    } else if same(part, k(c"follows")) {
+        put(home, c"follows", each_row(at(at(json, c"artists"), c"items"), c"none", true))
+    } else if same(part, k(c"albums")) {
+        put(home, c"albums", each_row(at(json, c"items"), c"album", false))
+    } else if same(part, k(c"singers")) {
+        let artists = each_row(at(json, c"items"), c"none", true)
+        put(home, c"singers", artists)
+        put(home, c"fresh", list())
+        put(home, c"more", list())
+        for i in 0..std.num.min(SEEDS, count(artists)) {
+            let who = item(artists, i)
+            api(me, join(join(k(c"/artists/"), at(who, c"singer")), k(c"/albums?include_groups=album,single&limit=5")), k(c"home fresh"))
+            api(me, songs_by(at(who, c"title")), join(k(c"home more "), at(who, c"title")))
+        }
+    } else if same(part, k(c"fresh")) {
+        let rows = at(home, c"fresh")
+        let found = each_row(at(json, c"items"), c"none", false)
+        for i in 0..count(found) { add_new(rows, item(found, i)) }
+        let by = Rt.send_ob(cls(c"NSSortDescriptor"), Rt.sel(c"sortDescriptorWithKey:ascending:"), k(c"date"), false)
+        let _ = mo(rows, c"sortUsingDescriptors:", mo(cls(c"NSArray"), c"arrayWithObject:", by))
+    } else if Rt.get_bo(part, Rt.sel(c"hasPrefix:"), k(c"more ")) {
+        // Songs you don't already play most, a few from each artist.
+        let rows = at(home, c"more")
+        let found = by_artist(spotify_tracks(at(at(json, c"tracks"), c"items")), mi(part, c"substringFromIndex:", 5))
+        let taken: i64 = 0
+        for i in 0..count(found) {
+            let song = item(found, i)
+            if taken < 4 && place(at(home, c"tops"), at(song, c"id")) < 0 {
+                add_new(rows, song)
+                taken += 1
+            }
+        }
+    }
+    show_home(me)
+}
+
+/// Asking with `artist:` finds fewer songs than the plain name does.
+fn songs_by(name: Obj) -> Obj needs { Rt } { join(k(c"/search?type=track&limit=10&q="), escaped(name)) }
+/// Search also finds covers and namesakes, so only songs led by this artist stay.
+fn by_artist(songs: Obj, name: Obj) -> Obj needs { Rt } {
+    let out = list()
+    for i in 0..count(songs) { if same(at(item(songs, i), c"singerName"), name) { let _ = mo(out, c"addObject:", item(songs, i)) } }
+    out
+}
+
+/// Songs that are neither among this month's top songs nor heard here lately.
+fn unplayed(me: Obj, songs: Obj) -> Obj needs { Rt } {
+    let out = list()
+    for i in 0..count(songs) {
+        let song = item(songs, i)
+        if place(at(my(me, c"home"), c"tops"), at(song, c"id")) < 0 && !heard_lately(me, song) { let _ = mo(out, c"addObject:", song) }
+    }
+    out
+}
+
+fn show_home(me: Obj) needs { Rt } {
+    let home = my(me, c"home")
+    // Your playlists may arrive after the plays that name them.
+    if at(home, c"recentRaw").ok() { put(home, c"recent", recent_rows(me, at(home, c"recentRaw"))) }
+    // Both wait for this month's top songs, which tell what is not forgotten.
+    if at(home, c"tops").ok() {
+        put(home, c"loved", unplayed(me, at(home, c"always")))
+        put(home, c"faded", unplayed(me, at(home, c"oldest")))
+    }
+    for name in shelf_names() { fill_shelf(me, my(me, name), mo(home, c"objectForKey:", k(name))) }
+    note_home(me)
+}
+fn note_home(me: Obj) needs { Rt } {
+    if my_n(me, c"section") != 10 { return }
+    let any = false
+    for name in shelf_names() { if count(mo(my(me, c"home"), c"objectForKey:", k(name))) > 0 { any = true } }
+    let narrow = my_n(me, c"narrow") == 1
+    let _ = mb(my(me, c"allow"), c"setHidden:", !narrow)
+    status(me, if !my(me, c"refresh").ok() { k(c"Choose Connect Spotify to see your suggestions.") } else if narrow { k(c"Spotify needs your OK before Systole can save songs, change playlists and choose devices.") } else if any { k(c"") } else { k(c"Loading…") })
+}
+
+// ---- Shelves: a title and a row of covers. What doesn't fit is under Show all.
+
+fn shelf(me: Obj, name: std.ffi.CStr, title: std.ffi.CStr) -> Obj needs { Rt } {
+    let s = keep(me, name, stack(true, 6.0))
+    let top = stack(false, 8.0)
+    let head = label(17.0, 0.4, foam())
+    write(head, k(title))
+    let _ = Rt.send_pri(head, Rt.sel(c"setContentHuggingPriority:forOrientation:"), 1.0, 0)
+    let all = words(me, c"Show all", 35)
+    let _ = keep(all, c"shelf", s)
+    add(top, keep(s, c"head", head))
+    add(top, all)
+    add(s, top)
+    track_width(top, s, 0.0)
+    let cards = keep(s, c"cards", stack(false, 4.0))
+    let _ = mi(cards, c"setAlignment:", 3)
+    // Low, so a narrow window drops the last covers instead of growing.
+    let _ = Rt.send_pri(cards, Rt.sel(c"setClippingResistancePriority:forOrientation:"), 1.0, 0)
+    let _ = mi(cards, c"setDistribution:", -1)
+    add(s, cards)
+    track_width(cards, s, 0.0)
+    let _ = mb(s, c"setHidden:", true)
+    s
+}
+
+fn fill_shelf(me: Obj, s: Obj, rows: Obj) needs { Rt } {
+    let _ = keep(s, c"rows", rows)
+    let _ = mb(s, c"setHidden:", count(rows) == 0)
+    let cards = my(s, c"cards")
+    let old = copy_list(m(cards, c"views"))
+    let n = std.num.min(count(rows), 10)
+    // The same row in the same place keeps its card, so covers don't blink as shelves fill.
+    for i in 0..count(old) {
+        let card = item(old, i)
+        if i >= n || !same(at(my(card, c"row"), c"id"), at(item(rows, i), c"id")) {
+            for j in i..count(old) {
+                let _ = mo(cards, c"removeView:", item(old, j))
+            }
+            break
+        }
+    }
+    for i in count(m(cards, c"views"))..n {
+        let c = card(me, s, item(rows, i), i)
+        add(cards, c)
+        let _ = Rt.send_vis(cards, Rt.sel(c"setVisibilityPriority:forView:"), (900 - i * 10).to_f64().to_f32(), c)
+    }
+}
+
+const CARD: f64 = 148.0
+
+fn card(me: Obj, s: Obj, row: Obj, i: i64) -> Obj needs { Rt } {
+    let c = stack(true, 3.0)
+    pad(c, 8.0, 8.0)
+    size(c, c"widthAnchor", CARD)
+    paint(c, clear(), 10.0)
+    let _ = keep(c, c"row", row)
+    let side = CARD - 16.0
+    let art = picture(side, if at(row, c"singer").ok() { side / 2.0 } else { 8.0 })
+    add(c, art)
+    let _ = Rt.send_of(c, Rt.sel(c"setCustomSpacing:afterView:"), art, 8.0)
+    let title = label(13.0, 0.3, foam())
+    let under = label(11.5, 0.0, mist())
+    write(title, at(row, c"title"))
+    write(under, at(row, c"artist"))
+    add(c, title)
+    add(c, under)
+    for t in [title, under] { track_width(t, c, 16.0) }
+    // An empty button over the whole card takes the click, the keyboard and VoiceOver.
+    let b = words(me, c"", 36)
+    let _ = mo(b, c"setAccessibilityLabel:", join(join(at(row, c"title"), k(c", ")), at(row, c"artist")))
+    let _ = mo(b, c"setToolTip:", at(row, c"title"))
+    let _ = keep(b, c"shelf", s)
+    let _ = keep(b, c"n", num(i))
+    fill(b, c)
+    let info = dict()
+    put(info, c"card", mo(cls(c"NSValue"), c"valueWithNonretainedObject:", c))
+    // Entering and leaving, while the window is in front, over the part that shows.
+    let area = Rt.send_area(m(cls(c"NSTrackingArea"), c"alloc"), Rt.sel(c"initWithRect:options:owner:userInfo:"), 0.0, 0.0, 0.0, 0.0, 545, me, info)
+    let _ = mo(c, c"addTrackingArea:", m(area, c"autorelease"))
+    cover(me, art, row)
+    c
+}
+/// Lights the card the pointer enters. True when the event was about a card.
+fn light_card(event: Obj) -> bool needs { Rt } {
+    let kind = gi(event, c"type")
+    if kind != 8 && kind != 9 { return false }
+    let c = m(at(m(m(event, c"trackingArea"), c"userInfo"), c"card"), c"nonretainedObjectValue")
+    if !c.ok() { return false }
+    paint(c, if kind == 8 { lift() } else { clear() }, 10.0)
+    true
+}
+
+/// A page starts at its top only inside a view that counts downwards.
+@c_fn("systole_flip")
+pub fn on_flip(this: Obj, cmd: Sel) -> bool needs { Rt } { true }
+fn top_down() -> Obj needs { Rt } {
+    let c = Rt.pair(cls(c"NSClipView"), c"SystoleClip", 0)
+    let _ = Rt.method_flip(c, Rt.sel(c"isFlipped"), Rt.flip_cb(), c"B@:")
+    Rt.register(c)
+    m(m(c, c"new"), c"autorelease")
+}
+
+/// Home itself: the shelves, one under the other, in a page that scrolls.
+fn home_page(me: Obj) -> Obj needs { Rt } {
+    let page = stack(true, 22.0)
+    pad(page, 4.0, 0.0)
+    let titles = [c"Jump back in", c"New from artists you play", c"You used to love these", c"Likes you forgot", c"Your top songs this month", c"More from artists you love", c"Your top artists", c"Artists you follow", c"Your albums"]
+    let i: u64 = 0
+    for name in shelf_names() {
+        let s = shelf(me, name, titles[i])
+        add(page, s)
+        track_width(s, page, 0.0)
+        i += 1
+    }
+    let scroll = keep(me, c"homePage", m(new(c"NSScrollView"), c"autorelease"))
+    let _ = mo(scroll, c"setContentView:", top_down())
+    let _ = mb(scroll, c"setDrawsBackground:", false)
+    let _ = mb(scroll, c"setHasVerticalScroller:", true)
+    let _ = mb(scroll, c"setAutohidesScrollers:", true)
+    let _ = mi(scroll, c"setScrollerStyle:", 1)
+    let _ = mo(scroll, c"setDocumentView:", page)
+    let _ = mb(page, c"setTranslatesAutoresizingMaskIntoConstraints:", false)
+    let clip = m(scroll, c"contentView")
+    for edge in [c"topAnchor", c"leadingAnchor"] {
+        let _ = mb(mo(m(page, edge), c"constraintEqualToAnchor:", m(clip, edge)), c"setActive:", true)
+    }
+    track_width(page, clip, 12.0)
+    scroll
+}
+
+// ---- Pages you open, and the way back.
+
+fn here(me: Obj) -> Obj needs { Rt } {
+    let d = dict()
+    put(d, c"section", num(my_n(me, c"section")))
+    for name in [c"openList", c"openTitle", c"openArt", c"openShelf"] { let v = my(me, name)
+        if v.ok() { let _ = moo(d, c"setObject:forKey:", v, k(name)) } }
+    d
+}
+/// Takes up what `here` wrote down; showing it is left to the caller.
+fn go_to(me: Obj, spot: Obj) needs { Rt } {
+    for name in [c"openList", c"openTitle", c"openArt", c"openShelf"] { let _ = keep(me, name, mo(spot, c"objectForKey:", k(name))) }
+}
+/// Goes to a page, remembering this one for Back.
+fn open_page(me: Obj, section: i64, id: Obj, title: Obj, art: Obj) needs { Rt } {
+    if !my(me, c"trail").ok() { let _ = keep(me, c"trail", list()) }
+    let _ = mo(my(me, c"trail"), c"addObject:", here(me))
+    let _ = keep(me, c"openList", id)
+    let _ = keep(me, c"openTitle", title)
+    let _ = keep(me, c"openArt", art)
+    show_section(me, section)
+}
+fn open_row(me: Obj, row: Obj) needs { Rt } {
+    let title = at(row, c"title")
+    if at(row, c"list").ok() { open_page(me, 7, at(row, c"list"), title, nil()) } else if at(row, c"album").ok() { open_page(me, 8, at(row, c"album"), title, at(row, c"art")) } else if at(row, c"singer").ok() { open_page(me, 9, at(row, c"singer"), title, nil()) } else if at(row, c"show").ok() { open_page(me, 13, at(row, c"show"), title, nil()) }
+}
+fn go_back(me: Obj) needs { Rt } {
+    let trail = my(me, c"trail")
+    let last = m(trail, c"lastObject")
+    if !last.ok() { return }
+    let to = gi(at(last, c"section"), c"integerValue")
+    go_to(me, last)
+    let _ = m(trail, c"removeLastObject")
+    if to == 4 {
+        mark_section(me, 4)
+        // The words are still in the field; asking again brings the results back.
+        typed(me, m(my(me, c"searchLarge"), c"stringValue"), false)
+        return
+    }
+    show_section(me, to)
+}
+
+/// The albums above an artist's songs, or the artists and albums above search results.
+fn strip_arrived(me: Obj, json: Obj) needs { Rt } {
+    let rows = list()
+    if my_n(me, c"section") == 12 { rows = episode_rows(at(json, c"items"), nil()) } else if my_n(me, c"section") == 9 { rows = each_row(at(json, c"items"), c"none", false) } else {
+        let artists = each_row(at(at(json, c"artists"), c"items"), c"none", true)
+        let albums = each_row(at(at(json, c"albums"), c"items"), c"none", false)
+        // Playlists by Spotify itself come back empty, and are left out.
+        let lists = spotify_lists(at(at(json, c"playlists"), c"items"))
+        let shows = show_rows(at(at(json, c"shows"), c"items"))
+        // The best of each kind leads; all the rest is under Show all.
+        for kind in [artists, albums, shows, lists] { add_new(rows, item(kind, 0)) }
+        for i in 0..std.num.min(2i64, count(artists)) { add_new(rows, item(artists, i)) }
+        for i in 0..count(albums) { add_new(rows, item(albums, i)) }
+        for i in 0..count(lists) { add_new(rows, item(lists, i)) }
+        for i in 0..count(shows) { add_new(rows, item(shows, i)) }
+        for i in 2..count(artists) { add_new(rows, item(artists, i)) }
+    }
+    write(my(my(me, c"strip"), c"head"), if my_n(me, c"section") == 9 { k(c"Albums and singles") } else if my_n(me, c"section") == 12 { k(c"Your episodes") } else { k(c"Artists, albums and more") })
+    fill_shelf(me, my(me, c"strip"), rows)
+}
