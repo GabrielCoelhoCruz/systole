@@ -1123,8 +1123,13 @@ fn show_track(me: Obj) needs { Rt } {
     announce(me)
 }
 
-fn tint(me: Obj, name: std.ffi.CStr, image: Obj, on: bool) needs { Rt } {
+/// Gives these buttons their symbol and colour, unless they have them already: it is asked twice a second.
+fn tint(me: Obj, name: std.ffi.CStr, icon: std.ffi.CStr, about: std.ffi.CStr, points: f64, on: bool) needs { Rt } {
     let all = my(me, name)
+    let now = join(k(icon), if on { k(c" on") } else { k(c"") })
+    if same(now, my(all, c"shows")) { return }
+    let _ = keep(all, c"shows", now)
+    let image = symbol(icon, about, points)
     for i in 0..count(all) {
         let _ = mo(item(all, i), c"setImage:", image)
         keep_n(item(all, i), c"on", if on { 1 } else { 0 })
@@ -1164,10 +1169,10 @@ fn refresh(me: Obj) needs { Rt } {
         write(item(my(me, c"lengths"), i), ns(clock(length)))
     }
     let repeat = my_n(me, c"repeat")
-    tint(me, c"shuffles", symbol(c"shuffle", c"Shuffle", 14.0), my_n(me, c"shuffle") == 1)
-    tint(me, c"repeats", if repeat == 2 { symbol(c"repeat.1", c"Repeat this song", 14.0) } else { symbol(c"repeat", c"Repeat", 14.0) }, repeat > 0)
+    tint(me, c"shuffles", c"shuffle", c"Shuffle", 14.0, my_n(me, c"shuffle") == 1)
+    tint(me, c"repeats", if repeat == 2 { c"repeat.1" } else { c"repeat" }, if repeat == 2 { c"Repeat this song" } else { c"Repeat" }, 14.0, repeat > 0)
     let liked = is_liked(me, current(me))
-    tint(me, c"hearts", if liked { symbol(c"heart.fill", c"Unlike", 15.0) } else { symbol(c"heart", c"Like", 15.0) }, liked)
+    tint(me, c"hearts", if liked { c"heart.fill" } else { c"heart" }, if liked { c"Unlike" } else { c"Like" }, 15.0, liked)
 }
 
 /// 0 discover, 1 my music, 2 liked, 3 up next, 4 search results, 5 Spotify likes, 6 playlists, 7 one playlist,
