@@ -1,0 +1,365 @@
+/// Light, worked out one pixel at a time: the record, cards in space, water, bloom and grain.
+/// Nothing here calls the Mac. Pictures are rows of 0x00RRGGBB numbers, top row first.
+namespace film
+
+pub const PX: u64 = 2073600
+
+@derive(Copy) pub struct V3 { pub x: f64, pub y: f64, pub z: f64 }
+pub fn v3(x: f64, y: f64, z: f64) -> V3 { V3 { x: x, y: y, z: z } }
+fn plus(a: V3, b: V3) -> V3 { v3(a.x + b.x, a.y + b.y, a.z + b.z) }
+fn less(a: V3, b: V3) -> V3 { v3(a.x - b.x, a.y - b.y, a.z - b.z) }
+fn times(a: V3, k: f64) -> V3 { v3(a.x * k, a.y * k, a.z * k) }
+fn dot(a: V3, b: V3) -> f64 { a.x * b.x + a.y * b.y + a.z * b.z }
+fn cross(a: V3, b: V3) -> V3 { v3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x) }
+fn unit(a: V3) -> V3 { times(a, 1.0 / std.f64.sqrt(dot(a, a) + 0.000000000001)) }
+fn unit_range(x: f64) -> f64 { std.num.clamp(x, 0.0, 1.0) }
+/// 0 below `a`, 1 above `b`, smooth between them.
+pub fn step(a: f64, b: f64, x: f64) -> f64 {
+    let k = unit_range((x - a) / (b - a))
+    k * k * (3.0 - 2.0 * k)
+}
+fn red_of(p: u32) -> f64 { ((p >> 16) & 255).to_f64() / 255.0 }
+fn green_of(p: u32) -> f64 { ((p >> 8) & 255).to_f64() / 255.0 }
+fn blue_of(p: u32) -> f64 { (p & 255).to_f64() / 255.0 }
+fn level(v: f64) -> u32 { (unit_range(v) * 255.0 + 0.5).to_u32() }
+fn pack(c: V3) -> u32 { (level(c.x) << 16) | (level(c.y) << 8) | level(c.z) }
+
+/// A picture that can be looked at from any distance: itself, then halves.
+pub struct Tex { pub w: u64, pub h: u64, pub full: Vec<u32>, pub half: Vec<u32>, pub quarter: Vec<u32> }
+
+fn halved(from: Vec<u32>, w: u64, h: u64) -> Vec<u32> {
+    let out: Vec<u32> = Vec.with_capacity(w * h / 4)
+    for y in 0..h / 2 {
+        for x in 0..w / 2 {
+            let i = y * 2 * w + x * 2
+            let a = from[i]
+            let b = from[i + 1]
+            let c = from[i + w]
+            let d = from[i + w + 1]
+            let r = ((a >> 16) & 255) + ((b >> 16) & 255) + ((c >> 16) & 255) + ((d >> 16) & 255)
+            let g = ((a >> 8) & 255) + ((b >> 8) & 255) + ((c >> 8) & 255) + ((d >> 8) & 255)
+            let e = (a & 255) + (b & 255) + (c & 255) + (d & 255)
+            out.push(((r / 4) << 16) | ((g / 4) << 8) | (e / 4))
+        }
+    }
+    out
+}
+pub fn new_tex(w: u64, h: u64, move full: Vec<u32>) -> Tex {
+    let half = halved(full, w, h)
+    let quarter = halved(half, w / 2, h / 2)
+    Tex { w: w, h: h, full: move full, half: move half, quarter: move quarter }
+}
+fn blend(from: Vec<u32>, w: u64, h: u64, u: f64, v: f64) -> V3 {
+    let x = std.num.clamp(u * w.to_f64() - 0.5, 0.0, w.to_f64() - 1.001)
+    let y = std.num.clamp(v * h.to_f64() - 0.5, 0.0, h.to_f64() - 1.001)
+    let xi = x.to_u64()
+    let yi = y.to_u64()
+    let fx = x - xi.to_f64()
+    let fy = y - yi.to_f64()
+    let i = yi * w + xi
+    let a = from[i]
+    let b = from[i + 1]
+    let c = from[i + w]
+    let d = from[i + w + 1]
+    let ka = (1.0 - fx) * (1.0 - fy)
+    let kb = fx * (1.0 - fy)
+    let kc = (1.0 - fx) * fy
+    let kd = fx * fy
+    v3(red_of(a) * ka + red_of(b) * kb + red_of(c) * kc + red_of(d) * kd, green_of(a) * ka + green_of(b) * kb + green_of(c) * kc + green_of(d) * kd, blue_of(a) * ka + blue_of(b) * kb + blue_of(c) * kc + blue_of(d) * kd)
+}
+/// The colour at (u, v), each from 0 to 1. `near` is how many of its pixels fall in one of ours.
+fn look(t: Tex, u: f64, v: f64, near: f64) -> V3 {
+    if near < 1.4 { blend(t.full, t.w, t.h, u, v) } else if near < 2.8 { blend(t.half, t.w / 2, t.h / 2, u, v) } else { blend(t.quarter, t.w / 4, t.h / 4, u, v) }
+}
+
+/// A camera: where it is, what it looks at, how long its lens is, in frame heights.
+@derive(Copy) pub struct Eye { pub at: V3, pub to: V3, pub lens: f64, pub roll: f64 }
+
+/// The record, lying on the ground, one unit from the middle to the edge.
+/// `turn` is how far it has spun, `lamp` moves the light round it, `power` is how bright it is,
+/// `wave` is beats since the heart last knocked, and `knock` how hard.
+@derive(Copy) pub struct Disc { pub turn: f64, pub lamp: f64, pub power: f64, pub wave: f64, pub knock: f64, pub label: f64 }
+
+pub fn record(mut out: Vec<u32>, label: Tex, eye: Eye, d: Disc) {
+    let ahead = unit(less(eye.to, eye.at))
+    // The eye always looks some way along z, never exactly straight down.
+    let side = unit(cross(v3(0.0, 1.0, 0.0), ahead))
+    let up = cross(ahead, side)
+    let cr = std.f64.cos(eye.roll)
+    let sr = std.f64.sin(eye.roll)
+    let right = plus(times(side, cr), times(up, sr))
+    let top = less(times(up, cr), times(side, sr))
+    let l1 = unit(v3(std.f64.cos(d.lamp) * 1.5, 0.62, std.f64.sin(d.lamp) * 1.5))
+    let l2 = unit(v3(std.f64.cos(d.lamp + 2.6) * 1.8, 0.35, std.f64.sin(d.lamp + 2.6) * 1.8))
+    let ct = std.f64.cos(d.turn)
+    let st = std.f64.sin(d.turn)
+    let px_size = 1.0 / (1080.0 * eye.lens)
+    for y in 0..1080u64 {
+        let sy = (540.0 - y.to_f64() - 0.5) / 1080.0
+        for x in 0..1920u64 {
+            let sx = (x.to_f64() + 0.5 - 960.0) / 1080.0
+            let ray = unit(plus(times(ahead, eye.lens), plus(times(right, sx), times(top, sy))))
+            let c = v3(0.0, 0.0, 0.0)
+            if ray.y < -0.0005 {
+                let far = 0.0 - eye.at.y / ray.y
+                let p = plus(eye.at, times(ray, far))
+                let r = std.f64.sqrt(p.x * p.x + p.z * p.z)
+                // How much ground one pixel covers, so fine grooves fade instead of flickering.
+                let foot = far * px_size / std.num.max(0.0 - ray.y, 0.05)
+                if r < 1.0 + foot {
+                    let cx = p.x / (r + 0.000001)
+                    let cz = p.z / (r + 0.000001)
+                    let edge = unit_range((1.0 - r) / foot + 0.5)
+                    if r > 0.345 {
+                        // A knock travels outward through the grooves.
+                        let front = r - 0.3 - d.wave * 0.62
+                        let ring = if front * front > 0.07 { 0.0 } else { std.f64.exp(0.0 - front * front * 130.0) * d.knock }
+                        let slope = std.f64.sin(front * 42.0) * ring * 0.42
+                        let fine = std.f64.exp(0.0 - foot * 260.0)
+                        let groove = std.f64.sin(r * 1500.0) * 0.5 * std.f64.exp(0.0 - foot * 1500.0) + std.f64.sin(r * 611.0 + std.f64.sin(r * 97.0) * 2.0) * 0.32 * fine
+                        let n = unit(v3(cx * (slope + groove * 0.16), 1.0, cz * (slope + groove * 0.16)))
+                        // Songs are bands; the quiet between two of them shines smoother.
+                        let song = r * 9.2
+                        let gap = step(0.0, 0.05, std.f64.abs(song - std.f64.floor(song) - 0.5))
+                        let grain = 0.72 + 0.28 * std.f64.sin(r * 233.0 + std.f64.sin(r * 61.0) * 3.0) * fine + 0.16 * groove
+                        // Light on fine rings spreads across them, never along them: the two fans of a real record.
+                        let along = v3(0.0 - cz, 0.0, cx)
+                        let back = times(ray, -1.0)
+                        let h1 = unit(plus(l1, back))
+                        let h2 = unit(plus(l2, back))
+                        let t1 = dot(h1, along)
+                        let t2 = dot(h2, along)
+                        let s1 = std.f64.sqrt(std.num.max(1.0 - t1 * t1, 0.0))
+                        let s2 = std.f64.sqrt(std.num.max(1.0 - t2 * t2, 0.0))
+                        let fan1 = if s1 < 0.95 { 0.0 } else { std.f64.pow(s1, 170.0) } * (0.35 + 0.65 * std.f64.pow(std.num.max(dot(n, h1), 0.0), 7.0))
+                        let fan2 = if s2 < 0.92 { 0.0 } else { std.f64.pow(s2, 90.0) } * std.f64.pow(std.num.max(dot(n, h2), 0.0), 5.0)
+                        let low = 1.0 - std.num.max(dot(n, back), 0.0)
+                        let glance = low * low * low * low
+                        let shine = (fan1 * 1.25 + fan2 * 0.34) * grain * (0.35 + 0.65 * gap) + glance * 0.10 + ring * std.num.max(slope, 0.0) * 2.4 + ring * 0.10
+                        let v = (0.012 + shine) * d.power
+                        // Bright red runs to a warm white, as film does.
+                        c = v3(v * 1.18, v * v * 0.42 + v * 0.10, v * v * 0.34 + v * 0.13)
+                        let rim = unit_range(1.0 - std.f64.abs(r - 0.994) / (0.004 + foot))
+                        c = plus(c, times(v3(0.95, 0.16, 0.18), rim * (0.18 + 0.8 * fan1) * d.power))
+                    } else {
+                        let u = p.x * ct - p.z * st
+                        let v = p.x * st + p.z * ct
+                        let art = look(label, u / 0.69 + 0.5, 0.5 - v / 0.69, foot * 1024.0 / 0.69)
+                        let sheen = 0.80 + 0.35 * std.num.max(dot(unit(plus(l1, times(ray, -1.0))), v3(0.0, 1.0, 0.0)), 0.0)
+                        let keep = unit_range((0.345 - r) / foot)
+                        let hole = unit_range((r - 0.022) / foot + 0.5)
+                        c = times(art, sheen * keep * hole * d.label)
+                    }
+                    c = times(c, edge)
+                } else {
+                    // The table keeps a little of the glow.
+                    let away = r - 1.0
+                    let g = std.f64.exp(0.0 - away * 3.2) * 0.075 * d.power * (0.7 + 0.6 * d.knock * std.f64.exp(0.0 - d.wave * 3.0))
+                    c = v3(g, g * 0.08, g * 0.11)
+                }
+            }
+            out[y * 1920 + x] = pack(c)
+        }
+    }
+}
+
+/// A flat card in space. `mid` is its middle and `across` and `down` reach from there to its edges;
+/// the eye is at the origin, looking along z, with a lens one and a half frame heights long.
+pub struct Card { pub mid: V3, pub across: V3, pub down: V3, pub light: f64, pub round: f64, pub sweep: f64 }
+pub const LENS: f64 = 1620.0
+
+pub fn card(mut out: Vec<u32>, t: Tex, c: Card) {
+    let left = 1920.0
+    let right = 0.0
+    let high = 1080.0
+    let low = 0.0
+    for i in 0..4u64 {
+        let a = if i % 2 == 0 { -1.0 } else { 1.0 }
+        let b = if i < 2 { -1.0 } else { 1.0 }
+        let p = plus(c.mid, plus(times(c.across, a), times(c.down, b)))
+        if p.z < 0.12 { return }
+        let x = 960.0 + p.x / p.z * LENS
+        let y = 540.0 - p.y / p.z * LENS
+        left = std.num.min(left, x)
+        right = std.num.max(right, x)
+        high = std.num.min(high, y)
+        low = std.num.max(low, y)
+    }
+    if right < 1.0 || low < 1.0 || left > 1918.0 || high > 1078.0 { return }
+    let n = cross(c.across, c.down)
+    let reach = dot(n, c.mid)
+    let wide = std.f64.sqrt(dot(c.across, c.across))
+    let tall = std.f64.sqrt(dot(c.down, c.down))
+    let y0 = std.num.max(high - 1.0, 0.0).to_u64()
+    let y1 = std.num.min(low + 2.0, 1080.0).to_u64()
+    let x0 = std.num.max(left - 1.0, 0.0).to_u64()
+    let x1 = std.num.min(right + 2.0, 1920.0).to_u64()
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let ray = v3((x.to_f64() + 0.5 - 960.0) / LENS, (540.0 - y.to_f64() - 0.5) / LENS, 1.0)
+            let facing = dot(n, ray)
+            if std.f64.abs(facing) > 0.0000001 {
+                let z = reach / facing
+                if z > 0.05 {
+                    let p = less(times(ray, z), c.mid)
+                    let a = dot(p, c.across) / (wide * wide)
+                    let b = dot(p, c.down) / (tall * tall)
+                    // Distance inside the rounded edge, in the card's own size, then in pixels.
+                    let qx = std.f64.abs(a) * wide - wide + c.round
+                    let qy = std.f64.abs(b) * tall - tall + c.round
+                    let ox = std.num.max(qx, 0.0)
+                    let oy = std.num.max(qy, 0.0)
+                    let out_by = std.f64.sqrt(ox * ox + oy * oy) + std.num.min(std.num.max(qx, qy), 0.0) - c.round
+                    let px = z / LENS
+                    let cover = unit_range(0.5 - out_by / px)
+                    if cover > 0.0 {
+                        let art = look(t, a * 0.5 + 0.5, b * 0.5 + 0.5, px * t.w.to_f64() / (wide * 2.0))
+                        // A band of light that crosses the card, and a lit edge.
+                        let band = (a + b * 0.5 - c.sweep) * 3.2
+                        let gleam = std.f64.exp(0.0 - band * band) * 0.16
+                        let lip = unit_range(1.0 + out_by / (px * 1.6)) * 0.34
+                        let i = y * 1920 + x
+                        let was = out[i]
+                        let lit = plus(times(art, c.light), times(v3(1.0, 0.42, 0.42), (gleam + lip) * std.num.min(c.light, 1.0)))
+                        out[i] = pack(plus(times(lit, cover), times(v3(red_of(was), green_of(was), blue_of(was)), 1.0 - cover)))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Still water below `shore`, with the picture above it seen in it. `since` is seconds since a drop fell in.
+pub fn water(mut out: Vec<u32>, shore: u64, since: f64) {
+    for y in shore..1080 {
+        let down = (y - shore).to_f64() + 1.0
+        let z = 520.0 / (down + 14.0)
+        for x in 0..1920u64 {
+            let wx = (x.to_f64() - 960.0) * z / 520.0
+            let wz = (z - 3.1) * 1.35
+            let r = std.f64.sqrt(wx * wx + wz * wz) + 0.0001
+            let slope = std.f64.sin(wx * 2.1 + since * 1.3) * std.f64.sin(wz * 3.7 - since * 1.7) * 0.010
+            if since > 0.0 {
+                for k in 0..3u64 {
+                    let front = r - (since - k.to_f64() * 0.16) * 2.1
+                    if front < 0.7 {
+                        let fresh = std.f64.exp(0.0 - since * 0.62) * std.f64.exp(0.0 - front * front * 1.1)
+                        slope += std.f64.sin(front * 11.0) * fresh * 0.20 / (1.0 + r * 0.35)
+                    }
+                }
+            }
+            let sx = x.to_f64() + slope * wx / r * 520.0 / z
+            let sy = shore.to_f64() - down * (1.0 + 0.05 * slope) + slope * wz / r * 420.0 / std.num.max(z, 0.4)
+            let c = v3(0.0, 0.0, 0.0)
+            if sy > 0.0 && sx > 0.0 && sx < 1919.0 {
+                let p = out[std.num.min(sy, shore.to_f64() - 1.0).to_u64() * 1920 + sx.to_u64()]
+                c = times(v3(red_of(p), green_of(p), blue_of(p)), 0.62 * std.f64.exp(0.0 - down / 520.0))
+            }
+            let glint = std.num.max(slope - 0.012, 0.0) * 3.4 * std.f64.exp(0.0 - r * 0.22)
+            out[y * 1920 + x] = pack(plus(c, v3(glint * 1.1 + 0.012, glint * 0.14, glint * 0.17)))
+        }
+    }
+}
+
+/// The film itself: open for several moments of one frame, then developed.
+pub struct Film { pub sum: Vec<f32>, pub small: Vec<f32>, pub wide: Vec<f32>, pub spare: Vec<f32> }
+pub fn new_film() -> Film {
+    let f = Film { sum: [], small: [], wide: [], spare: [] }
+    for _ in 0..PX * 3 { f.sum.push(0.0) }
+    for _ in 0..129600 * 3u64 {
+        f.small.push(0.0)
+        f.wide.push(0.0)
+        f.spare.push(0.0)
+    }
+    f
+}
+pub fn expose(mut f: Film, from: Vec<u32>, first: bool) {
+    for i in 0..PX {
+        let p = from[i]
+        let r = ((p >> 16) & 255).to_f32()
+        let g = ((p >> 8) & 255).to_f32()
+        let b = (p & 255).to_f32()
+        let o = i * 3
+        if first {
+            f.sum[o] = r
+            f.sum[o + 1] = g
+            f.sum[o + 2] = b
+        } else {
+            f.sum[o] += r
+            f.sum[o + 1] += g
+            f.sum[o + 2] += b
+        }
+    }
+}
+/// Averages each value with its neighbours `reach` away, along a line of `n` that are `gap` apart.
+fn smear(from: Vec<f32>, mut to: Vec<f32>, start: u64, n: u64, gap: u64, reach: u64) {
+    let sum: f32 = 0.0
+    let scale: f32 = 1.0 / (reach * 2 + 1).to_f32()
+    for i in 0..reach + 1 { sum += from[start + std.num.min(i, n - 1) * gap] }
+    for i in 0..n {
+        to[start + i * gap] = sum * scale
+        if i + reach + 1 < n { sum += from[start + (i + reach + 1) * gap] }
+        if i >= reach { sum -= from[start + (i - reach) * gap] }
+    }
+}
+fn blur(mut a: Vec<f32>, mut b: Vec<f32>, reach: u64) {
+    for _ in 0..2u64 {
+        for c in 0..3u64 {
+            for y in 0..270u64 { smear(a, mut b, y * 1440 + c, 480, 3, reach) }
+            for x in 0..480u64 { smear(b, mut a, x * 3 + c, 270, 1440, reach) }
+        }
+    }
+}
+/// Bloom, a dark edge and grain, then back to numbers for the screen.
+pub fn develop(mut f: Film, mut out: Vec<u32>, moments: u64, n: u64, glow: f64) {
+    let share: f32 = 1.0 / moments.to_f32()
+    for y in 0..270u64 {
+        for x in 0..480u64 {
+            for c in 0..3u64 {
+                let s: f32 = 0.0
+                for j in 0..4u64 {
+                    let o = ((y * 4 + j) * 1920 + x * 4) * 3 + c
+                    s += f.sum[o] + f.sum[o + 3] + f.sum[o + 6] + f.sum[o + 9]
+                }
+                let v = s * share / 16.0
+                // Only what is already bright spills.
+                let keep = v * v / 255.0
+                f.small[(y * 480 + x) * 3 + c] = keep
+                f.wide[(y * 480 + x) * 3 + c] = keep
+            }
+        }
+    }
+    blur(mut f.small, mut f.spare, 3)
+    blur(mut f.wide, mut f.spare, 26)
+    let near = (0.62 * glow).to_f32()
+    let far = (1.05 * glow).to_f32()
+    let seed: u32 = (n * 7919 + 13).to_u32()
+    for y in 0..1080u64 {
+        let v = (y.to_f64() - 540.0) / 540.0
+        let gy = std.num.clamp((y.to_f64() + 0.5) / 4.0 - 0.5, 0.0, 268.99)
+        let yi = gy.to_u64()
+        let fy = (gy - yi.to_f64()).to_f32()
+        for x in 0..1920u64 {
+            let u = (x.to_f64() - 960.0) / 960.0
+            let dark = (1.0 - 0.26 * std.num.min((u * u + v * v) * 0.62, 1.0)).to_f32()
+            let gx = std.num.clamp((x.to_f64() + 0.5) / 4.0 - 0.5, 0.0, 478.99)
+            let xi = gx.to_u64()
+            let fx = (gx - xi.to_f64()).to_f32()
+            seed = seed ^ ((seed & 524287) << 13)
+            seed = seed ^ (seed >> 17)
+            seed = seed ^ ((seed & 134217727) << 5)
+            let grain = ((seed & 1023).to_f32() / 1023.0 - 0.5) * 5.0
+            let o = (y * 1920 + x) * 3
+            let g = (yi * 480 + xi) * 3
+            let p: u32 = 0
+            for c in 0..3u64 {
+                let a = g + c
+                let s1 = (f.small[a] * (1.0 - fx) + f.small[a + 3] * fx) * (1.0 - fy) + (f.small[a + 1440] * (1.0 - fx) + f.small[a + 1443] * fx) * fy
+                let s2 = (f.wide[a] * (1.0 - fx) + f.wide[a + 3] * fx) * (1.0 - fy) + (f.wide[a + 1440] * (1.0 - fx) + f.wide[a + 1443] * fx) * fy
+                let v = (f.sum[o + c] * share + s1 * near + s2 * far) * dark + grain + 1.2
+                p = (p << 8) | std.num.clamp(v, 0.0, 255.0).to_u32()
+            }
+            out[y * 1920 + x] = p
+        }
+    }
+}

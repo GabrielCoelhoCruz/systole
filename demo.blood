@@ -10,8 +10,10 @@ fn hue(h: f64, s: f64, b: f64) -> Obj needs { Rt } { Rt.send_4f(cls(c"NSColor"),
 fn oval(x: f64, y: f64, w: f64, h: f64) needs { Rt } { let _ = m(Rt.send_4f(cls(c"NSBezierPath"), Rt.sel(c"bezierPathWithOvalInRect:"), x, y, w, h), c"fill") }
 fn bar(x: f64, y: f64, w: f64, h: f64) needs { Rt } { let _ = m(Rt.send_4f(cls(c"NSBezierPath"), Rt.sel(c"bezierPathWithRect:"), x, y, w, h), c"fill") }
 
-/// A cover for number `n`: one of six simple drawings, in colours of its own.
+/// A cover for number `n`: one of the film's, when run from the repo; otherwise one of six simple drawings, in colours of its own.
 fn drawn_cover(n: i64) -> Obj needs { Rt } {
+    let ready = m(mo(m(cls(c"NSImage"), c"alloc"), c"initWithContentsOfFile:", join(join(k(c"film/covers/"), m(num(n % 14), c"stringValue")), k(c".jpg"))), c"autorelease")
+    if ready.ok() { return ready }
     let side = 480.0
     let image = m(Rt.send_ff(m(cls(c"NSImage"), c"alloc"), Rt.sel(c"initWithSize:"), side, side), c"autorelease")
     let _ = m(image, c"lockFocus")
@@ -117,7 +119,7 @@ fn start_demo(me: Obj) needs { Rt } {
     let _ = keep(me, c"rowsLists", demo_rows(me, 40, c"list", [(c"Coffee, then code", c"You"), (c"Blood pumping", c"You"), (c"Rainy commits", c"You"), (c"Long runs", c"You"), (c"Sunday kitchen", c"You"), (c"Deep focus, no words", c"You"), (c"Songs for night trains", c"You"), (c"Loud in the car", c"You")]))
     let home = keep(me, c"home", dict())
     put(home, c"recent", demo_rows(me, 60, c"album", [(c"Weather Systems", c"Vela Norte"), (c"Soft Machinery", c"Tin Cathedral"), (c"Coastline FM", c"Hollow Coast"), (c"Red Shift", c"Mira Quade"), (c"Small Hours", c"Oslo Parade"), (c"Lanterns", c"Ada Vermelho")]))
-    put(home, c"fresh", demo_rows(me, 71, c"album", [(c"Aorta", c"Ada Vermelho"), (c"Night Bus", c"Oslo Parade"), (c"Pulse Theory", c"Mira Quade"), (c"Hums", c"Tin Cathedral"), (c"Low Tide", c"Hollow Coast"), (c"Orchards", c"The Quiet Engines")]))
+    put(home, c"fresh", demo_rows(me, 120, c"album", [(c"Aorta", c"Ada Vermelho"), (c"Night Bus", c"Oslo Parade"), (c"Pulse Theory", c"Mira Quade"), (c"Hums", c"Tin Cathedral"), (c"Low Tide", c"Hollow Coast"), (c"Orchards", c"The Quiet Engines")]))
     put(home, c"loved", demo_rows(me, 82, c"song", [(c"Old Friends, New Teeth", c"The Quiet Engines"), (c"Summer Static", c"Hollow Coast"), (c"Telephone Garden", c"Vela Norte"), (c"Ghost in the Gym", c"Oslo Parade"), (c"Velvet Alarm", c"Mira Quade"), (c"Kite Weather", c"Ada Vermelho")]))
     put(home, c"faded", demo_rows(me, 93, c"song", [(c"Tiny Apartments", c"Tin Cathedral"), (c"Blue Receipt", c"Ada Vermelho"), (c"Last Bus Waltz", c"Oslo Parade"), (c"Copper Sky", c"Vela Norte"), (c"Honest Robots", c"Mira Quade"), (c"Porch Light", c"Hollow Coast")]))
     let _ = keep(me, c"wordsFor", at(item(songs, 0), c"id"))

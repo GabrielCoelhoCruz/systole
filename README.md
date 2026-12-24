@@ -1,12 +1,14 @@
+[![Systole, a native music player for the Mac, written in Blood](docs/banner.png)](docs/systole.mp4)
+
 # Systole
 
 **A native Mac music player for Spotify, Audius and your own files, written in [Blood](https://blood-lang.org).**
 
 A full window, a small player in the menu bar, and no web page inside.
 
-![Systole's Home, with invented music](docs/home.png)
+**[Watch the 46-second film](docs/systole.mp4)**. It is written in Blood too: [every frame and every sound](film).
 
-**[Watch the 47-second film](docs/systole.mp4)**. It is written in Blood too: [every frame and every sound](film).
+![Systole's Home, with invented music](docs/home.png)
 
 ## The numbers
 
@@ -92,7 +94,8 @@ the queue rules, which `blood test` checks.
 The idea of a tiny native player in the menu bar comes from [busic](https://github.com/maria-rcks/busic).
 
 `./build.sh && Systole.app/Contents/MacOS/systole --demo home` shows the app with invented music and no network.
-`film/render.sh` renders the film; it also needs ffmpeg, to pack the pictures and the sound into one file.
+`film/render.sh` renders the film and the banner: a ray-traced record, bloom, motion blur and a synthesised score, with
+no graphics library beyond the Mac's own text and shapes. It also needs ffmpeg, to pack the pictures and the sound into one file.
 
 ## Not Spotify
 

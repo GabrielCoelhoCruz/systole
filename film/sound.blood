@@ -1,11 +1,12 @@
-/// The soundtrack, made one sample at a time: a heart, then a song built on its beat.
+/// The soundtrack, made one sample at a time: a heart, then a song built on its beat, cut to the same beats as the picture.
 namespace film
 
 const RATE: f64 = 48000.0
 const TAU: f64 = 6.283185307179586
 
-fn sine(phase: f64) -> f64 { std.f64.sin(phase * TAU) }
-/// A saw with its edges taken off: a few harmonics, fewer when `soft`.
+fn sine(turns: f64) -> f64 { std.f64.sin((turns - std.f64.floor(turns)) * TAU) }
+fn fall(t: f64, quick: f64) -> f64 { if t < 0.0 { 0.0 } else { std.f64.exp(0.0 - t * quick) } }
+/// A saw with its edges taken off: a few harmonics, more when `bright`.
 fn reed(hz: f64, t: f64, bright: u64) -> f64 {
     let out = 0.0
     for n in 1..bright + 1 { out += sine(hz * n.to_f64() * t) / n.to_f64() }
@@ -13,14 +14,13 @@ fn reed(hz: f64, t: f64, bright: u64) -> f64 {
 }
 /// A knock that falls in pitch as it dies away.
 fn knock(t: f64, high: f64, low: f64, length: f64) -> f64 {
-    if t < 0.0 || t > length * 6.0 { return 0.0 }
-    let phase = low * t + (high - low) * 0.035 * (1.0 - std.f64.exp(0.0 - t / 0.035))
-    sine(phase) * std.f64.exp(0.0 - t / length)
+    if t < 0.0 || t > length * 7.0 { return 0.0 }
+    sine(low * t + (high - low) * 0.035 * (1.0 - std.f64.exp(0.0 - t / 0.035))) * std.f64.exp(0.0 - t / length)
 }
 fn note(n: f64) -> f64 { 440.0 * std.f64.exp2((n - 69.0) / 12.0) }
 
 /// Noise that is the same on every run.
-struct Dice { seed: u64 }
+@derive(Copy) struct Dice { seed: u64 }
 fn Dice.roll(mut d: Dice) -> f64 {
     d.seed = d.seed ^ ((d.seed << 13) & 4294967295)
     d.seed = d.seed ^ (d.seed >> 17)
@@ -28,9 +28,53 @@ fn Dice.roll(mut d: Dice) -> f64 {
     d.seed.to_f64() / 2147483648.0 - 1.0
 }
 
-/// How loud the band is `b` beats in: absent for the opening, whole for the tour, asleep, then back.
-fn band(b: f64) -> f64 {
-    if b < 9.0 { 0.0 } else if b < 14.0 { 0.45 } else if b < 48.0 { 1.0 } else if b < 53.0 { mix(1.0, 0.0, glide(b, 48.0, 52.4)) } else if b < 71.0 { 1.0 } else { mix(1.0, 0.0, glide(b, 71.0, 75.0)) }
+/// A room: each sample comes back many times, each a little duller.
+struct Room { lines: Vec<Vec<f64>>, dull: Vec<f64> }
+fn new_room(sizes: Vec<u64>) -> Room {
+    let r = Room { lines: [], dull: [] }
+    for size in sizes {
+        let line: Vec<f64> = []
+        for _ in 0..size { line.push(0.0) }
+        r.lines.push(move line)
+        r.dull.push(0.0)
+    }
+    r
+}
+fn Room.hear(mut r: Room, v: f64, i: u64) -> f64 {
+    let out = 0.0
+    for k in 0..r.lines.len() {
+        let at = i % r.lines[k].len()
+        let back = r.lines[k][at]
+        r.dull[k] = r.dull[k] + (back - r.dull[k]) * 0.42
+        r.lines[k][at] = v + r.dull[k] * 0.86
+        out += if k % 2 == 0 { back } else { 0.0 - back }
+    }
+    out * 0.25
+}
+
+/// The tune, as (beat, note, beats). From beat 51 it sings the words on screen, one note each.
+const TUNE: [(f64, f64, f64); 30] = [
+    (38.0, 72.0, 1.5), (39.5, 74.0, 0.5), (40.0, 76.0, 2.0), (42.0, 79.0, 1.5), (43.5, 76.0, 0.5), (44.0, 74.0, 1.9),
+    (46.0, 74.0, 1.0), (47.0, 71.0, 1.0), (48.0, 74.0, 1.0), (49.0, 79.0, 1.8),
+    (51.6, 76.0, 0.5), (52.1, 76.0, 0.5), (52.6, 74.0, 0.5), (53.1, 72.0, 0.5), (53.6, 74.0, 0.5), (54.1, 76.0, 0.8),
+    (55.0, 77.0, 0.5), (55.5, 76.0, 0.5), (56.0, 72.0, 0.5), (56.5, 74.0, 0.5), (57.0, 76.0, 1.2),
+    (58.5, 79.0, 0.5), (59.0, 76.0, 0.5), (59.5, 72.0, 1.0), (61.0, 71.0, 0.5), (61.5, 74.0, 0.5), (62.0, 79.0, 1.8),
+    (81.0, 76.0, 1.5), (82.5, 79.0, 1.5), (84.0, 84.0, 2.4)]
+
+/// Times, in beats, when something lands, and how hard.
+const HITS: [(f64, f64); 14] = [(0.0, 0.35), (8.0, 1.0), (13.1, 0.4), (18.0, 1.3), (25.0, 0.5), (27.0, 0.9), (31.0, 0.5), (36.5, 1.1), (38.0, 0.8), (46.0, 0.5), (58.0, 0.5), (73.0, 1.2), (77.0, 0.9), (81.0, 0.8)]
+/// Times when air rushes past: from, to, how loud. It grows until `to` and stops there.
+const RUSHES: [(f64, f64, f64); 9] = [(6.0, 8.0, 0.5), (11.6, 13.1, 0.6), (15.6, 18.0, 1.0), (24.3, 25.0, 0.4), (30.4, 31.0, 0.4), (36.9, 38.0, 0.6), (44.8, 46.0, 0.6), (57.2, 58.0, 0.4), (79.8, 81.0, 0.5)]
+
+/// How loud each part of the band is, `b` beats in.
+fn drums(b: f64) -> f64 { if b >= 18.0 && b < 35.0 || b >= 38.0 && b < 64.0 { 1.0 } else { 0.0 } }
+fn bass_at(b: f64) -> f64 { if b >= 8.0 && b < 12.6 { 0.55 } else if b >= 18.0 && b < 35.0 || b >= 38.0 && b < 64.0 { 1.0 } else if b >= 64.0 && b < 70.0 { 1.0 - (b - 64.0) / 6.0 } else if b >= 81.0 && b < 86.9 { 0.7 } else { 0.0 } }
+fn pad_at(b: f64) -> f64 {
+    if b < 8.0 { 0.25 * b / 8.0 } else if b < 13.0 { 0.8 } else if b < 18.0 { 0.18 } else if b < 35.0 { 0.55 } else if b < 36.5 { 0.0 } else if b < 64.0 { 0.9 } else if b < 70.6 { 0.9 * (1.0 - (b - 64.0) / 6.6) } else if b < 73.0 { 0.0 } else if b < 86.9 { std.num.min((b - 73.0) * 0.9, 1.0) } else { 0.0 }
+}
+/// Which chord is playing: A minor, F, C or G.
+fn chord_at(b: f64) -> u64 {
+    if b < 18.0 { 0 } else if b < 70.0 { ((b - 18.0) / 4.0).to_u64() % 4 } else if b < 77.0 { 0 } else if b < 81.0 { 1 } else if b < 84.0 { 2 } else { 0 }
 }
 
 pub fn soundtrack() -> std.bytes.Bytes {
@@ -48,52 +92,128 @@ pub fn soundtrack() -> std.bytes.Bytes {
     out.push_u16_le(16)
     out.push_str("data")
     out.push_u32_le((frames * 4).to_u32())
-    // A minor, F, C and G, four beats each, as notes for the bass and three for the chord.
-    let chords: [[f64; 4]; 4] = [[45.0, 57.0, 60.0, 64.0], [41.0, 57.0, 60.0, 65.0], [48.0, 55.0, 60.0, 64.0], [43.0, 55.0, 59.0, 62.0]]
+    let chords: [[f64; 4]; 4] = [[33.0, 57.0, 60.0, 64.0], [29.0, 57.0, 60.0, 65.0], [36.0, 55.0, 60.0, 64.0], [31.0, 55.0, 59.0, 62.0]]
     let steps: [u64; 8] = [1, 2, 3, 2, 3, 1, 2, 3]
     let dice = Dice { seed: 2463534242 }
+    let left = new_room([3541, 4177, 4733, 5381])
+    let right = new_room([3607, 4111, 4801, 5297])
+    let echo: Vec<f64> = []
+    for _ in 0..18000u64 { echo.push(0.0) }
     let low_l = 0.0
     let low_r = 0.0
-    let echo: Vec<f64> = []
-    for _ in 0..21600u64 { echo.push(0.0) }
+    let air = 0.0
+    let ticked: u64 = 0
+    let tick_at = -9.0
+    let pop = 0.0
     for i in 0..frames {
         let t = i.to_f64() / RATE
         let b = t / BEAT
-        let whole = std.f64.floor(b)
-        let since = (b - whole) * BEAT
-        let play = band(b)
-        let chord = chords[((b / 4.0).to_u64()) % 4]
-        // The heart is there from the first frame to the last.
-        let heart = knock(since, 120.0, 46.0, 0.11) + 0.55 * knock(since - 0.3 * BEAT, 95.0, 42.0, 0.09)
-        let duck = 1.0 - 0.55 * std.f64.exp(0.0 - since * 9.0)
+        let since = (b - std.f64.floor(b)) * BEAT
+        let noise = dice.roll()
+        let chord = chords[chord_at(b)]
         let half = b * 2.0 - std.f64.floor(b * 2.0)
-        let bass = reed(note(chord[0] - 12.0), t, 5) * std.f64.exp(0.0 - half * 1.6)
+
+        // The heart. It drives the drums, slows down to sleep, stops, and knocks once more.
+        let beat = if b < 64.0 { since } else if b < 69.3 { (b - 64.0 - std.f64.floor((b - 64.0) / 1.75) * 1.75) * BEAT } else if b < 81.0 { 9.0 } else if b < 86.9 { since } else if b >= 89.0 { t - 44.5 } else { 9.0 }
+        let strong = if b >= 35.0 && b < 38.0 { 0.0 } else if b >= 64.0 && b < 71.0 { 1.0 - (b - 64.0) / 8.0 } else { 1.0 }
+        let heart = (knock(beat, 170.0, 47.0, 0.13) + 0.5 * knock(beat - 0.17, 110.0, 43.0, 0.09) + noise * fall(beat, 420.0) * 0.12) * strong
+        let duck = 1.0 - 0.6 * fall(beat, 8.0)
+
+        // Something lands: a deep boom, a crack, and a long tail in the room.
+        let hit = 0.0
+        let crack = 0.0
+        for h in HITS {
+            let s = (b - h.0) * BEAT
+            if s >= 0.0 && s < 3.0 {
+                hit += knock(s, 210.0, 34.0, 0.42) * h.1
+                crack += noise * fall(s, 16.0) * h.1 * 0.34
+            }
+        }
+        // Blocks fly off at 18: a wide burst that thins out.
+        let burst = if b >= 18.0 && b < 22.0 { noise * fall((b - 18.0) * BEAT, 2.6) * 0.20 } else { 0.0 }
+        air += (noise - air) * 0.25
+        let rush = 0.0
+        for r in RUSHES { if b >= r.0 && b < r.1 {
+            let k = (b - r.0) / (r.1 - r.0)
+            rush += (mix(air, noise, k) * 0.30 + sine(120.0 * t + 260.0 * k * k * (b - r.0) * BEAT) * 0.10) * k * k * k * r.2
+        } }
+
+        // Ticks: one for every nine blocks as they pile up, then the clock.
+        let shown = std.num.clamp((b - 13.3) / 2.7, 0.0, 1.0)
+        let clock = std.num.clamp((b - 31.6) * BEAT, 0.0, 0.72)
+        let count = (shown * shown * (3.0 - 2.0 * shown) * 105.0).to_u64() + (clock * 25.0).to_u64()
+        if count != ticked {
+            ticked = count
+            tick_at = t
+        }
+        let tick = sine(mix(1500.0, 2700.0, shown) * (t - tick_at)) * fall(t - tick_at, 210.0) * 0.16
+        let bell_a = (b - 31.6) * BEAT - 0.52
+        let bell_b = (b - 31.6) * BEAT - 0.72
+        let bell = sine(1318.5 * bell_a) * fall(bell_a, 5.0) * 0.16 + sine(659.25 * bell_b) * fall(bell_b, 9.0) * 0.07
+
+        // A drop into water: a short note that slides up.
+        let drop = 0.0
+        for at in [73.0f64, 77.0] {
+            let s = (b - at) * BEAT
+            if s >= 0.0 && s < 0.5 { drop += sine(520.0 * s + 2600.0 * s * s) * fall(s, 17.0) * 0.5 }
+        }
+
+        let bass = (reed(note(chord[0]), t, 7) * 0.7 + sine(note(chord[0]) * t)) * fall(half, 1.3) * duck * bass_at(b)
         let pad_l = 0.0
         let pad_r = 0.0
         for n in 1..4u64 {
-            pad_l += reed(note(chord[n]) * 1.002, t, 4)
-            pad_r += reed(note(chord[n]) * 0.998, t, 4)
+            pad_l += reed(note(chord[n]) * 1.003, t, 5) + reed(note(chord[n] + 12.0) * 0.999, t, 2) * 0.4
+            pad_r += reed(note(chord[n]) * 0.997, t, 5) + reed(note(chord[n] + 12.0) * 1.001, t, 2) * 0.4
         }
-        // Eighth notes that answer themselves, a little late.
+        let swell = pad_at(b) * duck * 0.066
         let eighth = (b * 2.0).to_u64()
         let into = half * BEAT / 2.0
-        let pluck = reed(note(chord[steps[eighth % 8]] + 12.0), into, 6) * std.f64.exp(0.0 - into * 11.0) * std.num.min(into * 400.0, 1.0)
-        let place = i % 21600
+        let plucks = if b >= 20.0 && b < 35.0 || b >= 38.0 && b < 64.0 { 1.0 } else if b >= 64.0 && b < 70.0 { 1.0 - (b - 64.0) / 6.0 } else if b >= 81.0 && b < 86.9 { 0.8 } else { 0.0 }
+        let pluck = reed(note(chord[steps[eighth % 8]] + 12.0), into, 6) * fall(into, 12.0) * std.num.min(into * 400.0, 1.0) * plucks
+
+        // The voice: two reeds that lean on each note a moment late, with a little shake.
+        let voice = 0.0
+        for n in TUNE {
+            let s = (b - n.0) * BEAT
+            let end = n.2 * BEAT
+            if s >= 0.0 && s < end + 0.25 {
+                let shape = std.num.min(s * 28.0, 1.0) * if s > end { 1.0 - (s - end) * 4.0 } else { 1.0 - 0.25 * s / end }
+                let shake = 0.0016 * std.f64.sin(s * 34.0) * std.num.min(s * 2.5, 1.0) / 34.0
+                let hz = note(n.1)
+                voice += (reed(hz, s + shake, 7) * 0.6 + reed(hz * 1.005, s + shake, 5) * 0.4 + reed(hz * 0.5, s, 3) * 0.35) * shape
+            }
+        }
+        let place = i % 18000
         let late = echo[place]
-        echo[place] = pluck * play + late * 0.42
-        let noise = dice.roll()
+        echo[place] = pluck * 0.8 + voice * 0.35 + bell + late * 0.40
+
         let quarter = b * 4.0 - std.f64.floor(b * 4.0)
-        let hat = noise * std.f64.exp(0.0 - quarter * 14.0) * if (b * 4.0).to_u64() % 2 == 1 { 0.05 } else { 0.022 }
-        let clap = if whole.to_u64() % 2 == 1 { noise * std.f64.exp(0.0 - since * 22.0) * 0.16 } else { 0.0 }
-        let drums = if b >= 14.0 { play } else { 0.0 }
-        let l = heart * 0.62 + (bass * 0.20 * duck + pad_l * 0.045 * duck + pluck * 0.11 + late * 0.10) * play + (hat + clap) * drums
-        let r = heart * 0.62 + (bass * 0.20 * duck + pad_r * 0.045 * duck + pluck * 0.09 + late * 0.14) * play + (hat * 0.8 + clap) * drums
+        let bright = noise - air
+        let hat = bright * fall(quarter, 11.0) * if (b * 4.0).to_u64() % 4 == 2 { 0.085 } else { 0.032 }
+        let clap = if std.f64.floor(b).to_u64() % 2 == 1 { noise * (fall(since, 26.0) + 0.6 * fall(since - 0.012, 30.0)) * 0.20 } else { 0.0 }
+        let kit = (hat + clap) * drums(b)
+
+        // Dust on the record, while there is a record.
+        if noise > 0.99965 { pop = noise }
+        pop = pop * 0.86
+        let dust = if b < 13.0 || b >= 64.0 && b < 70.5 { (pop * dice.roll() * 0.20 + air * 0.012) * if b >= 64.0 { 1.0 - (b - 64.0) / 6.5 } else { 1.0 } } else { 0.0 }
+        // Nobody there: the flat note, until the last knock.
+        let flat = if b >= 86.9 && b < 89.0 { sine(880.0 * t) * 0.035 * std.num.min((b - 86.9) * 8.0, 1.0) } else { 0.0 }
+
+        let send = crack * 0.9 + burst * 0.5 + clap * drums(b) * 0.35 + voice * 0.10 + pluck * 0.10 + drop * 0.9 + bell * 0.7 + heart * if b < 18.0 || b >= 88.0 { 0.16 } else { 0.03 }
+        let wet_l = left.hear(send + pad_l * swell * 0.5, i)
+        let wet_r = right.hear(send + pad_r * swell * 0.5, i)
+        let middle = heart * 0.56 + hit * 0.50 + crack * 0.5 + tick + bell + drop * 0.6 + bass * 0.155 + voice * 0.165 + kit + dust + flat
+        let l = middle + pad_l * swell + pluck * 0.13 + late * 0.18 + burst + rush * 0.9 + wet_l * 0.75
+        let r = middle + pad_r * swell + pluck * 0.11 + late * 0.23 + burst * 0.8 + rush + wet_r * 0.75
         // Falling asleep takes the brightness first.
-        let open = if b > 48.0 && b < 53.0 { mix(1.0, 0.03, glide(b, 48.0, 51.0)) } else { 0.85 }
+        let open = if b > 64.0 && b < 70.8 { mix(0.85, 0.02, glide(b, 64.0, 69.0)) } else { 0.92 }
         low_l += (l - low_l) * open
         low_r += (r - low_r) * open
-        let end = 1.0 - glide(b, BEATS - 0.6, BEATS)
-        for v in [low_l, low_r] { out.push_u16_le(((std.f64.tanh(v * 1.15) * 31000.0 * end + 65536.0).to_u64() % 65536).to_u16()) }
+        // Nothing at all, just before the drop.
+        let hush = if b >= 70.6 && b < 73.0 { 1.0 - glide(b, 70.6, 71.2) } else { 1.0 }
+        let end = hush * (1.0 - glide(b, BEATS - 1.0, BEATS))
+        for v in [low_l, low_r] { out.push_u16_le(((std.f64.tanh(v * 1.12) * 29000.0 * end + 65536.0).to_u64() % 65536).to_u16()) }
     }
     out
 }

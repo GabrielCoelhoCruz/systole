@@ -2,7 +2,7 @@ Package {
     name: "film"
     entry: "film.main"
     ffi: Ffi {
-        symbols: ["objc_*", "sel_*", "CG*", "write"]
+        symbols: ["objc_*", "sel_*", "CG*", "write", "memcpy"]
         macos: Link { frameworks: ["Cocoa", "CoreGraphics"] }
     }
 }

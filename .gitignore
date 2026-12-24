@@ -5,8 +5,12 @@ Systole.app/
 /film/shots/
 /film/sound.wav
 /film/systole.mp4
+/film/parts/
+/film/parts.txt
 /docs/*
 !/docs/home.png
+!/docs/banner.png
+!/docs/card.png
 !/docs/artist.png
 !/docs/shuffle.png
 !/docs/systole.mp4

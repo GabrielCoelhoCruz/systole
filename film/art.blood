@@ -1,0 +1,261 @@
+/// Album covers that look like photographs, made of nothing but arithmetic: cells, a moon, a drop, ink, velvet.
+/// `film covers` writes them; the app's demo and the film both hang them up.
+namespace film
+
+pub const COVERS: u64 = 14
+pub const SIDE: u64 = 1024
+
+fn spot(x: i64, y: i64, z: i64) -> f64 {
+    let n = ((x + 5000).to_u64() * 374761393 + (y + 5000).to_u64() * 668265263 + (z + 5000).to_u64() * 2147483647) % 4294967296
+    let m = ((n ^ (n >> 13)) * 1274126177) % 4294967296
+    ((m ^ (m >> 16)) % 65536).to_f64() / 65535.0
+}
+fn soft(x: f64) -> f64 { x * x * (3.0 - 2.0 * x) }
+/// Smooth random hills, from 0 to 1.
+fn hills(x: f64, y: f64, seed: i64) -> f64 {
+    let xf = std.f64.floor(x)
+    let yf = std.f64.floor(y)
+    let xi = xf.to_i64()
+    let yi = yf.to_i64()
+    let u = soft(x - xf)
+    let v = soft(y - yf)
+    mix(mix(spot(xi, yi, seed), spot(xi + 1, yi, seed), u), mix(spot(xi, yi + 1, seed), spot(xi + 1, yi + 1, seed), u), v)
+}
+/// Hills on hills.
+fn cloud(x: f64, y: f64, seed: i64, layers: u64) -> f64 {
+    let sum = 0.0
+    let size = 0.5
+    let px = x
+    let py = y
+    for i in 0..layers {
+        sum += hills(px, py, seed + i.to_i64()) * size
+        let nx = px * 1.6 - py * 1.2 + 3.7
+        py = px * 1.2 + py * 1.6 + 1.3
+        px = nx
+        size *= 0.5
+    }
+    sum
+}
+/// The colour of blood that lets through `v` of the light: black, crimson, then a hot edge.
+fn blood_tone(v: f64) -> V3 {
+    let k = std.num.max(v, 0.0)
+    v3(1.0 - std.f64.exp(0.0 - k * 2.1), 0.72 * std.f64.pow(k, 2.6) / (1.0 + std.f64.pow(k, 2.6)) + k * 0.035, 0.66 * std.f64.pow(k, 2.9) / (1.0 + std.f64.pow(k, 2.9)) + k * 0.05)
+}
+fn bone(v: f64) -> V3 { v3(0.93 * v, 0.875 * v, 0.83 * v) }
+fn over(a: V3, b: V3, k: f64) -> V3 { plus(times(a, 1.0 - unit_range(k)), times(b, unit_range(k))) }
+
+/// Light on something wet, for a surface leaning by (dx, dy).
+fn wet(dx: f64, dy: f64, sharp: f64) -> f64 {
+    let n = unit(v3(0.0 - dx, 0.0 - dy, 1.0))
+    let h = unit(v3(-0.45, 0.62, 1.25))
+    let low = unit(v3(0.8, -0.35, 0.9))
+    std.f64.pow(std.num.max(dot(n, h), 0.0), sharp) + 0.22 * std.f64.pow(std.num.max(dot(n, low), 0.0), sharp * 0.5)
+}
+
+/// How far a point is from a red blood cell that lies flat at the origin: a disc, thinner in the middle.
+fn cell_gap(p: V3) -> f64 {
+    let r = std.f64.sqrt(p.x * p.x + p.y * p.y)
+    let ring = std.f64.sqrt((r - 0.67) * (r - 0.67) + p.z * p.z) - 0.31
+    let slab = std.num.max(std.f64.abs(p.z) - 0.10, r - 0.67)
+    // The two run into each other, as wax would.
+    let h = unit_range(0.5 + 0.5 * (slab - ring) / 0.24)
+    mix(slab, ring, h) - 0.24 * h * (1.0 - h)
+}
+@derive(Copy) struct Cell { at: V3, size: f64, tilt: f64, spin: f64 }
+fn into_cell(c: Cell, p: V3) -> V3 {
+    let q = times(less(p, c.at), 1.0 / c.size)
+    let y = q.y * std.f64.cos(c.tilt) - q.z * std.f64.sin(c.tilt)
+    let z = q.y * std.f64.sin(c.tilt) + q.z * std.f64.cos(c.tilt)
+    v3(q.x * std.f64.cos(c.spin) - z * std.f64.sin(c.spin), y, q.x * std.f64.sin(c.spin) + z * std.f64.cos(c.spin))
+}
+/// Looks along -z at a crowd of cells.
+fn cells(x: f64, y: f64, crowd: Vec<Cell>, behind: V3) -> V3 {
+    let ray = unit(v3(x, y, -2.1))
+    let far = 0.0
+    for _ in 0..150u64 {
+        let p = times(ray, far)
+        let gap = 99.0
+        for c in crowd { gap = std.num.min(gap, cell_gap(into_cell(c, p)) * c.size) }
+        if gap < 0.003 {
+            let e = 0.012
+            let gx = 99.0
+            let gy = 99.0
+            let gz = 99.0
+            for c in crowd {
+                gx = std.num.min(gx, cell_gap(into_cell(c, plus(p, v3(e, 0.0, 0.0)))) * c.size)
+                gy = std.num.min(gy, cell_gap(into_cell(c, plus(p, v3(0.0, e, 0.0)))) * c.size)
+                gz = std.num.min(gz, cell_gap(into_cell(c, plus(p, v3(0.0, 0.0, e)))) * c.size)
+            }
+            let n = unit(v3(gx - gap, gy - gap, gz - gap))
+            let light = unit(v3(-0.5, 0.8, 0.55))
+            let day = std.num.max(dot(n, light), 0.0)
+            let rim = std.f64.pow(1.0 - std.num.max(0.0 - dot(n, ray), 0.0), 2.6)
+            let shine = std.f64.pow(std.num.max(dot(n, unit(less(light, ray))), 0.0), 34.0)
+            let c = plus(blood_tone(0.10 + day * 0.62 + rim * 0.55), times(v3(1.0, 0.72, 0.68), shine * 0.38))
+            return over(c, behind, step(4.5, 13.0, far))
+        }
+        far += gap * 0.85
+        if far > 14.0 { return behind }
+    }
+    behind
+}
+
+/// The colour of cover `n` at (x, y), each from -1 to 1, y upward.
+fn shade(n: u64, x: f64, y: f64, crowd: Vec<Cell>) -> V3 {
+    let r = std.f64.sqrt(x * x + y * y)
+    if n == 0 {
+        // A blood moon.
+        let m = std.f64.sqrt((x - 0.05) * (x - 0.05) + (y - 0.05) * (y - 0.05)) / 0.66
+        let halo = std.f64.exp(0.0 - std.num.max(m - 1.0, 0.0) * 4.5) * 0.20
+        if m >= 1.0 { return blood_tone(halo + 0.02 * cloud(x * 2.0, y * 2.0, 3, 4)) }
+        let z = std.f64.sqrt(1.0 - m * m)
+        let u = (x - 0.05) / (0.7 + z * 0.35) * 2.2
+        let v = (y - 0.05) / (0.7 + z * 0.35) * 2.2
+        let seas = step(0.40, 0.60, cloud(u * 1.1 + 2.0, v * 1.1, 11, 5))
+        let rough = cloud(u * 6.0, v * 6.0, 23, 5)
+        let lit = unit_range(z * 0.75 + x * 0.30 + y * 0.42 + 0.16)
+        return over(blood_tone(0.20), blood_tone((0.34 + rough * 0.62) * mix(0.48, 1.0, seas) * (0.15 + lit * 0.98)), (1.0 - m) * 60.0)
+    }
+    if n == 1 || n == 13 { return cells(x, y, crowd, if n == 1 { blood_tone(0.10 + 0.10 * y) } else { bone(0.90 - r * 0.16) }) }
+    if n == 2 {
+        // Rings in a full bowl, seen from above.
+        let a = std.f64.exp(0.0 - r * 0.9) * std.f64.cos(r * 26.0) * 0.75
+        let lean = a + 0.10 * (cloud(x * 3.0, y * 3.0, 5, 3) - 0.5)
+        let s = wet(x / (r + 0.02) * lean, y / (r + 0.02) * lean, 46.0)
+        return plus(blood_tone(0.20 + 0.16 * lean + 0.10 * (1.0 - r)), times(v3(1.0, 0.74, 0.70), s * 0.95))
+    }
+    if n == 3 || n == 8 {
+        // Ink let go in water.
+        let sx = x * 1.3 + 4.0
+        let sy = y * 1.3 + if n == 3 { 0.0 } else { 9.0 }
+        let q = cloud(sx, sy, 31, 5)
+        let w = cloud(sx + q * 2.6, sy + q * 1.9 + 5.0, 47, 5)
+        let f = cloud(sx * 1.4 + w * 3.4, sy * 1.4 + q * 2.8, 61, 6)
+        let body = step(0.30, 0.78, f + 0.30 - std.f64.abs(x + 0.35 * (w - 0.5)) * 0.62 + y * 0.12)
+        let fold = std.f64.abs(f - w)
+        if n == 3 { return over(bone(0.95 - 0.10 * r), blood_tone(0.16 + fold * 2.4 + (1.0 - body) * 0.7), body * 1.15) }
+        return blood_tone(body * body * (0.10 + fold * 4.6))
+    }
+    if n == 4 {
+        // Vessels, thick ones over thin ones, lit from behind.
+        let glow = 0.0
+        for k in 0..3u64 {
+            let s = 1.5 + k.to_f64() * 1.7
+            let bend = cloud(x * s + 7.0, y * s, 71 + k.to_i64(), 4)
+            let line = std.f64.abs(hills(x * s * 0.8 + bend * 1.8, y * s * 0.8 + bend * 1.3 + k.to_f64() * 5.0, 81 + k.to_i64()) - 0.5)
+            glow += std.f64.exp(0.0 - line * (26.0 + k.to_f64() * 12.0)) * (0.85 - k.to_f64() * 0.22)
+        }
+        return blood_tone(0.10 + glow * (0.95 - r * 0.35) + 0.12 * cloud(x * 9.0, y * 9.0, 91, 3))
+    }
+    if n == 5 {
+        // One drop on bone china, about to run.
+        let table = bone(0.96 - 0.16 * unit_range(std.f64.exp(0.0 - ((x - 0.12) * (x - 0.12) * 5.0 + (y + 0.60) * (y + 0.60) * 26.0)) * 3.0) - r * 0.10)
+        let w = drop_width(y)
+        if w <= 0.0 || std.f64.abs(x) >= w { return table }
+        let d = std.f64.abs(x) / w
+        let z = std.f64.sqrt(w * w - x * x) + 0.05
+        let s = wet(0.0 - x * 0.85 / z, w * (drop_width(y + 0.004) - w) / 0.004 * 0.85 / z, 60.0)
+        let face = std.f64.sqrt(1.0 - d * d)
+        let inside = plus(blood_tone(0.24 + 0.42 * std.f64.pow(1.0 - face, 1.5) + 0.34 * std.f64.exp(0.0 - ((x - 0.14) * (x - 0.14) + (y + 0.26) * (y + 0.26)) * 16.0)), times(v3(1.0, 0.86, 0.84), s))
+        return over(table, inside, (w - std.f64.abs(x)) * 160.0)
+    }
+    if n == 6 {
+        // Velvet curtains.
+        let sway = x * 17.0 + 0.7 * std.f64.sin(y * 1.4 + x * 3.0) + cloud(x * 2.0, y * 0.5, 101, 3) * 4.5
+        let fold = std.f64.sin(sway) + 0.35 * std.f64.sin(sway * 2.3 + 1.0)
+        let nap = cloud(x * 60.0, y * 14.0, 103, 2)
+        let lamp = 0.30 + 0.80 * std.f64.exp(0.0 - (x * x + (y - 0.35) * (y - 0.35)) * 1.5)
+        return blood_tone((0.10 + 0.62 * std.f64.pow(unit_range(fold * 0.45 + 0.55), 2.2)) * lamp * (0.80 + nap * 0.35))
+    }
+    if n == 7 {
+        // A heart, poured.
+        let hx = x / 0.74
+        let hy = (y + 0.06) / 0.74 * 1.08
+        let top = hy - 0.62 * std.f64.sqrt(std.f64.abs(hx) + 0.012)
+        let d = std.f64.sqrt(hx * hx + top * top)
+        if d > 1.0 { return over(blood_tone(0.05 + 0.05 * y), v3(0.0, 0.0, 0.0), 0.3) }
+        let z = std.f64.sqrt(std.num.max(1.0 - d * d, 0.0))
+        let stir = cloud(x * 2.4 + cloud(x * 2.0, y * 2.0, 111, 3) * 1.6, y * 2.4, 113, 4) - 0.5
+        let s = wet(0.0 - hx * 0.8 / (z + 0.22) + stir * 1.6, 0.0 - top * 0.8 / (z + 0.22) + stir * 1.3, 52.0)
+        let c = plus(blood_tone(0.16 + 0.50 * std.f64.pow(1.0 - z, 1.6) + 0.30 * stir + 0.12 * y), times(v3(1.0, 0.82, 0.80), s * 0.9))
+        return times(c, unit_range((1.0 - d) * 60.0))
+    }
+    if n == 9 {
+        // A red sun going into the sea.
+        let sun = std.f64.sqrt(x * x + (y - 0.10) * (y - 0.10))
+        if y > -0.16 {
+            let bands = cloud(x * 1.2 + 2.0, y * 9.0, 121, 4)
+            let sky = 0.44 * std.f64.exp(0.0 - sun * 1.5) + 0.12 + 0.12 * (bands - 0.5)
+            return blood_tone(if sun < 0.36 { 1.02 - 0.30 * step(0.50, 0.62, bands) * step(0.30, -0.10, y) } else { sky })
+        }
+        let depth = 0.0 - 0.16 - y
+        let chop = cloud(x * 5.0 / (depth + 0.10), 3.0 / (depth + 0.05), 131, 4)
+        let path = std.f64.exp(0.0 - std.f64.pow(x / (0.24 + depth * 0.45), 2.0))
+        return blood_tone(0.05 + path * step(0.42, 0.62, chop) * 0.95 + 0.10 * chop)
+    }
+    if n == 10 {
+        // Thick liquid, folding.
+        let e = 0.004
+        let h0 = fold_height(x, y)
+        let dx = (fold_height(x + e, y) - h0) / e
+        let dy = (fold_height(x, y + e) - h0) / e
+        let s = wet(dx * 0.42, dy * 0.42, 40.0)
+        return plus(blood_tone(0.10 + h0 * 0.42), times(v3(1.0, 0.70, 0.66), s * 0.85))
+    }
+    if n == 11 {
+        // Pines in red fog, five rows deep.
+        let c = blood_tone(0.62 * std.f64.exp(0.0 - ((x - 0.2) * (x - 0.2) + (y - 0.35) * (y - 0.35)) * 1.1) + 0.16)
+        for k in 0..5u64 {
+            let deep = k.to_f64()
+            let many = 13.0 - deep * 2.2
+            let place = x * many + deep * 3.3
+            let i = std.f64.floor(place)
+            let tall = 0.34 + 0.36 * spot(i.to_i64(), k.to_i64(), 141) - deep * 0.17
+            let across = std.f64.abs(place - i - 0.5) * 2.0
+            let below = tall - y
+            let jag = 0.10 * std.f64.abs(std.f64.sin(below * (46.0 - deep * 4.0)))
+            let tree = below > 0.0 && across < (below * 1.25 + jag) * (0.62 + 0.10 * deep)
+            let ground = y < -0.42 - deep * 0.10 + 0.08 * hills(x * 3.0, deep, 151)
+            if tree || ground { c = blood_tone(0.30 - deep * 0.068) }
+        }
+        return c
+    }
+    // An eclipse.
+    let m = r / 0.50
+    let a = cloud(x / (r + 0.01) * 3.0 + 9.0, y / (r + 0.01) * 3.0, 161, 5)
+    let ring = std.f64.exp(0.0 - std.num.max(m - 1.0, 0.0) * (9.0 - a * 7.0)) * step(0.985, 1.01, m)
+    let bead = std.f64.exp(0.0 - ((x - 0.36) * (x - 0.36) + (y - 0.35) * (y - 0.35)) * 60.0)
+    blood_tone(ring * (0.55 + a * 0.5) + bead * 1.7)
+}
+/// Half the width of the drop at height `y`.
+fn drop_width(y: f64) -> f64 {
+    let k = (y - 0.14) / 0.68
+    if k <= -1.0 || k >= 1.0 { 0.0 } else { 0.60 * std.f64.sqrt(1.0 - k * k) * std.f64.pow((1.0 - k) / 2.0, 0.8) }
+}
+fn fold_height(x: f64, y: f64) -> f64 {
+    let q = cloud(x * 0.9 + 3.0, y * 0.9, 171, 3)
+    let w = cloud(x * 1.1 + q * 2.8, y * 1.1 + q * 2.2, 181, 3)
+    std.f64.sin((w * 2.0 + q) * 7.0) * 0.5 + 0.5
+}
+
+/// Cover `n`, with a little film grain, `SIDE` pixels square.
+pub fn painted(n: u64) -> Vec<u32> {
+    let crowd: Vec<Cell> = []
+    if n == 1 {
+        for i in 0..17u64 {
+            let k = i * 11 + 3
+            crowd.push(Cell { at: v3((chance(k) - 0.5) * 5.6, (chance(k + 1) - 0.5) * 5.4, -3.6 - chance(k + 2) * 6.5), size: 0.62 + chance(k + 3) * 0.32, tilt: chance(k + 4) * 6.28, spin: chance(k + 5) * 6.28 })
+        }
+    }
+    if n == 13 { crowd.push(Cell { at: v3(0.0, 0.0, -3.1), size: 1.0, tilt: 0.62, spin: 0.38 }) }
+    let out: Vec<u32> = Vec.with_capacity(SIDE * SIDE)
+    let half = SIDE.to_f64() / 2.0
+    for j in 0..SIDE {
+        for i in 0..SIDE {
+            let c = shade(n, (i.to_f64() + 0.5 - half) / half, (half - j.to_f64() - 0.5) / half, crowd)
+            let g = (spot(i.to_i64(), j.to_i64(), n.to_i64()) - 0.5) * 0.045
+            out.push(pack(plus(c, v3(g, g, g))))
+        }
+    }
+    out
+}

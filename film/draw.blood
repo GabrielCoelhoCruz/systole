@@ -18,6 +18,7 @@ pub extern service Mac {
     fn send_ff(o: Obj, s: Sel, a: f64, b: f64) -> Obj = "objc_msgSend"
     fn send_4f(o: Obj, s: Sel, a: f64, b: f64, c: f64, d: f64) -> Obj = "objc_msgSend"
     fn send_text(o: Obj, s: Sel, b: [u8], enc: u64) -> Obj = "objc_msgSend"
+    fn send_of(o: Obj, s: Sel, a: Obj, b: f64) -> Obj = "objc_msgSend"
     fn get_f(o: Obj, s: Sel) -> f64 = "objc_msgSend"
     fn pool_push() -> u64 = "objc_autoreleasePoolPush"
     fn pool_pop(p: u64) = "objc_autoreleasePoolPop"
@@ -49,6 +50,11 @@ pub extern service Mac {
     fn glow(c: u64, dx: f64, dy: f64, blur: f64, color: Obj) = "CGContextSetShadowWithColor"
     fn quality(c: u64, q: i32) = "CGContextSetInterpolationQuality"
     fn image(c: u64, x: f64, y: f64, w: f64, h: f64, i: Obj) = "CGContextDrawImage"
+    fn arc(c: u64, x: f64, y: f64, r: f64, from: f64, to: f64, back: i32) = "CGContextAddArc"
+    fn turn(c: u64, by: f64) = "CGContextRotateCTM"
+    fn oval(c: u64, x: f64, y: f64, w: f64, h: f64) = "CGContextFillEllipseInRect"
+    fn put(to: u64, @ptr from: [u32], n: u64) -> u64 = "memcpy"
+    fn grab(@ptr mut to: [u32], from: u64, n: u64) -> u64 = "memcpy"
     fn write_out(fd: i32, from: u64, n: u64) -> i64 = "write"
 }
 
@@ -56,11 +62,11 @@ pub const W: f64 = 1920.0
 pub const H: f64 = 1080.0
 
 @derive(Copy) pub struct Color { pub r: f64, pub g: f64, pub b: f64 }
-pub fn ink() -> Color { Color { r: 0.043, g: 0.032, b: 0.036 } }
-pub fn foam() -> Color { Color { r: 0.965, g: 0.933, b: 0.933 } }
-pub fn mist() -> Color { Color { r: 0.72, g: 0.66, b: 0.667 } }
-pub fn red() -> Color { Color { r: 0.949, g: 0.243, b: 0.329 } }
-pub fn dark() -> Color { Color { r: 0.24, g: 0.145, b: 0.165 } }
+pub fn foam() -> Color { Color { r: 0.88, g: 0.79, b: 0.78 } }
+pub fn mist() -> Color { Color { r: 0.56, g: 0.42, b: 0.42 } }
+pub fn red() -> Color { Color { r: 0.985, g: 0.185, b: 0.205 } }
+pub fn dark() -> Color { Color { r: 0.24, g: 0.055, b: 0.07 } }
+pub fn between(a: Color, b: Color, k: f64) -> Color { Color { r: mix(a.r, b.r, k), g: mix(a.g, b.g, k), b: mix(a.b, b.b, k) } }
 
 pub fn cls(name: std.ffi.CStr) -> Obj needs { Mac } { Mac.get_class(name) }
 pub fn m(o: Obj, name: std.ffi.CStr) -> Obj needs { Mac } { Mac.send(o, Mac.sel(name)) }
@@ -70,56 +76,137 @@ pub fn ns(text: str) -> Obj needs { Mac } {
 }
 pub fn paint(c: Color, a: f64) -> Obj needs { Mac } { Mac.send_4f(cls(c"NSColor"), Mac.sel(c"colorWithSRGBRed:green:blue:alpha:"), c.r, c.g, c.b, a) }
 
-/// A frame in memory, made current so AppKit's text lands on it too.
-pub fn new_page() -> u64 needs { Mac } {
-    // 8194 is "blue first, alpha unused": bytes come out as B, G, R, 0.
-    let page = Mac.page(0, 1920, 1080, 8, 7680, Mac.space(), 8198)
+/// A picture in memory, made current so AppKit's text lands on it too.
+pub fn canvas(w: u64, h: u64) -> u64 needs { Mac } {
+    // 8198 is "blue first, alpha unused": each pixel reads as 0x00RRGGBB.
+    let page = Mac.page(0, w, h, 8, w * 4, Mac.space(), 8198)
     Mac.quality(page, 3)
-    let on = Mac.send_ob(cls(c"NSGraphicsContext"), Mac.sel(c"graphicsContextWithCGContext:flipped:"), Obj { raw: page }, false)
-    let _ = mo(cls(c"NSGraphicsContext"), c"setCurrentContext:", on)
+    draw_on(page)
     page
 }
-
-pub fn load(path: str) -> Obj needs { Mac } {
+pub fn draw_on(page: u64) needs { Mac } {
+    let on = Mac.send_ob(cls(c"NSGraphicsContext"), Mac.sel(c"graphicsContextWithCGContext:flipped:"), Obj { raw: page }, false)
+    let _ = mo(cls(c"NSGraphicsContext"), c"setCurrentContext:", on)
+}
+/// Copies a canvas out, so it can be hung on a card.
+pub fn lift(page: u64, w: u64, h: u64) -> Tex needs { Mac } {
+    let out: Vec<u32> = Vec.with_capacity(w * h)
+    for _ in 0..w * h { out.push(0) }
+    let _ = Mac.grab(mut out, Mac.pixels(page), w * h * 4)
+    new_tex(w, h, move out)
+}
+pub fn load(path: str, w: u64, h: u64) -> Tex needs { Mac } {
     let rep = mo(cls(c"NSBitmapImageRep"), c"imageRepWithData:", mo(cls(c"NSData"), c"dataWithContentsOfFile:", ns(path)))
-    m(m(rep, c"retain"), c"CGImage")
+    let page = canvas(w, h)
+    Mac.image(page, 0.0, 0.0, w.to_f64(), h.to_f64(), m(rep, c"CGImage"))
+    lift(page, w, h)
 }
 
-@derive(Copy) pub enum Face { Heavy, Medium, Code }
+/// The tall serif of the film: New York, squeezed.
+pub const SQUEEZE: f64 = 0.72
+fn serif(size: f64) -> Obj needs { Mac } {
+    let base = m(Mac.send_ff(cls(c"NSFont"), Mac.sel(c"systemFontOfSize:weight:"), size, 0.3), c"fontDescriptor")
+    Mac.send_of(cls(c"NSFont"), Mac.sel(c"fontWithDescriptor:size:"), mo(base, c"fontDescriptorWithDesign:", ns("NSCTFontUIFontDesignSerif")), size)
+}
+fn mono(size: f64) -> Obj needs { Mac } { Mac.send_ff(cls(c"NSFont"), Mac.sel(c"monospacedSystemFontOfSize:weight:"), size, 0.23) }
 
-fn styled(text: str, size: f64, face: Face, color: Color, alpha: f64) -> Obj needs { Mac } {
-    let font = match face {
-        .Heavy => Mac.send_ff(cls(c"NSFont"), Mac.sel(c"systemFontOfSize:weight:"), size, 0.56)
-        .Medium => Mac.send_ff(cls(c"NSFont"), Mac.sel(c"systemFontOfSize:weight:"), size, 0.23)
-        .Code => Mac.send_ff(cls(c"NSFont"), Mac.sel(c"monospacedSystemFontOfSize:weight:"), size, 0.0)
-    }
+fn styled(text: str, font: Obj, kern: f64, color: Color, alpha: f64) -> Obj needs { Mac } {
     let look = m(cls(c"NSMutableDictionary"), c"dictionary")
     let _ = Mac.send_oo(look, Mac.sel(c"setObject:forKey:"), font, ns("NSFont"))
     let _ = Mac.send_oo(look, Mac.sel(c"setObject:forKey:"), paint(color, alpha), ns("NSColor"))
-    // Large letters sit closer together.
-    let tight = match face { .Heavy => size * -0.028, .Medium => size * -0.008, .Code => 0.0 }
-    let _ = Mac.send_oo(look, Mac.sel(c"setObject:forKey:"), Mac.send_f(cls(c"NSNumber"), Mac.sel(c"numberWithDouble:"), tight), ns("NSKern"))
+    let _ = Mac.send_oo(look, Mac.sel(c"setObject:forKey:"), Mac.send_f(cls(c"NSNumber"), Mac.sel(c"numberWithDouble:"), kern), ns("NSKern"))
     m(Mac.send_oo(m(cls(c"NSAttributedString"), c"alloc"), Mac.sel(c"initWithString:attributes:"), ns(text), look), c"autorelease")
 }
+fn width(s: Obj) -> f64 needs { Mac } { Mac.get_f(s, Mac.sel(c"size")) }
 
-/// Writes with the left end of the baseline box at (x, y), and gives the width.
-/// `size` returns width first, which arrives as a plain f64.
-pub fn write(text: str, x: f64, y: f64, size: f64, face: Face, color: Color, alpha: f64) -> f64 needs { Mac } {
-    let s = styled(text, size, face, color, alpha)
-    if alpha > 0.0 { let _ = Mac.send_ff(s, Mac.sel(c"drawAtPoint:"), x, y) }
-    Mac.get_f(s, Mac.sel(c"size"))
-}
-pub fn write_mid(text: str, y: f64, size: f64, face: Face, color: Color, alpha: f64) needs { Mac } {
-    let w = write(text, 0.0, 0.0, size, face, color, 0.0)
-    let _ = write(text, (W - w) / 2.0, y, size, face, color, alpha)
+/// Small capitals from a machine, spaced out. `at` is 0 for left, 0.5 for the middle, 1 for right.
+pub fn small(page: u64, text: str, x: f64, y: f64, size: f64, at: f64, color: Color, alpha: f64) needs { Mac } {
+    if alpha <= 0.0 { return }
+    let s = styled(text, mono(size), size * 0.10, color, alpha)
+    let _ = Mac.send_ff(s, Mac.sel(c"drawAtPoint:"), x - width(s) * at, y)
 }
 
-pub fn block(page: u64, x: f64, y: f64, w: f64, h: f64, r: f64, c: Color, a: f64) needs { Mac } {
-    if w < 1.0 || h < 1.0 { return }
-    let round = std.num.min(r, std.num.min(w, h) / 2.0)
-    let path = Mac.round_rect(x, y, w, h, round, round, 0)
+/// The squeezed serif needs a little more room between words.
+fn aired(text: str) -> str { text.replace(" ", "  ") }
+pub fn long(text: str, size: f64) -> f64 needs { Mac } { width(styled(aired(text), serif(size), size * -0.018, foam(), 1.0)) * SQUEEZE }
+
+/// When a line comes and goes, in beats.
+@derive(Copy) pub struct When { pub from: f64, pub to: f64 }
+
+/// Big letters on the baseline (x, y). Each rolls up out of the line in turn, and leaves the same way, upward.
+pub fn big(page: u64, said: str, x: f64, y: f64, size: f64, b: f64, w: When, color: Color) needs { Mac } {
+    if b <= w.from || b >= w.to { return }
+    let text = aired(said)
+    let font = serif(size)
+    let drop = Mac.get_f(font, Mac.sel(c"descender"))
+    let kern = size * -0.018
+    Mac.save(page)
+    Mac.clip_rect(page, 0.0, y - size * 0.17, W, size * 0.98)
+    let i = 0.0
+    let n: u64 = 0
+    for c in text.chars() {
+        let next = text.floor_char_boundary(n + if c < 128 { 1 } else if c < 2048 { 2 } else { 3 })
+        let letter = text[n..next]
+        let left = if n == 0 { 0.0 } else { width(styled(text[0..n], font, kern, color, 1.0)) }
+        let come = ease(b, w.from + i * 0.05, w.from + 0.95 + i * 0.05)
+        let go = std.f64.pow(std.num.clamp((b - (w.to - 0.62 + i * 0.025)) / 0.45, 0.0, 1.0), 2.4)
+        let dy = (come - 1.0) * size * 1.02 + go * size * 1.05
+        let lean = (1.0 - come) * 0.16 - go * 0.10
+        Mac.save(page)
+        Mac.shift(page, x + left * SQUEEZE, y + dy)
+        Mac.turn(page, lean)
+        Mac.grow(page, SQUEEZE, 1.0)
+        let _ = Mac.send_ff(styled(letter, font, kern, color, 1.0), Mac.sel(c"drawAtPoint:"), 0.0, drop)
+        Mac.restore(page)
+        n = next
+        i += 1.0
+    }
+    Mac.restore(page)
+}
+/// The same, with (x) as its middle.
+pub fn big_mid(page: u64, text: str, x: f64, y: f64, size: f64, b: f64, w: When, color: Color) needs { Mac } {
+    big(page, text, x - long(text, size) / 2.0, y, size, b, w, color)
+}
+
+pub fn block(page: u64, x: f64, y: f64, w: f64, h: f64, c: Color, a: f64) needs { Mac } {
     Mac.fill_color(page, c.r, c.g, c.b, a)
-    Mac.add_path(page, path)
-    Mac.fill_path(page)
-    Mac.free_path(path)
+    Mac.fill_rect(page, x, y, w, h)
+}
+/// Part of a circle, from and to in turns, clockwise from the top.
+pub fn ring(page: u64, x: f64, y: f64, r: f64, from: f64, to: f64, thick: f64, c: Color, a: f64) needs { Mac } {
+    if to <= from || a <= 0.0 { return }
+    Mac.line_color(page, c.r, c.g, c.b, a)
+    Mac.line_width(page, thick)
+    Mac.begin(page)
+    Mac.arc(page, x, y, r, 1.5707963 - from * 6.2831853, 1.5707963 - to * 6.2831853, 1)
+    Mac.stroke(page)
+}
+
+/// The paper in the middle of the record.
+pub fn paper() -> Tex needs { Mac } {
+    let page = canvas(1024, 1024)
+    block(page, 0.0, 0.0, 1024.0, 1024.0, Color { r: 0.86, g: 0.10, b: 0.13 }, 1.0)
+    let ink = Color { r: 0.10, g: 0.01, b: 0.015 }
+    ring(page, 512.0, 512.0, 478.0, 0.0, 1.0, 5.0, ink, 1.0)
+    ring(page, 512.0, 512.0, 74.0, 0.0, 1.0, 5.0, ink, 1.0)
+    let name = styled("Systole", serif(190.0), -3.0, ink, 1.0)
+    Mac.save(page)
+    Mac.shift(page, 512.0 - width(name) * SQUEEZE / 2.0, 640.0)
+    Mac.grow(page, SQUEEZE, 1.0)
+    let _ = Mac.send_ff(name, Mac.sel(c"drawAtPoint:"), 0.0, 0.0)
+    Mac.restore(page)
+    small(page, "SIDE A", 250.0, 494.0, 30.0, 0.5, ink, 1.0)
+    small(page, "120 BPM", 774.0, 494.0, 30.0, 0.5, ink, 1.0)
+    small(page, "MADE IN BLOOD", 512.0, 210.0, 30.0, 0.5, ink, 1.0)
+    Mac.line_color(page, ink.r, ink.g, ink.b, 1.0)
+    Mac.line_width(page, 9.0)
+    Mac.line_join(page, 1)
+    Mac.begin(page)
+    for i in 0..201u64 {
+        let k = i.to_f64() / 200.0
+        let y = 340.0 + trace(k) * 92.0
+        if i == 0 { Mac.move_to(page, 232.0, y) } else { Mac.line_to(page, 232.0 + k * 560.0, y) }
+    }
+    Mac.stroke(page)
+    lift(page, 1024, 1024)
 }
