@@ -78,6 +78,7 @@ pub fn on_act(this: Obj, cmd: Sel, sender: Obj) needs { Rt } {
         if tag == 31 { like_all(this, songs) } else { play_next(this, songs) }
     }
     if tag == 52 { show_lyrics(this, !lyrics_on(this)) }
+    if tag == 55 || tag == 56 { show_lyrics(this, tag == 56) }
     if tag == 53 { sleep_menu(this, sender) }
     if tag >= 80 && tag < 85 { set_sleep(this, tag - 80) }
     if tag == 50 || tag == 51 {
@@ -252,6 +253,7 @@ fn delegate() -> Obj needs { Rt } {
     let _ = Rt.method_o(c, Rt.sel(c"applicationDidFinishLaunching:"), Rt.ready_cb(), c"v@:@")
     let _ = Rt.method_o(c, Rt.sel(c"act:"), Rt.act_cb(), c"v@:@")
     let _ = Rt.method_o(c, Rt.sel(c"tick:"), Rt.tick_cb(), c"v@:@")
+    let _ = Rt.method_o(c, Rt.sel(c"windowDidResize:"), Rt.resized_cb(), c"v@:@")
     let _ = Rt.method_o(c, Rt.sel(c"scan:"), Rt.scan_cb(), c"v@:@")
     let _ = Rt.method_o(c, Rt.sel(c"ended:"), Rt.ended_cb(), c"v@:@")
     for name in [c"mouseMoved:", c"mouseEntered:", c"mouseExited:"] { let _ = Rt.method_o(c, Rt.sel(name), Rt.point_cb(), c"v@:@") }
@@ -287,6 +289,8 @@ pub fn main() -> u8 {
             write_icon(args[1])
             return 0
         }
+        // With a mouse, macOS shows thick scrollers all the time. Here they show while scrolling, unless you chose "Always" yourself.
+        let _ = mo(m(cls(c"NSUserDefaults"), c"standardUserDefaults"), c"registerDefaults:", json_of(c"AppleShowScrollBars", k(c"WhenScrolling")))
         let _ = mi(app, c"setActivationPolicy:", 0)
         let _ = mo(app, c"setDelegate:", delegate())
         let _ = m(app, c"run")
