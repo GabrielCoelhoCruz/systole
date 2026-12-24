@@ -159,11 +159,14 @@ fn join(a: Obj, b: Obj) -> Obj needs { Rt } { if b.ok() { mo(a, c"stringByAppend
 fn same(a: Obj, b: Obj) -> bool needs { Rt } { a.ok() && b.ok() && Rt.get_bo(a, Rt.sel(c"isEqual:"), b) }
 fn is_a(o: Obj, name: std.ffi.CStr) -> bool needs { Rt } { o.ok() && Rt.get_bo(o, Rt.sel(c"isKindOfClass:"), cls(name)) }
 
+/// What a dictionary has under a name. A `null` in JSON becomes an object that answers almost nothing, so here it is nothing.
 fn at(dict: Obj, key: std.ffi.CStr) -> Obj needs { Rt } {
-    if is_a(dict, c"NSDictionary") { mo(dict, c"objectForKey:", k(key)) } else { nil() }
+    let v = if is_a(dict, c"NSDictionary") { mo(dict, c"objectForKey:", k(key)) } else { nil() }
+    if is_a(v, c"NSNull") { nil() } else { v }
 }
 fn put(dict: Obj, key: std.ffi.CStr, v: Obj) needs { Rt } { if v.ok() { let _ = moo(dict, c"setObject:forKey:", v, k(key)) } }
-fn count(list: Obj) -> i64 needs { Rt } { if list.ok() { gi(list, c"count") } else { 0 } }
+/// Anything but a list counts as an empty one: a server can send something else in its place.
+fn count(list: Obj) -> i64 needs { Rt } { if is_a(list, c"NSArray") { gi(list, c"count") } else { 0 } }
 /// What this hands out stays alive for now, even if the list lets go of it a moment later.
 fn item(list: Obj, i: i64) -> Obj needs { Rt } { if i >= 0 && i < count(list) { m(m(mi(list, c"objectAtIndex:", i), c"retain"), c"autorelease") } else { nil() } }
 fn list() -> Obj needs { Rt } { m(cls(c"NSMutableArray"), c"array") }
