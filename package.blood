@@ -1,6 +1,7 @@
 Package {
     name: "systole"
     version: "0.1.0"
+    toolchain: "0.0.22"
     entry: "systole.main"
     ffi: Ffi {
         symbols: ["objc_*", "sel_*", "class_*", "CMTime*", "arc4random_uniform", "AudioObject*", "systole_*", "CFAbsoluteTimeGetCurrent", "CACurrentMediaTime", "SecItem*",

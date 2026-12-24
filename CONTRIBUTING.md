@@ -9,7 +9,7 @@ screenshots for playlists or names you'd rather keep private.
 
 ## Change the code
 
-You need an Apple Silicon Mac with macOS 15 or newer, [Blood](https://blood-lang.org) 0.0.19 and Apple's command line tools.
+You need an Apple Silicon Mac with macOS 15 or newer, [Blood](https://blood-lang.org) 0.0.22 and Apple's command line tools.
 You don't need Spotify: the demo runs with invented music and no network.
 
 1. Fork the repository, clone your fork and make a branch.
