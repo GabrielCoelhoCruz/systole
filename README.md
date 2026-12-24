@@ -46,16 +46,16 @@ check on your own Mac.
 - **Lyrics in time** (Cmd-L), with the line being sung in the menu bar.
 - **A sleep timer**: 15, 30 or 60 minutes with a fade, or after this song.
 - **Your playlists, all of them yours to change.** Drag songs into a new order, or onto a playlist in the sidebar. The pencil
-  changes the name, description, cover and who sees it.
+  changes the name, description and cover, and lets friends add songs.
 - **Many songs at once.** Command-click or Shift-click to pick them, then right-click to like, queue, add or remove them all.
-- **Search that doesn't stop at ten**, with podcast episodes too, and every album, single and compilation an artist has.
+- **Search past the first ten songs**, with podcast episodes too, and every album, single and compilation an artist has.
 - **Your speakers, your loudness.** Send the sound to any output on this Mac, and keep every Spotify song equally loud.
 - Paste a Spotify link in the search field to open it, playlists by Spotify included.
 - Space plays and pauses, Cmd-F searches, Cmd-J opens the menu bar player. Scroll over the menu bar icon for the volume.
 
 This is a young app, made in two days. Playing Spotify songs, going on from one to the next and past the end of the
-queue, and changing your library were tried on a real account. Reordering and editing playlists were tried against a stand-in
-for Spotify, and switching devices and choosing an output while Spotify plays aren't tried yet.
+queue, episodes, whole playlists, switching devices, choosing an output and changing your library were tried on a real account.
+Dragging songs into a new order and changing a cover were tried against a stand-in for Spotify.
 Expect rough edges, and please open an issue when you find one.
 
 ## Connect Spotify
@@ -75,6 +75,7 @@ keychain. The Client ID isn't a secret.
 
 Spotify's public tools for other apps leave these out: downloads for offline, crossfade, the equalizer,
 music videos, DJ, Blend, Jam, friends' activity, radio and podcast speed.
+They also can't make a playlist private, and a search stops at about 20 songs.
 
 Spotify also keeps Discover Weekly, Daily Mix, its recommendations and related artists from personal
 apps, so Home works its suggestions out from your recent plays, top songs and top artists.
