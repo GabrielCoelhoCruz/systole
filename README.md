@@ -92,7 +92,7 @@ There is no download yet. On an Apple Silicon Mac with macOS 15 or newer:
 
 ```sh
 git clone https://github.com/GabrielCoelhoCruz/systole && cd systole
-./build.sh             # needs blood 0.0.19 and Apple's command line tools
+./build.sh             # needs blood 0.0.22 and Apple's command line tools
 open Systole.app
 ```
 
