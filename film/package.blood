@@ -1,5 +1,6 @@
 Package {
     name: "film"
+    toolchain: "0.0.22"
     entry: "film.main"
     ffi: Ffi {
         symbols: ["objc_*", "sel_*", "CG*", "write", "memcpy"]
