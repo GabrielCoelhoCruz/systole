@@ -6,6 +6,8 @@ namespace systole
 @repr(transparent) @derive(Copy) pub struct Sel { pub raw: u64 }
 @repr(C) @derive(Copy) pub struct Time { pub value: i64, pub scale: i32, pub flags: u32, pub epoch: i64 }
 
+@repr(C) @derive(Copy) pub struct Rect { pub x: f64, pub y: f64, pub w: f64, pub h: f64 }
+
 pub extern service Rt {
     fn get_class(name: std.ffi.CStr) -> Obj = "objc_getClass"
     fn sel(name: std.ffi.CStr) -> Sel = "sel_registerName"
@@ -102,6 +104,12 @@ pub extern service Rt {
     @c_symbol("systole_hover") fn hover_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj, Obj, i64, u64) -> u64>
     @c_symbol("systole_drop") fn drop_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj, Obj, i64, u64) -> bool>
     @c_symbol("systole_scroll") fn scroll_cb() -> std.ffi.CFn<fn(Obj, Obj) -> ()>
+    fn method_bar(c: Obj, s: Sel, f: std.ffi.CFn<fn(Obj, Sel, f64, f64, f64, f64, bool) -> ()>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    fn method_knob(c: Obj, s: Sel, f: std.ffi.CFn<fn(Obj, Sel, f64, f64, f64, f64) -> ()>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    fn method_grip(c: Obj, s: Sel, f: std.ffi.CFn<fn(Obj, Sel, bool) -> Rect>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    @c_symbol("systole_grip") fn grip_cb() -> std.ffi.CFn<fn(Obj, Sel, bool) -> Rect>
+    @c_symbol("systole_bar") fn bar_cb() -> std.ffi.CFn<fn(Obj, Sel, f64, f64, f64, f64, bool) -> ()>
+    @c_symbol("systole_knob") fn knob_cb() -> std.ffi.CFn<fn(Obj, Sel, f64, f64, f64, f64) -> ()>
     fn method_flip(c: Obj, s: Sel, f: std.ffi.CFn<fn(Obj, Sel) -> bool>, types: std.ffi.CStr) -> bool = "class_addMethod"
     @c_symbol("systole_flip") fn flip_cb() -> std.ffi.CFn<fn(Obj, Sel) -> bool>
     @c_symbol("systole_bye") fn bye_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>
