@@ -142,8 +142,8 @@ pub fn on_done(this: Obj, cmd: Sel, session: Obj, task: Obj, problem: Obj) needs
         token_arrived(this, json)
         return
     }
-    if same(what, k(c"rail")) {
-        rail_page(this, json)
+    if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"rail ")) {
+        rail_page(this, what, json)
         return
     }
     if same(what, k(c"saved")) {
