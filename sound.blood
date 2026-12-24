@@ -102,11 +102,23 @@ fn sound_options(args: Obj) needs { Rt } {
 /// Starts Soloist again. A song it was playing here goes on from where it was.
 fn restart_soloist(me: Obj) needs { Rt } {
     if !my(me, c"soloist").ok() { return }
-    let playing = is_spotify(current(me)) && my_n(me, c"spPlaying") == 1 && my_n(me, c"spHere") == 1
-    let _ = keep(me, c"goOnAt", if playing { mf(cls(c"NSNumber"), c"numberWithDouble:", spotify_position(me)) } else { nil() })
     stop_soloist(me)
-    if playing { keep_n(me, c"spPlaying", 0) }
     start_soloist(me)
+}
+/// Without Soloist nothing plays: the song waits, paused where it was, to go on when Soloist is back.
+fn hold_song(me: Obj) needs { Rt } {
+    if my_n(me, c"spPlaying") == 0 { return }
+    keep_n(me, c"spPlaying", 0)
+    // Soloist can stop again before the song got back to its place.
+    let spot = if my(me, c"goOnAt").ok() { number(my(me, c"goOnAt")) } else { spotify_position(me) }
+    // The clock ran on while the Mac slept, maybe past the end.
+    let long = number(at(current(me), c"secs"))
+    if long > 0.0 && spot >= long { spot = 0.0 }
+    let still = dict()
+    put(still, c"position_ms", num((spot * 1000.0).to_i64()))
+    put(still, c"speed", num(0))
+    hold_position(me, still)
+    if is_spotify(current(me)) && my_n(me, c"spHere") == 1 { let _ = keep(me, c"goOnAt", mf(cls(c"NSNumber"), c"numberWithDouble:", spot)) }
 }
 /// Soloist is back and signed in: asks for the song again.
 fn go_on(me: Obj) needs { Rt } {
