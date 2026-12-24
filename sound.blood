@@ -137,6 +137,8 @@ fn go_on(me: Obj) needs { Rt } {
     if !my(me, c"goOnAt").ok() || !is_spotify(current(me)) { return }
     if my(me, c"goOnBy").ok() && number(my(me, c"goOnBy")) < Rt.now() {
         let _ = keep(me, c"goOnAt", nil())
+        // It may still say that the song starts.
+        status(me, k(c""))
         return
     }
     if my_n(me, c"follow") == 1 {
