@@ -69,6 +69,23 @@ pub fn next_offset(offset: i64, step: i64, total: i64) -> i64 {
     if next >= total || next >= 1000 { -1 } else { next }
 }
 
+/// How a request ended: with what was asked for, with a no, or with neither.
+@derive(Copy, Eq) pub enum Ended { Answered, Refused, Failed }
+
+/// `code` is 0 when no whole answer came. `readable` is whether the answer is of the kind that was asked for.
+pub fn how_it_ended(code: i64, readable: bool) -> Ended {
+    if code >= 200 && code < 300 && readable { return .Answered }
+    // These say something about the moment, not about what was asked for.
+    if code < 400 || code >= 500 || code == 401 || code == 408 || code == 429 { .Failed } else { .Refused }
+}
+
+/// Seconds to wait before asking again after this many failures in a row.
+pub fn pause_after(tries: i64) -> f64 {
+    let seconds: f64 = 10.0
+    for _ in 1..std.num.min(tries, 5) { seconds *= 2.0 }
+    std.num.min(seconds, 120.0)
+}
+
 /// Where the song at `at` ends up when the `n` songs from `start` go in front of the one at `before`.
 pub fn moved(at: i64, start: i64, n: i64, before: i64) -> i64 {
     if before >= start && before <= start + n { return at }

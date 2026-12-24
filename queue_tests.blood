@@ -69,6 +69,27 @@ test "search has no page past its thousandth result" {
     assert next_offset(990, 10, 5000) == -1
 }
 
+test "only an answer that can be read counts as one" {
+    assert how_it_ended(200, true) == Ended.Answered
+    assert how_it_ended(200, false) == Ended.Failed
+    assert how_it_ended(0, false) == Ended.Failed
+    assert how_it_ended(503, true) == Ended.Failed
+}
+
+test "a no is final, but not when it is about the moment" {
+    assert how_it_ended(403, true) == Ended.Refused
+    assert how_it_ended(404, false) == Ended.Refused
+    for code in [401i64, 408i64, 429i64] { assert how_it_ended(code, true) == Ended.Failed }
+}
+
+test "each failure waits longer than the last, up to two minutes" {
+    assert pause_after(1) == 10.0
+    assert pause_after(2) == 20.0
+    assert pause_after(4) == 80.0
+    assert pause_after(5) == 120.0
+    assert pause_after(5000) == 120.0
+}
+
 test "moving a song down shifts the ones it passes up" {
     // The second of five goes above the fifth: a b c d e becomes a c d b e.
     let after: Vec<i64> = []
