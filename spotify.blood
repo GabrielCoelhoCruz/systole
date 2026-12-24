@@ -394,12 +394,25 @@ fn token_place() -> Obj needs { Rt } {
     put(q, c"acct", k(c"refresh"))
     q
 }
-fn store_token(token: Obj) needs { Rt } {
-    let _ = Rt.keychain_delete(token_place())
-    if !token.ok() { return }
-    let q = token_place()
-    put(q, c"v_Data", mi(token, c"dataUsingEncoding:", 4))
-    let _ = Rt.keychain_add(q, 0)
+/// Keeps the sign-in for the next launch, or forgets it when there is none.
+fn store_token(me: Obj, token: Obj) needs { Rt } {
+    let answer: i32 = 0
+    if token.ok() {
+        // The old one is changed in place, so stopping halfway never leaves nothing.
+        let fresh = dict()
+        put(fresh, c"v_Data", mi(token, c"dataUsingEncoding:", 4))
+        answer = Rt.keychain_update(token_place(), fresh)
+        // -25300 says there was none to change.
+        if answer == -25300 {
+            let _ = mo(fresh, c"addEntriesFromDictionary:", token_place())
+            answer = Rt.keychain_add(fresh, 0)
+        }
+    } else { let _ = Rt.keychain_delete(token_place()) }
+    let unsaved: i64 = if answer == 0 { 0 } else { 1 }
+    if unsaved != my_n(me, c"unsaved") {
+        keep_n(me, c"unsaved", unsaved)
+        status(me, k(c""))
+    }
 }
 fn stored_token() -> Obj needs { Rt } {
     let q = token_place()
@@ -505,7 +518,7 @@ fn tick_login(me: Obj) needs { Rt } {
         if same(m(item(asks, i), c"name"), k(c"state")) { state = m(item(asks, i), c"value") }
     }
     let ours = right && same(state, my(me, c"loginState"))
-    let page = if ours && code.ok() { k(c"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n<title>Systole</title><body style='font:20px system-ui;padding:3em'>Systole is connected. You can close this tab.") } else { k(c"HTTP/1.1 400 Bad Request\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\nSystole was not connected.") }
+    let page = if ours && code.ok() { k(c"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n<title>Systole</title><body style='font:20px system-ui;padding:3em'>Spotify said yes. Go back to Systole to see it finish signing in. You can close this tab.") } else { k(c"HTTP/1.1 400 Bad Request\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\nSystole was not connected.") }
     let reply = mi(page, c"dataUsingEncoding:", 4)
     let _ = Rt.sendto(fd, m(reply, c"bytes").raw, gi(reply, c"length").to_u64(), 0)
     if !ours { return }
@@ -536,7 +549,7 @@ fn token_arrived(me: Obj, json: Obj) needs { Rt } {
     if !text_of(token) {
         let _ = keep(me, c"later", list())
         if same(at(json, c"error"), k(c"invalid_grant")) {
-            store_token(nil())
+            store_token(me, nil())
             let _ = keep(me, c"refresh", nil())
             status(me, k(c"Spotify signed Systole out. Choose Connect Spotify to sign in again."))
         } else { status(me, k(c"Spotify didn't answer the sign-in.")) }
@@ -553,7 +566,7 @@ fn token_arrived(me: Obj, json: Obj) needs { Rt } {
         // Signing in again also counts: it may have allowed more than before.
         let first = !my(me, c"refresh").ok() || my_n(me, c"signing") == 1
         keep_n(me, c"signing", 0)
-        store_token(at(json, c"refresh_token"))
+        store_token(me, at(json, c"refresh_token"))
         let _ = keep(me, c"refresh", at(json, c"refresh_token"))
         if first {
             status(me, k(c""))
@@ -802,7 +815,7 @@ fn connect_dialog(me: Obj) needs { Rt } {
     let changed = !same(typed_client, saved(c"spotifyClient"))
     if gi(typed_client, c"length") > 0 && (changed || !my(me, c"refresh").ok()) {
         save(c"spotifyClient", typed_client)
-        store_token(nil())
+        store_token(me, nil())
         let _ = keep(me, c"refresh", nil())
         let _ = keep(me, c"token", nil())
         sign_in(me)
