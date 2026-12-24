@@ -225,6 +225,7 @@ fn soloist_says(me: Obj, json: Obj) needs { Rt } {
     if same(kind, k(c"playback_state")) || same(kind, k(c"playback_changed")) {
         let state = at(json, c"status")
         let idle = same(state, k(c"idle"))
+        keep_n(me, c"spIdle", if idle { 1 } else { 0 })
         keep_n(me, c"spPlaying", if same(state, k(c"playing")) || same(state, k(c"buffering")) { 1 } else { 0 })
         hold_position(me, at(json, c"position"))
         spotify_item(me, at(json, c"item"))

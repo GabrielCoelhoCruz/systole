@@ -442,17 +442,28 @@ fn copy_link(me: Obj, row: Obj) needs { Rt } {
     let _ = moo(board, c"setString:forType:", join(join(join(k(c"https://open.spotify.com/"), item(parts, 1)), k(c"/")), item(parts, 2)), k(c"public.utf8-plain-text"))
     say_briefly(me, k(c"Link copied."))
 }
+/// Another app's queue is playing, so the songs go in that one. Spotify plays them in the order they are added,
+/// before the rest of its list, and takes only its own songs.
+fn queue_there(me: Obj, songs: Obj) needs { Rt } {
+    if my_n(me, c"linked") == 0 || !my(me, c"wire").ok() {
+        say_briefly(me, k(c"Spotify's player isn't ready yet. Try again in a moment."))
+        return
+    }
+    let fit = list()
+    for i in 0..count(songs) { if Rt.get_bo(at(item(songs, i), c"id"), Rt.sel(c"hasPrefix:"), k(c"spotify:track:")) { let _ = mo(fit, c"addObject:", item(songs, i)) } }
+    for i in 0..count(fit) { tell(me, c"add_to_queue", c"uri", at(item(fit, i), c"id")) }
+    let added = join(k(c"Added to Spotify's queue: "), name_of(fit))
+    say_briefly(me, if count(fit) == 0 { k(c"Only songs from Spotify can go in Spotify's queue.") } else if count(fit) < count(songs) { join(added, k(c". It takes only songs from Spotify.")) } else { added })
+}
 fn queue_last(me: Obj, songs: Obj) needs { Rt } {
     if count(songs) == 0 { return }
     if my_n(me, c"follow") == 1 {
-        // Another app's queue is playing, so the songs go at the end of that one.
-        let uris = uris_of(songs)
-        for i in 0..count(uris) { tell(me, c"add_to_queue", c"uri", item(uris, i)) }
-    } else {
-        let _ = mo(my(me, c"queue"), c"addObjectsFromArray:", songs)
-        save(c"queue", my(me, c"queue"))
-        reload(me)
+        queue_there(me, songs)
+        return
     }
+    let _ = mo(my(me, c"queue"), c"addObjectsFromArray:", songs)
+    save(c"queue", my(me, c"queue"))
+    reload(me)
     say_briefly(me, join(k(c"Added to the queue: "), name_of(songs)))
 }
 
