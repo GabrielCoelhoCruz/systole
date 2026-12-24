@@ -58,18 +58,61 @@ pub fn on_picked(this: Obj, cmd: Sel, note: Obj) needs { Rt } {
     if is_table(this, table, c"tableLarge") { head_line(this) }
 }
 
+/// The ids of these songs, for asking many times which are among them.
+fn ids_of(songs: Obj) -> Obj needs { Rt } {
+    let out = m(cls(c"NSMutableSet"), c"set")
+    for i in 0..count(songs) {
+        let id = at(item(songs, i), c"id")
+        if id.ok() { let _ = mo(out, c"addObject:", id) }
+    }
+    out
+}
+fn has(ids: Obj, song: Obj) -> bool needs { Rt } {
+    let id = at(song, c"id")
+    id.ok() && Rt.get_bo(ids, Rt.sel(c"containsObject:"), id)
+}
+/// Puts these songs in Favourites, or takes them out, and says how many that changed. New ones go on top, the last one first.
+fn turn_favourites(liked: Obj, songs: Obj, on: bool) -> i64 needs { Rt } {
+    let before = count(liked)
+    if on {
+        let known = ids_of(liked)
+        for i in 0..count(songs) {
+            let song = item(songs, i)
+            if at(song, c"id").ok() && !has(known, song) {
+                let _ = Rt.send_oi(liked, Rt.sel(c"insertObject:atIndex:"), song, 0)
+                let _ = mo(known, c"addObject:", at(song, c"id"))
+            }
+        }
+    } else {
+        let gone = ids_of(songs)
+        let left = list()
+        for i in 0..before { if !has(gone, item(liked, i)) { let _ = mo(left, c"addObject:", item(liked, i)) } }
+        // The page may be showing this very list, so it stays the same one.
+        let _ = mo(liked, c"setArray:", left)
+    }
+    (count(liked) - before).abs()
+}
 fn like_all(me: Obj, songs: Obj) needs { Rt } {
     if count(songs) == 1 {
         like(me, item(songs, 0))
         return
     }
+    let favourites = ids_of(my(me, c"liked"))
+    let saved_there = my(me, c"savedIds")
     let on = false
-    for i in 0..count(songs) { if !is_liked(me, item(songs, i)) { on = true } }
-    let change_these = list()
     for i in 0..count(songs) {
         let song = item(songs, i)
-        if is_liked(me, song) != on { if is_spotify(song) && place(my(me, c"liked"), at(song, c"id")) < 0 { let _ = mo(change_these, c"addObject:", at(song, c"id")) } else { like(me, song) } }
+        if !has(favourites, song) && !mo(saved_there, c"objectForKey:", at(song, c"id")).ok() { on = true }
     }
+    let change_these = list()
+    let change_here = list()
+    for i in 0..count(songs) {
+        let song = item(songs, i)
+        if is_spotify(song) && !has(favourites, song) {
+            if mo(saved_there, c"objectForKey:", at(song, c"id")).ok() != on { let _ = mo(change_these, c"addObject:", at(song, c"id")) }
+        } else { let _ = mo(change_here, c"addObject:", song) }
+    }
+    if turn_favourites(my(me, c"liked"), change_here, on) > 0 { keep_favourites(me) }
     // Spotify takes 40 at a time.
     let from: i64 = 0
     while from < count(change_these) {
