@@ -89,3 +89,7 @@ pub fn side_by_side(spots: Vec<i64>) -> bool {
 /// How often Soloist has stopped in a row, now that it did again `apart` seconds after the last time.
 /// One that stops less than a minute later belongs to the same trouble.
 pub fn stops_in_a_row(before: i64, apart: f64) -> i64 { if apart < 60.0 { before + 1 } else { 1 } }
+
+/// Whether a question got no real answer, so asking it later can help: the connection broke, or the server
+/// is in trouble. A refusal is an answer.
+pub fn unanswered(code: i64, broken: bool) -> bool { broken || code == 0 || code == 408 || code >= 500 }

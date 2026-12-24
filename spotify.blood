@@ -672,6 +672,60 @@ fn tick_again(me: Obj) needs { Rt } {
     api(me, at(first, c"path"), at(first, c"what"))
 }
 
+// ---- What the window opens with: the sidebar, likes and Home. No answer means asking again later.
+
+/// Seconds between one round of asking and the next.
+const PAUSE: f64 = 15.0
+
+/// Puts a question aside for the next round, unless nobody needs it any more. False when it isn't one the window opens with.
+fn miss(me: Obj, what: Obj, path: Obj) -> bool needs { Rt } {
+    let rail = Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"rail "))
+    if !rail && !same(what, k(c"saved")) && !same(what, k(c"me")) && !Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"home ")) { return false }
+    // A newer reload of the sidebar took over from this one.
+    if rail && !same(what, my(me, c"wantRail")) { return true }
+    if !my(me, c"missed").ok() { let _ = keep(me, c"missed", dict()) }
+    let missed = my(me, c"missed")
+    if gi(missed, c"count") == 0 { let _ = keep(me, c"missedAt", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.now())) }
+    let d = dict()
+    put(d, c"what", what)
+    put(d, c"path", path)
+    // The sidebar starts over as a whole, so one entry is enough whichever page it was.
+    let _ = moo(missed, c"setObject:forKey:", d, if rail { k(c"rail") } else { join(join(what, k(c" ")), path) })
+    true
+}
+/// The token didn't come, so what waited for it is put aside too. True when there is nothing to tell:
+/// only Systole's own asking again was waiting.
+fn miss_waiting(me: Obj) -> bool needs { Rt } {
+    let later = my(me, c"later")
+    let others = list()
+    for i in 0..count(later) {
+        let one = item(later, i)
+        if !miss(me, at(one, c"what"), at(one, c"path")) { let _ = mo(others, c"addObject:", one) }
+    }
+    let quiet = my_n(me, c"quietly") == 1 && count(others) == 0
+    let _ = keep(me, c"later", others)
+    if quiet { keep_n(me, c"tokenAsked", 0) }
+    quiet
+}
+/// A fresh start of the sidebar, the likes or Home makes older questions about it pointless.
+fn forget_missed(me: Obj, start: std.ffi.CStr) needs { Rt } {
+    let names = m(my(me, c"missed"), c"allKeys")
+    for i in 0..count(names) {
+        if Rt.get_bo(item(names, i), Rt.sel(c"hasPrefix:"), k(start)) { let _ = mo(my(me, c"missed"), c"removeObjectForKey:", item(names, i)) }
+    }
+}
+fn tick_missed(me: Obj) needs { Rt } {
+    let all = m(my(me, c"missed"), c"allValues")
+    if count(all) == 0 || Rt.now() - number(my(me, c"missedAt")) < PAUSE { return }
+    // Each leaves the list while it is asked, so a slow network never has the same question twice.
+    let _ = keep(me, c"missed", dict())
+    for i in 0..count(all) {
+        let what = at(item(all, i), c"what")
+        if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"rail ")) { load_rail(me) } else { api(me, at(item(all, i), c"path"), what) }
+    }
+    keep_n(me, c"quietly", my_n(me, c"tokenAsked"))
+}
+
 /// Songs out of a search, the likes or a playlist; each has its song one level deeper.
 fn spotify_tracks(rows: Obj, first: i64 = 0) -> Obj needs { Rt } {
     let out = list()
@@ -774,6 +828,7 @@ fn spotify_page(me: Obj, what: Obj, json: Obj) needs { Rt } {
 fn load_rail(me: Obj) needs { Rt } {
     // The old list stays on screen until the new one is whole.
     let _ = keep(me, c"railNew", list())
+    forget_missed(me, c"rail")
     if !my(me, c"rowsLists").ok() { let _ = keep(me, c"rowsLists", my(me, c"railNew")) }
     // Two reloads can be under way at once. Only the newest one's answers count, whichever come first.
     let n = my_n(me, c"asked") + 1
