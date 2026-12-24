@@ -329,6 +329,8 @@ fn start(me: Obj) needs { Rt } {
     if !track.ok() { return }
     save(c"queue", my(me, c"queue"))
     save(c"index", num(my_n(me, c"index")))
+    // A song picked while Soloist is away starts at its beginning, not where the last one was.
+    if my(me, c"goOnAt").ok() { let _ = keep(me, c"goOnAt", if is_spotify(track) { num(0) } else { nil() }) }
     if is_spotify(track) {
         play_spotify(me, track)
         show_track(me)

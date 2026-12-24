@@ -85,3 +85,7 @@ pub fn side_by_side(spots: Vec<i64>) -> bool {
     for i in 1..spots.len() { if spots[i] != spots[i - 1] + 1 { return false } }
     true
 }
+
+/// How often Soloist has stopped in a row, now that it did again `apart` seconds after the last time.
+/// One that stops less than a minute later belongs to the same trouble.
+pub fn stops_in_a_row(before: i64, apart: f64) -> i64 { if apart < 60.0 { before + 1 } else { 1 } }
