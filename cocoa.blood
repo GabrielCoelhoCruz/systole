@@ -93,6 +93,7 @@ pub extern service Rt {
     fn close(fd: i32) -> i32 = "close"
     @c_symbol("systole_hear") fn hear_cb() -> std.ffi.CFn<fn(Obj, Obj, Obj) -> ()>
     @c_symbol("systole_sent") fn sent_cb() -> std.ffi.CFn<fn(Obj, Obj) -> ()>
+    @c_symbol("systole_queued") fn queued_cb() -> std.ffi.CFn<fn(Obj, Obj) -> ()>
     fn method_keys(c: Obj, s: Sel, f: std.ffi.CFn<fn(Obj, Sel, Obj, Obj, Sel) -> bool>, types: std.ffi.CStr) -> bool = "class_addMethod"
     fn method_writer(c: Obj, s: Sel, f: std.ffi.CFn<fn(Obj, Sel, Obj, i64) -> Obj>, types: std.ffi.CStr) -> bool = "class_addMethod"
     fn method_hover(c: Obj, s: Sel, f: std.ffi.CFn<fn(Obj, Sel, Obj, Obj, i64, u64) -> u64>, types: std.ffi.CStr) -> bool = "class_addMethod"

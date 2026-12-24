@@ -118,14 +118,30 @@ fn hold_song(me: Obj) needs { Rt } {
     put(still, c"position_ms", num((spot * 1000.0).to_i64()))
     put(still, c"speed", num(0))
     hold_position(me, still)
-    if is_spotify(current(me)) && my_n(me, c"spHere") == 1 { let _ = keep(me, c"goOnAt", mf(cls(c"NSNumber"), c"numberWithDouble:", spot)) }
+    // A song just asked for plays here once it starts, even if another device made the sound until now.
+    if is_spotify(current(me)) && (my_n(me, c"spHere") == 1 || my_n(me, c"spAsked") == 1) {
+        let _ = keep(me, c"goOnAt", mf(cls(c"NSNumber"), c"numberWithDouble:", spot))
+        let _ = keep(me, c"goOnBy", nil())
+    }
 }
+/// Whether Soloist was signed in until a moment ago and is on its way back.
+fn coming_back(me: Obj) -> bool needs { Rt } {
+    // Its connection can end before the timer sees that it stopped.
+    if my_n(me, c"linked") == 1 { return !my(me, c"wire").ok() }
+    my(me, c"soloist").ok() && my(me, c"lostAt").ok() && Rt.now() - number(my(me, c"lostAt")) < 60.0
+}
+/// Lets the song that waits go on within a minute, so it doesn't start by itself much later.
+fn wait_a_minute(me: Obj) needs { Rt } { let _ = keep(me, c"goOnBy", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.now() + 60.0)) }
 /// Soloist is back and signed in: asks for the song again.
 fn go_on(me: Obj) needs { Rt } {
     if !my(me, c"goOnAt").ok() || !is_spotify(current(me)) { return }
-    if my_n(me, c"follow") == 1 {
-        // Its list was another app's, which only Spotify can pick up again.
+    if my(me, c"goOnBy").ok() && number(my(me, c"goOnBy")) < Rt.now() {
         let _ = keep(me, c"goOnAt", nil())
+        return
+    }
+    if my_n(me, c"follow") == 1 {
+        // Its list was another app's, which only Spotify can pick up again. Soloist can stop again before it does.
+        wait_a_minute(me)
         say(me, c"play")
     } else { play_spotify(me, current(me)) }
 }
@@ -134,5 +150,6 @@ fn go_there(me: Obj) needs { Rt } {
     let spot = my(me, c"goOnAt")
     if !spot.ok() || my_n(me, c"spPlaying") == 0 || my_n(me, c"spAsked") == 1 { return }
     let _ = keep(me, c"goOnAt", nil())
-    seek(me, number(spot))
+    // Another app's list goes on where Spotify left it.
+    if my_n(me, c"follow") == 0 { seek(me, number(spot)) }
 }

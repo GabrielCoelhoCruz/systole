@@ -522,7 +522,7 @@ fn queue_there(me: Obj, songs: Obj) needs { Rt } {
     }
     let fit = list()
     for i in 0..count(songs) { if Rt.get_bo(at(item(songs, i), c"id"), Rt.sel(c"hasPrefix:"), k(c"spotify:track:")) { let _ = mo(fit, c"addObject:", item(songs, i)) } }
-    for i in 0..count(fit) { tell(me, c"add_to_queue", c"uri", at(item(fit, i), c"id")) }
+    for i in 0..count(fit) { tell_then(me, c"add_to_queue", c"uri", at(item(fit, i), c"id"), my(me, c"queued")) }
     let added = join(k(c"Added to Spotify's queue: "), name_of(fit))
     say_briefly(me, if count(fit) == 0 { k(c"Only songs from Spotify can go in Spotify's queue.") } else if count(fit) < count(songs) { join(added, k(c". It takes only songs from Spotify.")) } else { added })
 }

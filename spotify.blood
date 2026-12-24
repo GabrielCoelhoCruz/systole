@@ -103,6 +103,7 @@ fn stop_soloist(me: Obj) needs { Rt } {
     // Forgotten first: the timer goes on during the wait, and would take this for a failure.
     let _ = keep(me, c"soloist", nil())
     let _ = keep(me, c"wire", nil())
+    if my_n(me, c"linked") == 1 { let _ = keep(me, c"lostAt", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.now())) }
     keep_n(me, c"linked", 0)
     hold_song(me)
     if task.ok() && gb(task, c"isRunning") {
@@ -141,7 +142,7 @@ fn loudness() -> f64 needs { Rt } {
 // ---- Soloist: talking to it.
 
 /// A block with no captured state, laid out as the Objective-C runtime expects one.
-/// The app makes three, once, and never frees them.
+/// The app makes each one once, and never frees them.
 fn make_block(call: u64) -> Obj needs { Rt } {
     let about = Rt.calloc(1, 16)
     poke(about + 8, 32, 8)
@@ -160,6 +161,12 @@ fn listen(me: Obj) needs { Rt } { let _ = mo(my(me, c"wire"), c"receiveMessageWi
 @c_fn("systole_sent")
 pub fn on_sent(block: Obj, problem: Obj) {}
 
+/// The same for a song meant for another app's queue, which was already said to be added.
+@c_fn("systole_queued")
+pub fn on_queued(block: Obj, problem: Obj) needs { Rt } {
+    if problem.ok() { say_briefly(app_delegate(), k(c"Couldn't add to Spotify's queue. Try again in a moment.")) }
+}
+
 @c_fn("systole_hear")
 pub fn on_hear(block: Obj, message: Obj, problem: Obj) needs { Rt } {
     let me = app_delegate()
@@ -175,7 +182,9 @@ pub fn on_hear(block: Obj, message: Obj, problem: Obj) needs { Rt } {
     if my(me, c"wire").ok() { listen(me) }
 }
 
-fn tell(me: Obj, what: std.ffi.CStr, field: std.ffi.CStr, v: Obj) needs { Rt } {
+fn tell(me: Obj, what: std.ffi.CStr, field: std.ffi.CStr, v: Obj) needs { Rt } { tell_then(me, what, field, v, my(me, c"sent")) }
+/// `after` is the block that hears whether the message left.
+fn tell_then(me: Obj, what: std.ffi.CStr, field: std.ffi.CStr, v: Obj, after: Obj) needs { Rt } {
     if !my(me, c"wire").ok() { return }
     let d = dict()
     put(d, c"type", k(c"command"))
@@ -184,7 +193,7 @@ fn tell(me: Obj, what: std.ffi.CStr, field: std.ffi.CStr, v: Obj) needs { Rt } {
     let bytes = Rt.send_oio(cls(c"NSJSONSerialization"), Rt.sel(c"dataWithJSONObject:options:error:"), d, 0, nil())
     let words = m(Rt.send_oi(m(cls(c"NSString"), c"alloc"), Rt.sel(c"initWithData:encoding:"), bytes, 4), c"autorelease")
     let message = m(mo(m(cls(c"NSURLSessionWebSocketMessage"), c"alloc"), c"initWithString:", words), c"autorelease")
-    let _ = moo(my(me, c"wire"), c"sendMessage:completionHandler:", message, my(me, c"sent"))
+    let _ = moo(my(me, c"wire"), c"sendMessage:completionHandler:", message, after)
 }
 fn say(me: Obj, what: std.ffi.CStr) needs { Rt } { tell(me, what, c"", nil()) }
 fn flag(on: bool) -> Obj needs { Rt } { mb(cls(c"NSNumber"), c"numberWithBool:", on) }
@@ -940,6 +949,7 @@ fn start_spotify(me: Obj) needs { Rt } {
     let _ = keep(me, c"later", list())
     Rt.associate(me, Rt.sel(c"hear"), make_block(Rt.hear_cb().raw()), 0)
     Rt.associate(me, Rt.sel(c"sent"), make_block(Rt.sent_cb().raw()), 0)
+    Rt.associate(me, Rt.sel(c"queued"), make_block(Rt.queued_cb().raw()), 0)
     if text_of(saved(c"spotifyClient")) { let _ = keep(me, c"refresh", stored_token()) }
     // Soloist builds stop working after 90 days, so an old one is replaced early.
     let old = saved(c"soloistAge").ok() && Rt.now() - number(saved(c"soloistAge")) > 5184000.0
