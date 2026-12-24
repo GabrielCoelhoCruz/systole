@@ -576,6 +576,12 @@ fn api(me: Obj, path: Obj, what: Obj) needs { Rt } { ask_spotify(me, k(c"GET"), 
 
 fn ask_spotify(me: Obj, how: Obj, path: Obj, body: Obj, what: Obj) needs { Rt } {
     if is_demo() || !my(me, c"refresh").ok() { return }
+    // Songs, covers and lyrics from elsewhere are asked for again too, and the token is for Spotify only.
+    let api_home = site(c"spotifyApi", c"https://api.spotify.com/v1")
+    if !Rt.get_bo(path, Rt.sel(c"hasPrefix:"), k(c"/")) && !Rt.get_bo(path, Rt.sel(c"hasPrefix:"), join(api_home, k(c"/"))) {
+        fetch(me, path, what)
+        return
+    }
     if !my(me, c"token").ok() || number(my(me, c"tokenEnds")) < Rt.now() {
         let d = dict()
         put(d, c"path", path)
