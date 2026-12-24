@@ -272,11 +272,16 @@ fn fit_shelf(me: Obj, s: Obj) needs { Rt } {
     // Nothing more to show, nothing to press.
     let _ = mb(my(s, c"all"), c"setHidden:", count(my(s, c"rows")) <= cards_across(me) && !my(s, c"next").ok())
     hang_shelf(me, s)
+    keep_n(me, c"moved", 1)
 }
 /// A scroller that the Mac always shows takes its room after the window opens.
 fn tick_shelves(me: Obj) needs { Rt } {
     if my_n(me, c"fitted") != shelf_width(me).to_i64() { fit_shelves(me) }
-    hang_near(me)
+    // Where a shelf ends up is known only once the page has been laid out.
+    if my_n(me, c"moved") == 1 {
+        keep_n(me, c"moved", 0)
+        hang_near(me)
+    }
 }
 @c_fn("systole_scrolled")
 pub fn on_scrolled(this: Obj, cmd: Sel, note: Obj) needs { Rt } { hang_near(this) }
