@@ -9,26 +9,43 @@ fn change(me: Obj, how: std.ffi.CStr, path: Obj, body: Obj, what: Obj) needs { R
         say_briefly(me, k(c"Choose Connect Spotify first."))
         return
     }
+    keep_n(me, c"changesMade", my_n(me, c"changesMade") + 1)
+    keep_n(me, c"changesOut", my_n(me, c"changesOut") + 1)
     ask_spotify(me, k(how), path, body, join(k(c"did "), what))
 }
+/// Ends a request that never left this Mac. True when it was a change, which has to be taken back on screen.
+fn never_sent(me: Obj, what: Obj) -> bool needs { Rt } {
+    if !Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"did ")) { return false }
+    did(me, what, nil(), -1)
+    true
+}
 
+/// `code` is Spotify's: 0 when its answer was lost, -1 when the change was never sent.
 fn did(me: Obj, what: Obj, json: Obj, code: i64) needs { Rt } {
     let kind = item(mo(what, c"componentsSeparatedByString:", k(c" ")), 1)
+    keep_n(me, c"changesOut", my_n(me, c"changesOut") - 1)
     let good = code >= 200 && code < 300
     if !good {
+        let about = item(mo(what, c"componentsSeparatedByString:", k(c" ")), 2)
+        let page = same(kind, k(c"keep")) && same(about, page_uri(me))
+        // The heart, or Save, was turned before the answer came, so it turns back.
+        if same(kind, k(c"like")) { flip_saved(me, about) }
+        if page && !gb(my(me, c"keepPage"), c"isHidden") { show_kept(me, my_n(me, c"kept") == 0) }
+        // Spotify may have made the change and only its answer was lost.
+        if code >= 0 && (page || same(kind, k(c"like"))) { doubt(me, about) }
+        if my_n(me, c"section") == 7 && (same(kind, k(c"take")) || same(kind, k(c"order"))) { show_section(me, 7) }
         let why = at(at(json, c"error"), c"message")
         say_briefly(me, if my_n(me, c"narrow") == 1 { k(c"Spotify needs your OK first: open Home and choose Allow.") } else { join(k(c"Spotify didn't do that: "), if text_of(why) { why } else { k(c"no answer.") }) })
-        // The heart was turned before the answer came, so it turns back.
-        if same(kind, k(c"like")) { flip_saved(me, item(mo(what, c"componentsSeparatedByString:", k(c" ")), 2)) }
-        if same(kind, k(c"take")) || same(kind, k(c"order")) { show_section(me, my_n(me, c"section")) }
+        settle_doubts(me)
         return
     }
+    settle_doubts(me)
     if same(kind, k(c"made")) {
         let song = item(mo(what, c"componentsSeparatedByString:", k(c" ")), 2)
         if text_of(song) && gi(song, c"length") > 0 { add_to_list(me, at(json, c"id"), mo(song, c"componentsSeparatedByString:", k(c",")), at(json, c"name")) }
         load_rail(me)
     }
-    if same(kind, k(c"lists")) { load_rail(me) }
+    if same(kind, k(c"lists")) || same(kind, k(c"keep")) { load_rail(me) }
     if same(kind, k(c"edit")) || same(kind, k(c"cover")) {
         let id = item(mo(what, c"componentsSeparatedByString:", k(c" ")), 2)
         say_briefly(me, if same(kind, k(c"edit")) { k(c"Playlist saved.") } else { k(c"New cover saved. Spotify can take a minute to show it.") })
@@ -86,10 +103,52 @@ fn check_saved(me: Obj, uri: Obj) needs { Rt } {
         api(me, join(k(c"/me/library/contains?uris="), escaped(uri)), join(k(c"has "), uri))
     }
 }
-fn has_arrived(me: Obj, uri: Obj, json: Obj) needs { Rt } {
-    if !is_a(json, c"NSArray") || !is_a(item(json, 0), c"NSNumber") { return }
-    let on = gb(item(json, 0), c"boolValue")
-    if same(uri, page_uri(me)) { show_kept(me, on) } else if on && !mo(my(me, c"savedIds"), c"objectForKey:", uri).ok() { flip_saved(me, uri) }
+/// `what` is the uris asked about and, after a change that failed, how many changes there were by then.
+fn has_arrived(me: Obj, what: Obj, json: Obj) needs { Rt } {
+    let uris = item(mo(what, c"componentsSeparatedByString:", k(c" ")), 0)
+    let then = item(mo(what, c"componentsSeparatedByString:", k(c" ")), 1)
+    if then.ok() && gi(then, c"integerValue") != my_n(me, c"changesMade") {
+        // Something changed since the question, so this answer may be old.
+        doubt(me, uris)
+        settle_doubts(me)
+        return
+    }
+    let all = mo(uris, c"componentsSeparatedByString:", k(c","))
+    if !is_a(json, c"NSArray") || count(json) != count(all) { return }
+    let turned = false
+    for i in 0..count(all) {
+        let uri = item(all, i)
+        let on = number(item(json, i)) > 0.0
+        if same(uri, page_uri(me)) {
+            if then.ok() && on != (my_n(me, c"kept") == 1) {
+                turned = true
+                load_rail(me)
+            }
+            show_kept(me, on)
+        } else if on != mo(my(me, c"savedIds"), c"objectForKey:", uri).ok() && (on || then.ok()) {
+            flip_saved(me, uri)
+            turned = true
+        }
+    }
+    if then.ok() && turned { say_briefly(me, k(c"Spotify did make that change after all.")) }
+}
+/// Remembers songs or a page that Spotify may or may not have changed.
+fn doubt(me: Obj, uris: Obj) needs { Rt } {
+    if !my(me, c"doubts").ok() { let _ = keep(me, c"doubts", list()) }
+    let _ = mo(my(me, c"doubts"), c"addObjectsFromArray:", mo(uris, c"componentsSeparatedByString:", k(c",")))
+}
+/// Asks Spotify what it has, once no change is under way that could make the answer old.
+fn settle_doubts(me: Obj) needs { Rt } {
+    let all = my(me, c"doubts")
+    if count(all) == 0 || my_n(me, c"changesOut") > 0 { return }
+    let _ = keep(me, c"doubts", list())
+    // Spotify takes 40 at a time.
+    let from: i64 = 0
+    while from < count(all) {
+        let uris = mo(some_of(all, from, 40), c"componentsJoinedByString:", k(c","))
+        api(me, join(k(c"/me/library/contains?uris="), escaped(uris)), join(join(join(k(c"has "), uris), k(c" ")), m(num(my_n(me, c"changesMade")), c"stringValue")))
+        from += 40
+    }
 }
 
 // ---- Keeping a page: an album, an artist, a podcast or someone's playlist.
@@ -113,7 +172,8 @@ fn ask_kept(me: Obj) needs { Rt } {
 }
 fn keep_page(me: Obj) needs { Rt } {
     let on = my_n(me, c"kept") == 0
-    change(me, if on { c"PUT" } else { c"DELETE" }, library_path(page_uri(me)), nil(), k(c"lists"))
+    change(me, if on { c"PUT" } else { c"DELETE" }, library_path(page_uri(me)), nil(), join(k(c"keep "), page_uri(me)))
+    if !my(me, c"refresh").ok() { return }
     show_kept(me, on)
     let _ = keep(me, c"homeAt", nil())
 }
