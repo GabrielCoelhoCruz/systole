@@ -20,18 +20,25 @@ The whole player again, one click away in the menu bar.
 
 | | Systole | Spotify 1.3.14 |
 |---|---|---|
-| Memory, signed in, Home open | **114 MB** | 951 MB |
-| On disk | **26 MB** (0.7 MB app + 25 MB Soloist) | 449 MB |
+| Memory, signed in, Home just opened | **about 128 MB** | 951 MB |
+| Memory after 55 minutes of use | **165 MB** | not measured |
+| On disk | **26 MB** (0.8 MB app + 25 MB Soloist) | 449 MB |
 | Launch to first window, signed out | **524 ms** | 717 ms |
 | CPU, Home open, another device playing | **about 2%** | 35 to 45% |
 
-One M5 Pro Mac with other work running, macOS 27.2, 23 December 2026, windows of 1445 by 928. Memory is
-the footprint Activity Monitor shows, for the app and every process it started, a minute or two after
-launch; both apps were signed in to the same account and neither was making the sound. The Spotify
-memory and CPU were read earlier that evening than Systole's. Launch is the middle of seven runs,
-taken in turns. Spotify had an animated song video on screen, which is part of its CPU.
+Measured on one M5 Pro Mac with macOS 27.2 and other work running. Memory is the footprint that Activity Monitor
+shows, for the app and every process it started.
 
-After 20 minutes open, Systole was at 148 MB. We have no such reading for Spotify.
+- **Systole's memory and size** are from 24 December 2026. The 128 MB is 95 MB for the app, the middle of five launches
+  against a stand-in for Spotify, plus 33 MB for Soloist on a real account. The 165 MB is one real session.
+- **Spotify's numbers, launch and CPU** are from 23 December, with both apps on the same account and neither making the
+  sound. Launch is the middle of seven runs, taken in turns. Spotify had an animated song video on screen, which is
+  part of its CPU.
+- **Since then** Systole's app has grown by 9 MB. Launch and CPU show no measurable difference. The film still
+  shows the first version's 114 MB.
+
+Memory rises when you first open other pages, then levels off. In a test that changed pages every second, the app went
+from 86 MB to 108 MB in the first 4 rounds, and was at 110 MB after 24. [The runs](bench/2026-12-24.md) are in the repo.
 
 Spotify's app also does far more. [`bench/bench.swift`](bench/bench.swift) is the ruler, so you can
 check on your own Mac.
