@@ -51,6 +51,7 @@ check on your own Mac.
 - **Search past the first ten songs**, with podcast episodes too, and every album, single and compilation an artist has.
 - **Your speakers, your loudness.** Send the sound to any output on this Mac, and keep every Spotify song equally loud.
 - Paste a Spotify link in the search field to open it, playlists by Spotify included.
+- Click a song's name in the player to open its album, or an artist's name anywhere to open their page.
 - Space plays and pauses, Cmd-F searches, Cmd-J opens the menu bar player. Scroll over the menu bar icon for the volume.
 
 This is a young app, made in two days. Playing Spotify songs, going on from one to the next and past the end of the

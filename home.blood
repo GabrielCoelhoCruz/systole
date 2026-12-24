@@ -24,6 +24,8 @@ fn album_row(album: Obj) -> Obj needs { Rt } {
     put(t, c"title", at(album, c"name"))
     let who = at(item(at(album, c"artists"), 0), c"name")
     put(t, c"artist", if text_of(who) { who } else { k(c"Album") })
+    put(t, c"singerName", who)
+    put(t, c"singerId", at(item(at(album, c"artists"), 0), c"id"))
     put(t, c"art", small_art(at(album, c"images")))
     put(t, c"kind", at(album, c"album_type"))
     put(t, c"date", if text_of(at(album, c"release_date")) { at(album, c"release_date") } else { k(c"") })
@@ -301,6 +303,11 @@ fn card(me: Obj, s: Obj, row: Obj, i: i64) -> Obj needs { Rt } {
     let _ = keep(b, c"shelf", s)
     let _ = keep(b, c"n", num(i))
     fill(b, c)
+    if names_artist(me, row) {
+        let to = link_name(me, under, 57, c, std.num.min(part(mo(under, c"valueForKey:", k(c"intrinsicContentSize")), 0), side))
+        let _ = keep(to, c"track", row)
+        let _ = mo(to, c"setAccessibilityLabel:", join(k(c"Go to "), before_text(at(row, c"artist"), c" · Spotify")))
+    }
     let info = dict()
     put(info, c"card", mo(cls(c"NSValue"), c"valueWithNonretainedObject:", c))
     // Entering and leaving, while the window is in front, over the part that shows.
@@ -396,6 +403,103 @@ fn go_back(me: Obj) needs { Rt } {
         return
     }
     show_section(me, to)
+}
+
+// ---- Names that lead to a page: a song's to its album, an artist's to theirs, an episode's to its podcast.
+
+/// The id in "spotify:KIND:ID", or nil when it is about something else.
+fn id_in(uri: Obj, kind: std.ffi.CStr) -> Obj needs { Rt } {
+    let parts = if text_of(uri) { mo(uri, c"componentsSeparatedByString:", k(c":")) } else { nil() }
+    if count(parts) == 3 && same(item(parts, 1), k(kind)) { item(parts, 2) } else { nil() }
+}
+/// Whether a name leads anywhere. A song can come without its artist and album; Spotify is asked for them on the click.
+fn leads(me: Obj, track: Obj, artist: bool) -> bool needs { Rt } {
+    if at(track, c"showId").ok() || at(track, if artist { c"singerId" } else { c"albumId" }).ok() { return true }
+    my(me, c"refresh").ok() && (id_in(at(track, c"id"), c"track").ok() || id_in(at(track, c"id"), c"episode").ok())
+}
+/// Whether the words under a row's title are an artist to go to: not a year, not a podcast, not whose page this is.
+fn names_artist(me: Obj, row: Obj) -> bool needs { Rt } {
+    let id = at(row, c"singerId")
+    if my_n(me, c"section") == 9 && (same(id, my(me, c"openList")) || same(before_text(at(row, c"artist"), c" · Spotify"), my(me, c"openTitle"))) { return false }
+    if id.ok() { same(before_text(at(row, c"artist"), c" · Spotify"), at(row, c"singerName")) } else { id_in(at(row, c"id"), c"track").ok() && leads(me, row, true) }
+}
+fn visit(me: Obj, track: Obj, artist: bool) needs { Rt } {
+    let show = at(track, c"showId")
+    let id = if show.ok() { show } else { at(track, if artist { c"singerId" } else { c"albumId" }) }
+    if id.ok() {
+        let section: i64 = if show.ok() { 13 } else if artist { 9 } else { 8 }
+        open_window(me)
+        if my_n(me, c"section") == section && same(my(me, c"openList"), id) { return }
+        open_page(me, section, id, at(track, if show.ok() { c"showName" } else if artist { c"singerName" } else { c"albumName" }), if artist && !show.ok() { nil() } else { at(track, c"art") })
+        return
+    }
+    if !leads(me, track, artist) { return }
+    let song = id_in(at(track, c"id"), c"track")
+    let what = keep(me, c"whose", join(if artist { k(c"whose artist ") } else { k(c"whose album ") }, at(track, c"id")))
+    api(me, if song.ok() { join(k(c"/tracks/"), song) } else { join(k(c"/episodes/"), id_in(at(track, c"id"), c"episode")) }, what)
+}
+fn whose_arrived(me: Obj, what: Obj, json: Obj, code: i64) needs { Rt } {
+    // Only the last name that was clicked still matters.
+    if !same(what, my(me, c"whose")) { return }
+    let _ = keep(me, c"whose", nil())
+    let artist = Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"whose artist "))
+    let one = mo(cls(c"NSArray"), c"arrayWithObject:", if json.ok() { json } else { dict() })
+    let track = if at(json, c"show").ok() { item(episode_rows(one, nil()), 0) } else { item(spotify_tracks(one), 0) }
+    if at(track, c"showId").ok() || at(track, if artist { c"singerId" } else { c"albumId" }).ok() { visit(me, track, artist) } else { say_briefly(me, excuse(json, code)) }
+}
+
+/// An empty button over a name, with a line under the name while the pointer is on it. `wide` is for a label wider than its words.
+fn link_name(me: Obj, name: Obj, tag: i64, on: Obj, wide: f64) -> Obj needs { Rt } {
+    let b = words(me, c"", tag)
+    let line = m(new(c"NSView"), c"autorelease")
+    paint(line, foam(), 0.0)
+    let _ = mb(line, c"setHidden:", true)
+    for v in [line, b] {
+        let _ = mo(on, c"addSubview:", v)
+        let _ = mb(v, c"setTranslatesAutoresizingMaskIntoConstraints:", false)
+        for edge in [c"leadingAnchor", c"bottomAnchor"] { let _ = mb(mo(m(v, edge), c"constraintEqualToAnchor:", m(name, edge)), c"setActive:", true) }
+        if wide > 0.0 { size(v, c"widthAnchor", wide) } else { let _ = mb(mo(m(v, c"trailingAnchor"), c"constraintEqualToAnchor:", m(name, c"trailingAnchor")), c"setActive:", true) }
+        // The name decides how wide this is, never the other way round.
+        for axis in [0i64, 1i64] {
+            let _ = Rt.send_pri(v, Rt.sel(c"setContentHuggingPriority:forOrientation:"), 1.0, axis)
+            let _ = Rt.send_pri(v, Rt.sel(c"setContentCompressionResistancePriority:forOrientation:"), 1.0, axis)
+        }
+    }
+    size(line, c"heightAnchor", 1.0)
+    let _ = mb(mo(m(b, c"topAnchor"), c"constraintEqualToAnchor:", m(name, c"topAnchor")), c"setActive:", true)
+    let _ = keep(b, c"line", line)
+    let info = dict()
+    put(info, c"name", mo(cls(c"NSValue"), c"valueWithNonretainedObject:", b))
+    let area = Rt.send_area(m(cls(c"NSTrackingArea"), c"alloc"), Rt.sel(c"initWithRect:options:owner:userInfo:"), 0.0, 0.0, 0.0, 0.0, 545, me, info)
+    let _ = mo(b, c"addTrackingArea:", m(area, c"autorelease"))
+    b
+}
+/// Draws the line under one name, and takes away the last one's.
+fn underline(me: Obj, line: Obj) needs { Rt } {
+    let old = my(me, c"underlined")
+    if old.raw == line.raw { return }
+    let _ = mb(old, c"setHidden:", true)
+    let _ = mb(line, c"setHidden:", false)
+    let _ = keep(me, c"underlined", line)
+    let _ = m(m(cls(c"NSCursor"), if line.ok() { c"pointingHandCursor" } else { c"arrowCursor" }), c"set")
+}
+/// True when the event was about a name with a button over it.
+fn light_name(me: Obj, event: Obj) -> bool needs { Rt } {
+    let kind = gi(event, c"type")
+    if kind != 8 && kind != 9 { return false }
+    let b = m(at(m(m(event, c"trackingArea"), c"userInfo"), c"name"), c"nonretainedObjectValue")
+    if !b.ok() { return false }
+    underline(me, if kind == 8 && !gb(b, c"isHidden") { my(b, c"line") } else { nil() })
+    true
+}
+/// The artist's name in this row, when the pointer is on it and it leads somewhere. The row keeps the click, so it can still be picked and dragged there.
+fn name_under(me: Obj, table: Obj, row: i64, event: Obj) -> Obj needs { Rt } {
+    let cell = if row >= 0 { Rt.view_at(table, Rt.sel(c"viewAtColumn:row:makeIfNecessary:"), 0, row, false) } else { nil() }
+    let name = my(cell, c"artist")
+    if !name.ok() || !names_artist(me, item(rows_of(me, table), row)) { return nil() }
+    let spot = mo(event, c"valueForKey:", k(c"locationInWindow"))
+    let hit = Rt.send_ff(m(m(event, c"window"), c"contentView"), Rt.sel(c"hitTest:"), part(spot, 0), part(spot, 1))
+    if hit.raw == name.raw { name } else { nil() }
 }
 
 /// An artist's records by year and kind, since the page already says whose they are.

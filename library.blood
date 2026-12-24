@@ -354,6 +354,8 @@ fn episode_rows(from: Obj, show_name: Obj) -> Obj needs { Rt } {
             let day = at(e, c"release_date")
             put(t, c"artist", if text_of(day) && from_show.ok() { join(join(day, k(c" · ")), from_show) } else { k(c"Podcast") })
             put(t, c"art", small_art(at(e, c"images")))
+            put(t, c"showId", at(at(e, c"show"), c"id"))
+            put(t, c"showName", from_show)
             put(t, c"secs", mf(cls(c"NSNumber"), c"numberWithDouble:", number(at(e, c"duration_ms")) / 1000.0))
             add_new(out, t)
         }
