@@ -107,14 +107,17 @@ pub fn soundtrack() -> std.bytes.Bytes {
     let pop = 0.0
     for i in 0..frames {
         let t = i.to_f64() / RATE
-        let b = t / BEAT
+        let f = t / BEAT
+        // Under the menu bar player the band goes round the bars from 46 once more.
+        let b = if is_tiny(f) { f - TINY + 46.0 } else { script(f) }
+        let seam = std.num.min(std.num.min(std.f64.abs(f - TINY), std.f64.abs(f - TINY - 6.0)) * 40.0, 1.0)
         let since = (b - std.f64.floor(b)) * BEAT
         let noise = dice.roll()
         let chord = chords[chord_at(b)]
         let half = b * 2.0 - std.f64.floor(b * 2.0)
 
         // The heart. It drives the drums, slows down to sleep, stops, and knocks once more.
-        let beat = if b < 64.0 { since } else if b < 69.3 { (b - 64.0 - std.f64.floor((b - 64.0) / 1.75) * 1.75) * BEAT } else if b < 81.0 { 9.0 } else if b < 86.9 { since } else if b >= 89.0 { t - 44.5 } else { 9.0 }
+        let beat = if b < 64.0 { since } else if b < 69.3 { (b - 64.0 - std.f64.floor((b - 64.0) / 1.75) * 1.75) * BEAT } else if b < 81.0 { 9.0 } else if b < 86.9 { since } else if b >= 89.0 { (b - 89.0) * BEAT } else { 9.0 }
         let strong = if b >= 35.0 && b < 38.0 { 0.0 } else if b >= 64.0 && b < 71.0 { 1.0 - (b - 64.0) / 8.0 } else { 1.0 }
         let heart = (knock(beat, 170.0, 47.0, 0.13) + 0.5 * knock(beat - 0.17, 110.0, 43.0, 0.09) + noise * fall(beat, 420.0) * 0.12) * strong
         let duck = 1.0 - 0.6 * fall(beat, 8.0)
@@ -149,7 +152,10 @@ pub fn soundtrack() -> std.bytes.Bytes {
         let tick = sine(mix(1500.0, 2700.0, shown) * (t - tick_at)) * fall(t - tick_at, 210.0) * 0.16
         let bell_a = (b - 31.6) * BEAT - 0.52
         let bell_b = (b - 31.6) * BEAT - 0.72
-        let bell = sine(1318.5 * bell_a) * fall(bell_a, 5.0) * 0.16 + sine(659.25 * bell_b) * fall(bell_b, 9.0) * 0.07
+        // The click that opens the little player.
+        let press = (f - TINY - 0.62) * BEAT
+        let click = noise * fall(press, 900.0) * 0.30 + sine(1900.0 * press) * fall(press, 160.0) * 0.12
+        let bell = click + sine(1318.5 * bell_a) * fall(bell_a, 5.0) * 0.16 + sine(659.25 * bell_b) * fall(bell_b, 9.0) * 0.07
 
         // A drop into water: a short note that slides up.
         let drop = 0.0
@@ -176,11 +182,11 @@ pub fn soundtrack() -> std.bytes.Bytes {
         for n in TUNE {
             let s = (b - n.0) * BEAT
             let end = n.2 * BEAT
-            if s >= 0.0 && s < end + 0.25 {
+            if s >= 0.0 && s < end + 0.25 && !(is_tiny(f) && n.0 > 51.0) {
                 let shape = std.num.min(s * 28.0, 1.0) * if s > end { 1.0 - (s - end) * 4.0 } else { 1.0 - 0.25 * s / end }
                 let shake = 0.0016 * std.f64.sin(s * 34.0) * std.num.min(s * 2.5, 1.0) / 34.0
                 let hz = note(n.1)
-                voice += (reed(hz, s + shake, 7) * 0.6 + reed(hz * 1.005, s + shake, 5) * 0.4 + reed(hz * 0.5, s, 3) * 0.35) * shape
+                voice += (reed(hz, s + shake, 7) * 0.6 + reed(hz * 1.005, s + shake, 5) * 0.4 + reed(hz * 0.5, s, 3) * 0.35) * shape * seam
             }
         }
         let place = i % 18000

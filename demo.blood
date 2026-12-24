@@ -146,6 +146,14 @@ fn start_demo(me: Obj) needs { Rt } {
         let _ = mo(my(me, c"homePage"), c"reflectScrolledClipView:", clip)
     }
     show_lyrics(me, !same(scene, k(c"likes")))
+    if same(scene, k(c"tiny")) {
+        // The menu bar player, moved into the window so it can be photographed.
+        let _ = keep(me, c"rowsSmall", songs)
+        let small = m(m(my(me, c"popover"), c"contentViewController"), c"view")
+        let _ = mo(my(me, c"window"), c"setContentView:", small)
+        let _ = Rt.send_ff(my(me, c"window"), Rt.sel(c"setContentSize:"), 340.0, 520.0)
+        reload(me)
+    }
 }
 fn demo_page(me: Obj, section: i64, rows: Obj) needs { Rt } {
     show_section(me, section)
@@ -154,7 +162,7 @@ fn demo_page(me: Obj, section: i64, rows: Obj) needs { Rt } {
     tidy(me)
 }
 
-/// Draws the window into a picture with two pixels for each point, whatever the screen has.
+/// Draws the window into a picture with two pixels for each point, or four for the little player, whatever the screen has.
 fn take_picture(me: Obj) needs { Rt } {
     let file = item(args(), 3)
     keep_n(me, c"ticks", my_n(me, c"ticks") + 1)
@@ -163,7 +171,8 @@ fn take_picture(me: Obj) needs { Rt } {
     let frame = mo(view, c"valueForKey:", k(c"bounds"))
     let w = part(frame, 2)
     let h = part(frame, 3)
-    let rep = Rt.send_rep(m(cls(c"NSBitmapImageRep"), c"alloc"), Rt.sel(c"initWithBitmapDataPlanes:pixelsWide:pixelsHigh:bitsPerSample:samplesPerPixel:hasAlpha:isPlanar:colorSpaceName:bytesPerRow:bitsPerPixel:"), 0, (w * 2.0).to_i64(), (h * 2.0).to_i64(), 8, 4, true, false, k(c"NSDeviceRGBColorSpace"), 0, 32)
+    let sharp = if same(item(args(), 2), k(c"tiny")) { 4.0 } else { 2.0 }
+    let rep = Rt.send_rep(m(cls(c"NSBitmapImageRep"), c"alloc"), Rt.sel(c"initWithBitmapDataPlanes:pixelsWide:pixelsHigh:bitsPerSample:samplesPerPixel:hasAlpha:isPlanar:colorSpaceName:bytesPerRow:bitsPerPixel:"), 0, (w * sharp).to_i64(), (h * sharp).to_i64(), 8, 4, true, false, k(c"NSDeviceRGBColorSpace"), 0, 32)
     let _ = Rt.send_ff(rep, Rt.sel(c"setSize:"), w, h)
     let _ = Rt.send_shot(view, Rt.sel(c"cacheDisplayInRect:toBitmapImageRep:"), 0.0, 0.0, w, h, rep)
     let png = Rt.send_io(rep, Rt.sel(c"representationUsingType:properties:"), 4, dict())

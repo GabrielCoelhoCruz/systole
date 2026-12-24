@@ -3,7 +3,13 @@ namespace film
 
 /// One heartbeat. Every cut and every sound falls on one.
 pub const BEAT: f64 = 0.5
-pub const BEATS: f64 = 92.0
+pub const BEATS: f64 = 98.0
+
+/// The menu bar player has six beats of its own, from here. Every other scene is timed as if they weren't there.
+pub const TINY: f64 = 58.0
+pub fn is_tiny(f: f64) -> bool { f >= TINY && f < TINY + 6.0 }
+/// The beat of the script that beat `f` of the film shows.
+pub fn script(f: f64) -> f64 { if f < TINY + 6.0 { f } else { f - 6.0 } }
 
 /// 0 before `from`, 1 after `to`, and in between a move that starts fast and settles.
 pub fn ease(t: f64, from: f64, to: f64) -> f64 {

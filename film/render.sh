@@ -19,14 +19,14 @@ if [ "${1:-}" != quick ]; then
     mkdir -p shots covers
     seq 0 13 | xargs -P "${JOBS:-6}" -n 1 ./render.sh cover
     # From the root, where the demo finds the covers.
-    (cd .. && for scene in home artist; do Systole.app/Contents/MacOS/systole --demo $scene "$PWD/film/shots/$scene.png" 2>/dev/null; done)
+    (cd .. && for scene in home artist tiny; do Systole.app/Contents/MacOS/systole --demo $scene "$PWD/film/shots/$scene.png" 2>/dev/null; done)
 fi
 ./film sound sound.wav
 ./film banner | ffmpeg $raw -filter_complex "split[a][b];[a]crop=1920:760:0:160[wide];[b]crop=1920:960:0:90,scale=1280:640:flags=area[card]" \
     -map "[wide]" -frames:v 1 ../docs/banner.png -map "[card]" -frames:v 1 ../docs/card.png
 rm -rf parts && mkdir parts
-# 2760 pictures, 60 at a time.
-seq 0 45 | xargs -P "${JOBS:-6}" -n 1 ./render.sh piece
-for n in $(seq -w 0 45); do echo "file 'parts/$n.mp4'"; done > parts.txt
+# 2940 pictures, 60 at a time.
+seq 0 48 | xargs -P "${JOBS:-6}" -n 1 ./render.sh piece
+for n in $(seq -w 0 48); do echo "file 'parts/$n.mp4'"; done > parts.txt
 ffmpeg -loglevel error -y -f concat -safe 0 -i parts.txt -i sound.wav -c:v copy -c:a aac -b:a 256k -movflags +faststart -shortest systole.mp4
 rm -rf parts parts.txt
