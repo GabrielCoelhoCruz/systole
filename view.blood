@@ -589,6 +589,9 @@ fn now_panel(me: Obj) -> Obj needs { Rt } {
     let _ = mi(names, c"setAlignment:", 9)
     player_name(me, names, twin(me, c"titles", label(17.0, 0.4, foam())), 58)
     player_name(me, names, twin(me, c"artists", label(13.0, 0.0, mist())), 57)
+    let from = keep(me, c"fromName", label(12.0, 0.0, mist()))
+    add(names, from)
+    let _ = keep(me, c"fromKey", link_name(me, from, 59, names, 0.0))
     let _ = keep(me, c"quality", names)
     add(side, names)
     track_width(names, side, 48.0)
@@ -663,14 +666,14 @@ fn rail(me: Obj) -> Obj needs { Rt } {
     add(brand, name)
     add(side, brand)
     let _ = Rt.send_of(side, Rt.sel(c"setCustomSpacing:afterView:"), brand, 16.0)
-    let icons = [c"house", c"heart.circle", c"mic", c"flame", c"heart", c"internaldrive", c"list.bullet"]
-    let names = [c"Home", c"Liked songs", c"Podcasts", c"Discover", c"Favourites", c"On this Mac", c"Queue"]
-    let tags = [70i64, 65i64, 72i64, 60i64, 62i64, 61i64, 63i64]
-    for i in 0..7 {
+    let icons = [c"house", c"heart.circle", c"mic", c"chart.bar", c"flame", c"heart", c"internaldrive", c"list.bullet"]
+    let names = [c"Home", c"Liked songs", c"Podcasts", c"Your top music", c"Discover", c"Favourites", c"On this Mac", c"Queue"]
+    let tags = [70i64, 65i64, 72i64, 74i64, 60i64, 62i64, 61i64, 63i64]
+    for i in 0..8 {
         let pill = place_button(me, icons[i], names[i], tags[i])
         let _ = twin(me, c"sections", item(m(pill, c"arrangedSubviews"), 0))
         add(side, pill)
-        if i == 6 { let _ = Rt.send_of(side, Rt.sel(c"setCustomSpacing:afterView:"), pill, 18.0) }
+        if i == 7 { let _ = Rt.send_of(side, Rt.sel(c"setCustomSpacing:afterView:"), pill, 18.0) }
     }
     let head = caption(c"Your playlists")
     add(head, spacer())
@@ -702,10 +705,11 @@ fn chip(me: Obj, text: Obj, tag: i64) -> Obj needs { Rt } {
     let _ = mo(b, c"setContentTintColor:", foam())
     b
 }
-fn light_chips(me: Obj) needs { Rt } {
-    let chips = my(me, c"chips")
+/// Lights the one chip of a row that is picked.
+fn light_chips(me: Obj, row: std.ffi.CStr, picked: std.ffi.CStr) needs { Rt } {
+    let chips = my(me, row)
     for i in 0..count(chips) {
-        let on = i == my_n(me, c"genre")
+        let on = i == my_n(me, picked)
         paint(item(chips, i), if on { foam() } else { lift() }, 15.0)
         let _ = mo(item(chips, i), c"setContentTintColor:", if on { ink() } else { foam() })
     }
@@ -763,10 +767,10 @@ fn tools(me: Obj) -> Obj needs { Rt } {
 }
 
 fn head_line(me: Obj) needs { Rt } {
-    let names = [c"Discover", c"On this Mac", c"Favourites", c"Queue", c"Search", c"Liked songs", c"Playlists", c"", c"", c"", c"Home", c"", c"Podcasts", c""]
+    let names = [c"Discover", c"On this Mac", c"Favourites", c"Queue", c"Search", c"Liked songs", c"Playlists", c"", c"", c"", c"Home", c"", c"Podcasts", c"", c"Your top music"]
     let here = my_n(me, c"section")
     let mixed = here == 6 || here == 12 || here == 10 || (here == 11 && opens(item(my(me, c"rowsLarge"), 0)))
-    write(my(me, c"head"), if here >= 7 && here != 10 && here != 12 { my(me, c"openTitle") } else { k(names[here.to_u64()]) })
+    write(my(me, c"head"), if here >= 7 && here != 10 && here != 12 && here != 14 { my(me, c"openTitle") } else { k(names[here.to_u64()]) })
     let rows = my(me, c"rowsLarge")
     let secs = 0.0
     for i in 0..count(rows) { secs += number(at(item(rows, i), c"secs")) }
@@ -814,7 +818,12 @@ fn build_window(me: Obj) needs { Rt } {
     pad(genre, 0.0, 8.0)
     let all = genres()
     for i in 0..count(all) { add(genre, twin(me, c"chips", chip(me, item(all, i), 40 + i))) }
-    light_chips(me)
+    light_chips(me, c"chips", c"genre")
+    let spans = keep(me, c"spans", stack(false, 8.0))
+    pad(spans, 0.0, 8.0)
+    let lengths = [c"Last 4 weeks", c"Last 6 months", c"Last year"]
+    for i in 0..3 { add(spans, twin(me, c"spanChips", chip(me, k(lengths[i]), 126 + i.to_i64()))) }
+    light_chips(me, c"spanChips", c"span")
     let top = header(me)
     let songs = table(me, c"tableLarge")
     let note = stack(false, 0.0)
@@ -831,6 +840,7 @@ fn build_window(me: Obj) needs { Rt } {
     add(middle, under)
     track_width(under, middle, 24.0)
     add(middle, genre)
+    add(middle, spans)
     add(middle, note)
     let strip = shelf(me, c"strip", c"Albums and singles")
     add(middle, strip)
@@ -1024,6 +1034,7 @@ fn show_track(me: Obj) needs { Rt } {
         let _ = mo(key, c"setAccessibilityLabel:", join(k(c"Go to "), if at(track, c"showId").ok() { at(track, c"showName") } else if artist { before_text(at(track, c"artist"), c" · Spotify") } else { k(c"the album") }))
     }
     underline(me, nil())
+    show_source(me)
     if is_spotify(track) { check_saved(me, at(track, c"id")) }
     refresh(me)
     show_in_bar(me)
@@ -1076,12 +1087,13 @@ fn refresh(me: Obj) needs { Rt } {
 }
 
 /// 0 discover, 1 my music, 2 liked, 3 up next, 4 search results, 5 Spotify likes, 6 playlists, 7 one playlist,
-/// 8 an album, 9 an artist, 10 Home, 11 all of one shelf, 12 podcasts, 13 one podcast.
+/// 8 an album, 9 an artist, 10 Home, 11 all of one shelf, 12 podcasts, 13 one podcast, 14 what you play most.
 fn mark_section(me: Obj, section: i64) needs { Rt } {
     keep_n(me, c"section", section)
     // What waits to be said is about the page that was open.
     let _ = keep(me, c"nextNote", nil())
     let _ = mb(my(me, c"genres"), c"setHidden:", section != 0)
+    let _ = mb(my(me, c"spans"), c"setHidden:", section != 14)
     let tabs = my(me, c"sections")
     let _ = mb(my(me, c"homePage"), c"setHidden:", section != 10)
     let _ = mb(m(my(me, c"tableLarge"), c"enclosingScrollView"), c"setHidden:", section == 10)
@@ -1150,7 +1162,7 @@ fn return_from_search(me: Obj) needs { Rt } {
     let rows = my(me, c"beforeRows")
     let _ = keep(me, c"wantLarge", nil())
     go_to(me, my(me, c"beforeOpen"))
-    if count(rows) == 0 || section == 9 || section == 10 {
+    if count(rows) == 0 || section == 9 || section == 10 || section == 14 {
         show_section(me, section)
         return
     }

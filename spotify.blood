@@ -266,6 +266,10 @@ fn soloist_says(me: Obj, json: Obj) needs { Rt } {
         }
         refresh(me)
     }
+    if text_of(at(at(json, c"context"), c"uri")) {
+        let _ = keep(me, c"spFrom", context_source(me, at(json, c"context")))
+        show_source(me)
+    }
     if same(kind, k(c"options_changed")) { follow_options(me, at(json, c"options")) }
     if same(kind, k(c"track_changed")) { spotify_item(me, at(json, c"item")) }
     if same(kind, k(c"position_sync")) { hold_position(me, at(json, c"position")) }
@@ -796,6 +800,8 @@ fn spotify_tracks(rows: Obj, first: i64 = 0) -> Obj needs { Rt } {
             put(t, c"albumId", at(at(song, c"album"), c"id"))
             put(t, c"albumName", at(at(song, c"album"), c"name"))
             put(t, c"secs", mf(cls(c"NSNumber"), c"numberWithDouble:", number(at(song, c"duration_ms")) / 1000.0))
+            // When it was added to the list; very old playlists don't say.
+            if text_of(at(row, c"added_at")) { put(t, c"added", at(row, c"added_at")) }
             // Its place in the playlist, which skips what can't be shown here.
             put(t, c"spot", num(first + i))
             let _ = mo(out, c"addObject:", t)
@@ -834,8 +840,9 @@ fn spotify_section(me: Obj, section: i64) needs { Rt } {
     let n = my_n(me, c"asked") + 1
     keep_n(me, c"asked", n)
     let what = keep(me, c"wantPage", join(k(c"page "), m(num(n), c"stringValue")))
-    let path = if section == 5 { k(c"/me/tracks?limit=50") } else if section == 6 { k(c"/me/playlists?limit=50") } else if section == 12 { k(c"/me/shows?limit=50") } else if section == 13 { join(join(k(c"/shows/"), my(me, c"openList")), k(c"/episodes?limit=50")) } else if section == 8 { join(join(k(c"/albums/"), my(me, c"openList")), k(c"/tracks?limit=50")) } else if section == 9 { songs_by(my(me, c"openTitle")) } else { join(join(k(c"/playlists/"), my(me, c"openList")), k(c"/items?limit=50")) }
+    let path = if section == 5 { k(c"/me/tracks?limit=50") } else if section == 6 { k(c"/me/playlists?limit=50") } else if section == 12 { k(c"/me/shows?limit=50") } else if section == 13 { join(join(k(c"/shows/"), my(me, c"openList")), k(c"/episodes?limit=50")) } else if section == 8 { join(join(k(c"/albums/"), my(me, c"openList")), k(c"/tracks?limit=50")) } else if section == 9 { songs_by(my(me, c"openTitle")) } else if section == 14 { top_path(me, c"tracks") } else { join(join(k(c"/playlists/"), my(me, c"openList")), k(c"/items?limit=50")) }
     if section == 12 { api(me, k(c"/me/episodes?limit=50"), join(k(c"strip "), what)) }
+    if section == 14 { api(me, top_path(me, c"artists"), join(k(c"strip "), what)) }
     if section == 7 { api(me, about_path(my(me, c"openList")), join(k(c"about "), my(me, c"openList"))) }
     if section == 9 {
         let albums = join(join(k(c"/artists/"), my(me, c"openList")), k(c"/albums?include_groups=album,single,compilation&limit=10"))
@@ -882,7 +889,7 @@ fn spotify_page(me: Obj, what: Obj, json: Obj, code: i64) needs { Rt } {
     status(me, if closed { k(c"Spotify doesn't share this playlist's songs with other apps. Play still plays all of it.") } else if ended == Ended.Refused { excuse(json, code) } else if count(rows) == 0 { k(c"Nothing here yet.") } else { k(c"") })
     tidy(me)
     // Search goes on long after an artist's own songs run out, so it stops after five pages.
-    let enough = section == 9 && number(at(part, c"offset")) >= 40.0
+    let enough = section == 14 || section == 9 && number(at(part, c"offset")) >= 40.0
     if text_of(at(part, c"next")) && !enough && count(rows) < 2000 { api(me, at(part, c"next"), what) }
 }
 

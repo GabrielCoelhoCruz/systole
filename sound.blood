@@ -77,7 +77,13 @@ fn output_lines(me: Obj, menu: Obj) needs { Rt } {
         let _ = mi(line, c"setIndentationLevel:", 1)
         if same(at(one, c"uid"), now) || (!one.ok() && !now.ok()) { let _ = mi(line, c"setState:", 1) }
     }
+    let _ = mo(menu, c"addItem:", m(cls(c"NSMenuItem"), c"separatorItem"))
+    let alone = menu_item(menu, c"Silence other apps while Spotify plays here", c"act:", c"")
+    wire(me, alone, 129)
+    if is_exclusive() { let _ = mi(alone, c"setState:", 1) }
 }
+/// Whether Spotify songs take the output for themselves, so no other app sounds there meanwhile. Off unless you turn it on.
+fn is_exclusive() -> bool needs { Rt } { saved(c"exclusive").ok() && gi(saved(c"exclusive"), c"integerValue") == 1 }
 fn choose_output(me: Obj, uid: Obj) needs { Rt } {
     save(c"output", if uid.ok() { uid } else { k(c"") })
     let _ = mo(my(me, c"player"), c"setAudioOutputDeviceUniqueID:", output())
@@ -92,6 +98,7 @@ fn is_even() -> bool needs { Rt } { !saved(c"even").ok() || gi(saved(c"even"), c
 fn sound_options(args: Obj) needs { Rt } {
     let _ = mo(args, c"addObject:", k(c"--volume-normalization"))
     let _ = mo(args, c"addObject:", if is_even() { k(c"normal") } else { k(c"off") })
+    if is_exclusive() { let _ = mo(args, c"addObject:", k(c"--exclusive")) }
     let to = output()
     if to.ok() {
         let _ = mo(args, c"addObject:", k(c"--audio-device"))

@@ -288,6 +288,7 @@ fn play_whole(me: Obj, uri: Obj, mixed: bool) needs { Rt } {
     keep_n(me, c"spNear", 0)
     keep_n(me, c"spQueued", 0)
     keep_n(me, c"spPlaying", 1)
+    let _ = keep(me, c"spFrom", page_source(me))
     let _ = keep(me, c"spUri", nil())
     tell(me, c"set_shuffle", c"enabled", flag(mixed))
     tell(me, c"play", c"uri", uri)
@@ -423,7 +424,8 @@ fn tidy(me: Obj) needs { Rt } {
         rows = copy_list(mo(all, c"filteredArrayUsingPredicate:", moo(cls(c"NSPredicate"), c"predicateWithFormat:argumentArray:", k(c"title CONTAINS[cd] %@ OR artist CONTAINS[cd] %@"), twice)))
     }
     if order > 0 {
-        let by = if order == 3 { Rt.send_ob(cls(c"NSSortDescriptor"), Rt.sel(c"sortDescriptorWithKey:ascending:"), k(c"secs"), true) } else {
+        // The dates are written so that their letters sort by time. A song without one is older than any that has it.
+        let by = if order > 3 { Rt.send_ob(cls(c"NSSortDescriptor"), Rt.sel(c"sortDescriptorWithKey:ascending:"), k(c"added"), order == 5) } else if order == 3 { Rt.send_ob(cls(c"NSSortDescriptor"), Rt.sel(c"sortDescriptorWithKey:ascending:"), k(c"secs"), true) } else {
             Rt.send_obs(cls(c"NSSortDescriptor"), Rt.sel(c"sortDescriptorWithKey:ascending:selector:"), if order == 1 { k(c"title") } else { k(c"artist") }, true, Rt.sel(c"localizedStandardCompare:"))
         }
         rows = copy_list(mo(rows, c"sortedArrayUsingDescriptors:", mo(cls(c"NSArray"), c"arrayWithObject:", by)))
@@ -435,10 +437,14 @@ fn tidy(me: Obj) needs { Rt } {
 }
 fn order_menu(me: Obj, from: Obj) needs { Rt } {
     let menu = m(new(c"NSMenu"), c"autorelease")
-    let names = [c"Custom order", c"Title", c"Artist", c"Length"]
-    for i in 0..4 {
+    let names = [c"Custom order", c"Title", c"Artist", c"Length", c"Recently added first", c"Oldest added first"]
+    let tags = [111i64, 112i64, 113i64, 114i64, 124i64, 125i64]
+    // Only Spotify's lists say when a song was added.
+    let dated = my_n(me, c"section") == 5 || my_n(me, c"section") == 7
+    let n: u64 = if dated { 6 } else { 4 }
+    for i in 0..n {
         let line = menu_item(menu, names[i], c"act:", c"")
-        wire(me, line, 111 + i.to_i64())
+        wire(me, line, tags[i])
         if my_n(me, c"order") == i.to_i64() { let _ = mi(line, c"setState:", 1) }
     }
     let _ = Rt.send_menu(menu, Rt.sel(c"popUpMenuPositioningItem:atLocation:inView:"), nil(), 0.0, 0.0, from)
@@ -554,7 +560,7 @@ fn queue_last(me: Obj, songs: Obj) needs { Rt } {
         queue_there(me, songs)
         return
     }
-    let _ = mo(my(me, c"queue"), c"addObjectsFromArray:", songs)
+    for i in 0..count(songs) { let _ = mo(my(me, c"queue"), c"addObject:", started_from(item(songs, i), nil())) }
     save(c"queue", my(me, c"queue"))
     reload(me)
     say_briefly(me, join(k(c"Added to the queue: "), name_of(songs)))
@@ -589,6 +595,19 @@ fn library_act(me: Obj, tag: i64, sender: Obj) needs { Rt } {
         tidy(me)
     }
     if tag == 115 { tidy(me) }
+    if tag == 124 || tag == 125 {
+        keep_n(me, c"order", tag - 120)
+        tidy(me)
+    }
+    if tag >= 126 && tag < 129 {
+        keep_n(me, c"span", tag - 126)
+        light_chips(me, c"spanChips", c"span")
+        show_section(me, 14)
+    }
+    if tag == 129 {
+        save(c"exclusive", num(if is_exclusive() { 0 } else { 1 }))
+        restart_soloist(me)
+    }
     if tag == 120 {
         save(c"even", num(if is_even() { 0 } else { 1 }))
         restart_soloist(me)

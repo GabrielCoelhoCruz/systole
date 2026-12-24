@@ -147,6 +147,12 @@ fn home_part(me: Obj, what: Obj, json: Obj) needs { Rt } {
     show_home(me)
 }
 
+/// What you played most, over one of the three spans that Spotify counts.
+fn top_path(me: Obj, what: std.ffi.CStr) -> Obj needs { Rt } {
+    let spans = [c"short_term", c"medium_term", c"long_term"]
+    join(join(join(k(c"/me/top/"), k(what)), k(c"?limit=50&time_range=")), k(spans[my_n(me, c"span").to_u64()]))
+}
+
 /// Asking with `artist:` finds fewer songs than the plain name does.
 fn songs_by(name: Obj) -> Obj needs { Rt } { join(k(c"/search?type=track&limit=10&q="), escaped(name)) }
 /// Search also finds covers and namesakes, so only songs led by this artist stay.
@@ -448,6 +454,76 @@ fn whose_arrived(me: Obj, what: Obj, json: Obj, code: i64) needs { Rt } {
     if at(track, c"showId").ok() || at(track, if artist { c"singerId" } else { c"albumId" }).ok() { visit(me, track, artist) } else { say_briefly(me, excuse(json, code)) }
 }
 
+// ---- Where the music comes from: the page a song was started on, kept on each song in the queue.
+
+fn source(section: i64, id: Obj, title: Obj, art: Obj) -> Obj needs { Rt } {
+    let d = dict()
+    put(d, c"section", num(section))
+    put(d, c"title", title)
+    if id.ok() { put(d, c"id", id) }
+    if art.ok() { put(d, c"art", art) }
+    d
+}
+/// The open page as a source, or nil for search results and shelves, which are no place to go back to.
+fn page_source(me: Obj) -> Obj needs { Rt } {
+    let section = my_n(me, c"section")
+    if section == 7 || section == 8 || section == 9 || section == 13 { return source(section, my(me, c"openList"), my(me, c"openTitle"), my(me, c"openArt")) }
+    if section == 0 || section == 1 || section == 2 || section == 5 || section == 14 { source(section, nil(), m(my(me, c"head"), c"stringValue"), nil()) } else { nil() }
+}
+/// A copy of a song that says where it was started, or no longer does.
+fn started_from(song: Obj, from: Obj) -> Obj needs { Rt } {
+    let copy = m(m(song, c"mutableCopy"), c"autorelease")
+    if from.ok() { put(copy, c"from", from) } else { let _ = mo(copy, c"removeObjectForKey:", k(c"from")) }
+    copy
+}
+/// What another app is playing from, as Soloist tells it; nil when it has no name or no page here.
+fn context_source(me: Obj, context: Obj) -> Obj needs { Rt } {
+    let uri = at(context, c"uri")
+    if Rt.get_bo(uri, Rt.sel(c"hasSuffix:"), k(c":collection")) { return source(5, nil(), k(c"Liked songs"), nil()) }
+    let name = at(at(at(context, c"decorations"), c"identity"), c"name")
+    for pair in [(c"playlist", 7i64), (c"album", 8i64), (c"artist", 9i64), (c"show", 13i64)] {
+        let id = id_in(uri, pair.0)
+        if id.ok() {
+            // Soloist can leave the name out. Your playlists, the last source or the song itself may know it.
+            let lists = my(me, c"rowsLists")
+            let mine = if pair.1 == 7 { item(lists, place(lists, join(k(c"list:"), id))) } else { nil() }
+            let last = my(me, c"spFrom")
+            let song = current(me)
+            let title = if text_of(name) { name } else if mine.ok() { at(mine, c"title") } else if same(at(last, c"id"), id) { at(last, c"title") } else if pair.1 == 8 && same(at(song, c"albumId"), id) { at(song, c"albumName") } else { nil() }
+            return if title.ok() { source(pair.1, id, title, at(mine, c"art")) } else { nil() }
+        }
+    }
+    nil()
+}
+fn playing_from(me: Obj) -> Obj needs { Rt } { if my_n(me, c"follow") == 1 { my(me, c"spFrom") } else { at(current(me), c"from") } }
+fn show_source(me: Obj) needs { Rt } {
+    let title = at(playing_from(me), c"title")
+    let name = my(me, c"fromName")
+    write(name, join(k(c"Playing from "), if title.ok() { title } else { k(c"") }))
+    let key = my(me, c"fromKey")
+    let _ = mo(key, c"setAccessibilityLabel:", join(k(c"Go to "), if title.ok() { title } else { k(c"") }))
+    for v in [name, key] { let _ = mb(v, c"setHidden:", !title.ok()) }
+}
+fn open_source(me: Obj) needs { Rt } {
+    let from = playing_from(me)
+    if !from.ok() { return }
+    let section = gi(at(from, c"section"), c"integerValue")
+    let id = at(from, c"id")
+    open_window(me)
+    if my_n(me, c"section") == section && (!id.ok() || same(my(me, c"openList"), id)) { return }
+    if id.ok() {
+        // An album or a podcast has the cover of what plays.
+        let art = if at(from, c"art").ok() { at(from, c"art") } else if section == 8 || section == 13 { at(current(me), c"art") } else { nil() }
+        open_page(me, section, id, at(from, c"title"), art)
+    } else { open_place(me, section) }
+}
+/// Goes to a place in the sidebar, which starts a new way back.
+fn open_place(me: Obj, section: i64) needs { Rt } {
+    write(my(me, c"searchLarge"), k(c""))
+    let _ = keep(me, c"trail", list())
+    show_section(me, section)
+}
+
 /// An empty button over a name, with a line under the name while the pointer is on it. `wide` is for a label wider than its words.
 fn link_name(me: Obj, name: Obj, tag: i64, on: Obj, wide: f64) -> Obj needs { Rt } {
     let b = words(me, c"", tag)
@@ -533,8 +609,8 @@ fn found_rows(json: Obj) -> Obj needs { Rt } {
 fn strip_arrived(me: Obj, json: Obj) needs { Rt } {
     let section = my_n(me, c"section")
     let strip = my(me, c"strip")
-    let rows = if section == 12 { episode_rows(at(json, c"items"), nil()) } else if section == 9 { record_rows(at(json, c"items")) } else { found_rows(json) }
-    write(my(strip, c"head"), if section == 9 { k(c"Albums and singles") } else if section == 12 { k(c"Your episodes") } else { k(c"Artists, albums and more") })
+    let rows = if section == 14 { each_row(at(json, c"items"), c"none", true) } else if section == 12 { episode_rows(at(json, c"items"), nil()) } else if section == 9 { record_rows(at(json, c"items")) } else { found_rows(json) }
+    write(my(strip, c"head"), if section == 14 { k(c"Top artists") } else if section == 9 { k(c"Albums and singles") } else if section == 12 { k(c"Your episodes") } else { k(c"Artists, albums and more") })
     let _ = keep(strip, c"next", next_pages(my(strip, c"next"), json))
     fill_shelf(me, strip, rows)
 }

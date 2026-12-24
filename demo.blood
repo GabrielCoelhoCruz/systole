@@ -1,6 +1,6 @@
 /// `systole --demo SCENE [FILE [MS]]` shows the app with invented music: nothing is asked of the network,
 /// read from your settings or saved. With FILE it takes its own picture, at twice the size, and quits.
-/// Scenes: home, forgotten, likes, artist, podcasts. MS is how far into the song it is.
+/// Scenes: home, forgotten, likes, artist, podcasts, top, tiny. MS is how far into the song it is.
 namespace systole
 
 fn args() -> Obj needs { Rt } { m(m(cls(c"NSProcessInfo"), c"processInfo"), c"arguments") }
@@ -125,6 +125,8 @@ fn start_demo(me: Obj) needs { Rt } {
     hold_position(me, start)
     for i in [0i64, 2i64, 4i64, 5i64, 9i64] { let _ = moo(my(me, c"savedIds"), c"setObject:forKey:", num(1), at(item(songs, i), c"id")) }
     let _ = keep(me, c"rowsLists", demo_rows(me, 40, c"list", [(c"Coffee, then code", c"You"), (c"Blood pumping", c"You"), (c"Rainy commits", c"You"), (c"Long runs", c"You"), (c"Sunday kitchen", c"You"), (c"Deep focus, no words", c"You"), (c"Songs for night trains", c"You"), (c"Loud in the car", c"You")]))
+    let from = item(my(me, c"rowsLists"), 1)
+    for i in 0..count(songs) { put(item(songs, i), c"from", source(7, at(from, c"list"), at(from, c"title"), at(from, c"art"))) }
     let home = keep(me, c"home", dict())
     put(home, c"recent", demo_rows(me, 60, c"album", [(c"Weather Systems", c"Vela Norte"), (c"Soft Machinery", c"Tin Cathedral"), (c"Coastline FM", c"Hollow Coast"), (c"Red Shift", c"Mira Quade"), (c"Small Hours", c"Oslo Parade"), (c"Lanterns", c"Ada Vermelho")]))
     put(home, c"fresh", demo_rows(me, 120, c"album", [(c"Aorta", c"Ada Vermelho"), (c"Night Bus", c"Oslo Parade"), (c"Pulse Theory", c"Mira Quade"), (c"Hums", c"Tin Cathedral"), (c"Low Tide", c"Hollow Coast"), (c"Orchards", c"The Quiet Engines")]))
@@ -138,6 +140,11 @@ fn start_demo(me: Obj) needs { Rt } {
     show_section(me, 10)
     if same(scene, k(c"likes")) { demo_page(me, 5, songs) }
     if same(scene, k(c"podcasts")) { demo_page(me, 12, demo_rows(me, 110, c"show", [(c"Compile Time", c"Two people, one parser"), (c"The Long Way Home", c"Stories on foot"), (c"Small Engines", c"How little things work"), (c"Kitchen Table Physics", c"With tea")])) }
+    if same(scene, k(c"top")) {
+        demo_page(me, 14, songs)
+        fill_shelf(me, my(me, c"strip"), demo_rows(me, 20, c"singer", [(c"Vela Norte", c"Artist"), (c"Mira Quade", c"Artist"), (c"Hollow Coast", c"Artist"), (c"Oslo Parade", c"Artist"), (c"Tin Cathedral", c"Artist"), (c"Ada Vermelho", c"Artist")]))
+        write(my(my(me, c"strip"), c"head"), k(c"Top artists"))
+    }
     if same(scene, k(c"artist")) {
         let _ = keep(me, c"openTitle", k(c"Vela Norte"))
         let _ = keep(me, c"openList", k(c"1"))

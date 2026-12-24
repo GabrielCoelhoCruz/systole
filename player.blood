@@ -477,10 +477,13 @@ fn choose(me: Obj, rows: Obj, row: i64) needs { Rt } {
     keep_n(me, c"follow", 0)
     // Episodes can sit among albums and artists, which don't play from a queue.
     let queue = list()
+    // From the queue itself, each song keeps where it was started.
+    let page = rows.raw == my(me, c"rowsLarge").raw && my_n(me, c"section") != 3
+    let from = if page { page_source(me) } else { nil() }
     let where: i64 = 0
     for i in 0..count(rows) {
         if i == row { where = count(queue) }
-        if !opens(item(rows, i)) { let _ = mo(queue, c"addObject:", item(rows, i)) }
+        if !opens(item(rows, i)) { let _ = mo(queue, c"addObject:", if page { started_from(item(rows, i), from) } else { item(rows, i) }) }
     }
     let _ = keep(me, c"queue", queue)
     let _ = keep(me, c"straight", copy_list(queue))
@@ -521,7 +524,7 @@ fn play_next(me: Obj, songs: Obj) needs { Rt } {
     }
     let queue = my(me, c"queue")
     let spot = if count(queue) == 0 { 0 } else { my_n(me, c"index") + 1 }
-    for i in 0..count(songs) { let _ = Rt.send_oi(queue, Rt.sel(c"insertObject:atIndex:"), item(songs, i), spot + i) }
+    for i in 0..count(songs) { let _ = Rt.send_oi(queue, Rt.sel(c"insertObject:atIndex:"), started_from(item(songs, i), nil()), spot + i) }
     save(c"queue", queue)
     if my_n(me, c"section") == 3 { show_section(me, 3) } else { reload(me) }
     say_briefly(me, join(k(c"Plays next: "), name_of(songs)))

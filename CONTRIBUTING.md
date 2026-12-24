@@ -19,7 +19,7 @@ You don't need Spotify: the demo runs with invented music and no network.
    ./build.sh && Systole.app/Contents/MacOS/systole --demo home
    ```
 
-   The other scenes are `forgotten`, `likes`, `artist`, `podcasts` and `tiny`, the menu bar player.
+   The other scenes are `forgotten`, `likes`, `artist`, `podcasts`, `top` and `tiny`, the menu bar player.
 3. Make your change. [How it works](README.md#how-it-works) says which file does what.
 4. Run the checks. All three should pass:
 
