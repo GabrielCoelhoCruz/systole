@@ -43,6 +43,8 @@ check on your own Mac.
 - **[Audius](https://audius.co)**, an open catalogue, with no account, and the music in `~/Music`.
 - **A shuffle that remembers.** Songs you haven't heard in two weeks come first, and an artist's songs are kept apart.
 - **Forgotten music.** Home brings back songs you used to love and likes you forgot.
+- **Your top music.** The songs and artists you played most in the last 4 weeks, 6 months or year.
+- **Where it plays from.** Under the song, the playlist, album or artist it was started from, one click away.
 - **Lyrics in time** (Cmd-L), with the line being sung in the menu bar.
 - **A sleep timer**: 15, 30 or 60 minutes with a fade, or after this song.
 - **Your playlists, all of them yours to change.** Drag songs into a new order, or onto a playlist in the sidebar. The pencil
@@ -50,6 +52,7 @@ check on your own Mac.
 - **Many songs at once.** Command-click or Shift-click to pick them, then right-click to like, queue, add or remove them all.
 - **Search past the first ten songs**, with podcast episodes too, and every album, single and compilation an artist has.
 - **Your speakers, your loudness.** Send the sound to any output on this Mac, and keep every Spotify song equally loud.
+- **Sort by when you added a song**, newest or oldest first, in your likes and playlists.
 - Paste a Spotify link in the search field to open it, playlists by Spotify included.
 - Click a song's name in the player to open its album, or an artist's name anywhere to open their page.
 - Space plays and pauses, Cmd-F searches, Cmd-J opens the menu bar player. Scroll over the menu bar icon for the volume.

@@ -26,11 +26,8 @@ pub fn on_act(this: Obj, cmd: Sel, sender: Obj) needs { Rt } {
         let secs = at(current(this), c"secs")
         if secs.ok() { seek(this, gf(sender, c"doubleValue") * gf(secs, c"doubleValue")) }
     }
-    if tag >= 60 && tag < 80 {
-        write(my(this, c"searchLarge"), k(c""))
-        let _ = keep(this, c"trail", list())
-        show_section(this, tag - 60)
-    }
+    if tag >= 60 && tag < 80 { open_place(this, tag - 60) }
+    if tag == 59 { open_source(this) }
     if tag == 20 { typed(this, m(sender, c"stringValue"), false) }
     if tag == 21 { typed(this, m(sender, c"stringValue"), true) }
     if tag == 22 { add_folder(this) }
@@ -38,7 +35,7 @@ pub fn on_act(this: Obj, cmd: Sel, sender: Obj) needs { Rt } {
     if tag == 24 { let _ = mo(m(cls(c"NSApplication"), c"sharedApplication"), c"terminate:", nil()) }
     if tag >= 40 && tag < 50 {
         keep_n(this, c"genre", tag - 40)
-        light_chips(this)
+        light_chips(this, c"chips", c"genre")
         show_section(this, 0)
     }
     let whole = my_n(this, c"section") == 7 && my_n(this, c"closed") == 1
