@@ -8,6 +8,8 @@ A full window, a small player in the menu bar, and no web page inside.
 
 **[Watch the 49-second film](docs/systole.mp4)**. It is written in Blood too: [every frame and every sound](film).
 
+[![Four moments of the film: memory falling from 951 MB to 114 MB, the window, the menu bar player, and "written in Blood"](docs/film.gif)](docs/systole.mp4)
+
 ![Systole's Home, with invented music](docs/home.png)
 
 <img src="docs/tiny.png" width="340" alt="The little player that opens from the menu bar, with invented music">
