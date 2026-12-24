@@ -905,6 +905,8 @@ fn beat(side: f64, tile: bool) -> Obj needs { Rt } {
 // ---- Keeping the screen true.
 
 fn status(me: Obj, text: Obj) needs { Rt } {
+    // A list that arrives has nothing to say, and that doesn't cut short what was just said.
+    if gi(text, c"length") == 0 && my_n(me, c"brief") > 1 { return }
     let note = my(me, c"status")
     write(note, text)
     let _ = mb(note, c"setHidden:", gi(text, c"length") == 0)

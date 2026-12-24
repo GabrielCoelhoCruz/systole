@@ -535,16 +535,26 @@ fn token_arrived(me: Obj, json: Obj) needs { Rt } {
     keep_n(me, c"tokenAsked", 0)
     let token = at(json, c"access_token")
     if !text_of(token) {
+        let waited = my(me, c"later")
         let _ = keep(me, c"later", list())
-        if same(at(json, c"error"), k(c"invalid_grant")) {
+        let out = same(at(json, c"error"), k(c"invalid_grant"))
+        if out {
             store_token(nil())
             let _ = keep(me, c"refresh", nil())
-            status(me, k(c"Spotify signed Systole out. Choose Connect Spotify to sign in again."))
-        } else { status(me, k(c"Spotify didn't answer the sign-in.")) }
+        }
+        let lost = false
+        for i in 0..count(waited) { if never_sent(me, at(item(waited, i), c"what")) { lost = true } }
+        // Taking a change back can ask for a list, which fails the same way and mustn't hide that the change was lost.
+        if lost { keep_n(me, c"lostChange", 1) }
+        let words = if my_n(me, c"lostChange") == 1 {
+            if out { k(c"Spotify signed Systole out before your last change was made. Choose Connect Spotify to sign in again.") } else { k(c"Spotify didn't answer the sign-in, so your last change wasn't made.") }
+        } else if out { k(c"Spotify signed Systole out. Choose Connect Spotify to sign in again.") } else { k(c"Spotify didn't answer the sign-in.") }
+        if lost && !out { say_briefly(me, words) } else { status(me, words) }
         show_link(me)
         return
     }
     let _ = keep(me, c"token", token)
+    keep_n(me, c"lostChange", 0)
     // An older sign-in allowed less than Systole can do now.
     let allowed = at(json, c"scope")
     keep_n(me, c"narrow", if text_of(allowed) && !Rt.get_bo(allowed, Rt.sel(c"containsString:"), k(c"user-modify-playback-state")) { 1 } else { 0 })
@@ -576,7 +586,11 @@ fn token_arrived(me: Obj, json: Obj) needs { Rt } {
 fn api(me: Obj, path: Obj, what: Obj) needs { Rt } { ask_spotify(me, k(c"GET"), path, nil(), what) }
 
 fn ask_spotify(me: Obj, how: Obj, path: Obj, body: Obj, what: Obj) needs { Rt } {
-    if is_demo() || !my(me, c"refresh").ok() { return }
+    if is_demo() { return }
+    if !my(me, c"refresh").ok() {
+        let _ = never_sent(me, what)
+        return
+    }
     // Songs, covers and lyrics from elsewhere are asked for again too, and the token is for Spotify only.
     let api_home = site(c"spotifyApi", c"https://api.spotify.com/v1")
     if !Rt.get_bo(path, Rt.sel(c"hasPrefix:"), k(c"/")) && !Rt.get_bo(path, Rt.sel(c"hasPrefix:"), join(api_home, k(c"/"))) {
