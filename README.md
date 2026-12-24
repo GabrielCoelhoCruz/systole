@@ -52,7 +52,6 @@ check on your own Mac.
 - **Many songs at once.** Command-click or Shift-click to pick them, then right-click to like, queue, add or remove them all.
 - **Search past the first ten songs**, with podcast episodes too, and every album, single and compilation an artist has.
 - **Your speakers, your loudness.** Send the sound to any output on this Mac, and keep every Spotify song equally loud.
-  The speaker button can also silence other apps on that output while a Spotify song plays.
 - **Sort by when you added a song**, newest or oldest first, in your likes and playlists.
 - Paste a Spotify link in the search field to open it, playlists by Spotify included.
 - Click a song's name in the player to open its album, or an artist's name anywhere to open their page.

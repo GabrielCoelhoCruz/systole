@@ -604,10 +604,6 @@ fn library_act(me: Obj, tag: i64, sender: Obj) needs { Rt } {
         light_chips(me, c"spanChips", c"span")
         show_section(me, 14)
     }
-    if tag == 129 {
-        save(c"exclusive", num(if is_exclusive() { 0 } else { 1 }))
-        restart_soloist(me)
-    }
     if tag == 120 {
         save(c"even", num(if is_even() { 0 } else { 1 }))
         restart_soloist(me)
