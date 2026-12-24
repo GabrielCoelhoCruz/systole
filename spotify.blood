@@ -741,15 +741,19 @@ fn load_rail(me: Obj) needs { Rt } {
     // The old list stays on screen until the new one is whole.
     let _ = keep(me, c"railNew", list())
     if !my(me, c"rowsLists").ok() { let _ = keep(me, c"rowsLists", my(me, c"railNew")) }
-    api(me, k(c"/me/playlists?limit=50"), k(c"rail"))
+    // Two reloads can be under way at once. Only the newest one's answers count, whichever come first.
+    let n = my_n(me, c"asked") + 1
+    keep_n(me, c"asked", n)
+    let what = keep(me, c"wantRail", join(k(c"rail "), m(num(n), c"stringValue")))
+    api(me, k(c"/me/playlists?limit=50"), what)
 }
-fn rail_page(me: Obj, json: Obj) needs { Rt } {
-    if !is_a(at(json, c"items"), c"NSArray") { return }
+fn rail_page(me: Obj, what: Obj, json: Obj) needs { Rt } {
+    if !same(what, my(me, c"wantRail")) || !is_a(at(json, c"items"), c"NSArray") { return }
     let rows = my(me, c"railNew")
     let _ = mo(rows, c"addObjectsFromArray:", spotify_lists(at(json, c"items")))
     if !text_of(at(json, c"next")) { let _ = keep(me, c"rowsLists", rows) }
     let _ = m(my(me, c"tableLists"), c"reloadData")
-    if text_of(at(json, c"next")) { api(me, at(json, c"next"), k(c"rail")) } else { fill_adders(me) }
+    if text_of(at(json, c"next")) { api(me, at(json, c"next"), what) } else { fill_adders(me) }
     if !text_of(at(json, c"next")) && at(my(me, c"home"), c"recentRaw").ok() { show_home(me) }
 }
 
