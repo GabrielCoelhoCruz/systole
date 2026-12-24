@@ -41,6 +41,7 @@ pub extern service Rt {
     fn send_timer(o: Obj, s: Sel, every: f64, target: Obj, act: Sel, info: Obj, again: bool) -> Obj = "objc_msgSend"
     fn send_later(o: Obj, s: Sel, act: Sel, arg: Obj, delay: f64) -> Obj = "objc_msgSend"
     fn send_main(o: Obj, s: Sel, act: Sel, arg: Obj, wait: bool) -> Obj = "objc_msgSend"
+    fn send_plist(o: Obj, s: Sel, a: Obj, b: i64, c: i64, d: Obj) -> Obj = "objc_msgSend"
     fn send_cancel(o: Obj, s: Sel, target: Obj, act: Sel, arg: Obj) -> Obj = "objc_msgSend"
     fn send_bytes(o: Obj, s: Sel, b: [u8], enc: u64) -> Obj = "objc_msgSend"
     fn send_c(o: Obj, s: Sel, a: std.ffi.CStr) -> Obj = "objc_msgSend"
@@ -126,6 +127,7 @@ pub extern service Rt {
     @c_symbol("systole_resized") fn resized_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>
     @c_symbol("systole_scrolled") fn scrolled_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>
     @c_symbol("systole_scan") fn scan_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>
+    @c_symbol("systole_scanned") fn scanned_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>
     @c_symbol("systole_read") fn read_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>
     @c_symbol("systole_was_read") fn was_read_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>
     @c_symbol("systole_ended") fn ended_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>

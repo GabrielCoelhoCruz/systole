@@ -1,0 +1,105 @@
+namespace systole
+
+priv fn song_at(path: str, title: str) -> Obj needs { Rt } {
+    let t = dict()
+    put(t, c"id", ns(path))
+    put(t, c"url", ns(path))
+    put(t, c"art", ns(path))
+    put(t, c"title", ns(title))
+    put(t, c"artist", k(c"Vela Norte"))
+    put(t, c"secs", mf(cls(c"NSNumber"), c"numberWithDouble:", 61.5))
+    t
+}
+priv fn day(seconds: f64) -> Obj needs { Rt } { mf(cls(c"NSDate"), c"dateWithTimeIntervalSinceReferenceDate:", seconds) }
+priv fn folder(path: str) -> Obj needs { Rt } { mo(cls(c"NSArray"), c"arrayWithObject:", ns(path)) }
+priv fn listed(entry: Obj) -> Obj needs { Rt } { mo(cls(c"NSArray"), c"arrayWithObject:", entry) }
+
+test "a saved list comes back as it was" {
+    provide { Rt } {
+        let old = list()
+        let _ = mo(old, c"addObject:", entry_of(song_at("/m/Café 🎧/1.mp3", "Ünï\n\"x\""), num(5000000000), day(700000000.123456)))
+        let _ = mo(old, c"addObject:", entry_of(song_at("/m/2.mp3", ""), num(0), day(-5.0)))
+        assert same(index_of(index_data(old), folder("/m")), old)
+        assert count(index_of(index_data(list()), folder("/m"))) == 0
+    }
+}
+
+test "a missing, broken or foreign index is an empty one" {
+    provide { Rt } {
+        let good = index_data(listed(entry_of(song_at("/m/1.mp3", "One"), num(1), day(1.0))))
+        assert count(index_of(good, folder("/m"))) == 1
+        assert count(index_of(nil(), folder("/m"))) == 0
+        assert count(index_of(m(cls(c"NSData"), c"data"), folder("/m"))) == 0
+        assert count(index_of(mi(ns("not a list at all"), c"dataUsingEncoding:", 4), folder("/m"))) == 0
+        // Cut short, as after a full disk.
+        let half = Rt.send_ii(good, Rt.sel(c"subdataWithRange:"), 0, gi(good, c"length") / 2)
+        assert count(index_of(half, folder("/m"))) == 0
+        // A list where a dictionary belongs, and a format from another version.
+        assert count(index_of(packed(list()), folder("/m"))) == 0
+        let other = dict()
+        put(other, c"version", num(INDEX_VERSION + 1))
+        put(other, c"songs", listed(entry_of(song_at("/m/1.mp3", "One"), num(1), day(1.0))))
+        assert count(index_of(packed(other), folder("/m"))) == 0
+        put(other, c"version", ns("1"))
+        assert count(index_of(packed(other), folder("/m"))) == 0
+    }
+}
+
+test "a row that isn't a song is left out, the others stay" {
+    provide { Rt } {
+        let rows = list()
+        let _ = mo(rows, c"addObject:", ns("text"))
+        for name in [c"id", c"url", c"art", c"title", c"artist", c"secs"] {
+            let bad = song_at("/m/bad.mp3", "Bad")
+            put(bad, name, list())
+            let _ = mo(rows, c"addObject:", entry_of(bad, num(1), day(1.0)))
+        }
+        let _ = mo(rows, c"addObject:", entry_of(song_at("/m/1.mp3", "One"), num(1), day(1.0)))
+        let left = index_of(index_data(rows), folder("/m"))
+        assert count(left) == 1
+        assert same(at(at(item(left, 0), c"song"), c"title"), ns("One"))
+    }
+}
+
+test "only songs inside today's folders are shown" {
+    provide { Rt } {
+        let rows = list()
+        for path in ["/m/1.mp3", "/m/a/2.mp3", "/music/3.mp3", "/n/4.mp3"] { let _ = mo(rows, c"addObject:", entry_of(song_at(path, "x"), num(1), day(1.0))) }
+        let data = index_data(rows)
+        assert count(index_of(data, folder("/m"))) == 2
+        assert count(index_of(data, folder("/m/"))) == 2
+        assert count(index_of(data, folder("/"))) == 4
+        assert count(index_of(data, folder("/gone"))) == 0
+        assert count(index_of(data, list())) == 0
+    }
+}
+
+test "a file is read again when its size or date is another, older dates too" {
+    provide { Rt } {
+        let e = entry_of(song_at("/m/1.mp3", "One"), num(10), day(100.5))
+        assert is_unchanged(e, num(10), day(100.5))
+        assert !is_unchanged(e, num(11), day(100.5))
+        assert !is_unchanged(e, num(10), day(100.25))
+        assert !is_unchanged(e, num(10), day(101.0))
+        assert !is_unchanged(e, nil(), nil())
+        assert !is_unchanged(nil(), num(10), day(100.5))
+    }
+}
+
+test "a file that couldn't be read is tried again next time" {
+    provide { Rt } {
+        let unread = song_at("/m/1.mp3", "1")
+        let _ = mo(unread, c"removeObjectForKey:", k(c"secs"))
+        let e = entry_of(unread, num(10), day(100.5))
+        assert !is_unchanged(e, num(10), day(100.5))
+        assert count(index_of(index_data(listed(e)), folder("/m"))) == 1
+    }
+}
+
+test "a growing list is shown after a second, and then as it grows by a tenth" {
+    assert !worth_showing(0.5, 10, 0)
+    assert worth_showing(1.0, 1, 0)
+    assert !worth_showing(9.0, 0, 0)
+    assert !worth_showing(9.0, 99, 1000)
+    assert worth_showing(9.0, 100, 1000)
+}

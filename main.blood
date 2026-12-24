@@ -140,11 +140,7 @@ fn add_folder(me: Obj) needs { Rt } {
     let _ = mb(panel, c"setCanChooseDirectories:", true)
     let _ = mb(panel, c"setCanChooseFiles:", false)
     if gi(panel, c"runModal") != 1 { return }
-    let all = copy_list(saved(c"folders"))
-    if count(all) == 0 {
-        let home = m(m(cls(c"NSFileManager"), c"defaultManager"), c"homeDirectoryForCurrentUser")
-        let _ = mo(all, c"addObject:", m(mo(home, c"URLByAppendingPathComponent:", k(c"Music")), c"path"))
-    }
+    let all = music_folders()
     let _ = mo(all, c"addObject:", m(m(panel, c"URL"), c"path"))
     save(c"folders", all)
     start_scan(me)
@@ -259,6 +255,7 @@ fn delegate() -> Obj needs { Rt } {
     let _ = Rt.method_o(c, Rt.sel(c"windowDidResize:"), Rt.resized_cb(), c"v@:@")
     let _ = Rt.method_o(c, Rt.sel(c"scrolled:"), Rt.scrolled_cb(), c"v@:@")
     let _ = Rt.method_o(c, Rt.sel(c"scan:"), Rt.scan_cb(), c"v@:@")
+    let _ = Rt.method_o(c, Rt.sel(c"scanned:"), Rt.scanned_cb(), c"v@:@")
     let _ = Rt.method_o(c, Rt.sel(c"read:"), Rt.read_cb(), c"v@:@")
     let _ = Rt.method_o(c, Rt.sel(c"wasRead:"), Rt.was_read_cb(), c"v@:@")
     let _ = Rt.method_o(c, Rt.sel(c"ended:"), Rt.ended_cb(), c"v@:@")

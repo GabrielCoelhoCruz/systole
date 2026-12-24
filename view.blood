@@ -338,6 +338,7 @@ fn read_covers(me: Obj) needs { Rt } {
         }
     }
 }
+fn picture_in(tag: Obj) -> Obj needs { Rt } { m(mo(m(cls(c"NSImage"), c"alloc"), c"initWithData:", m(tag, c"dataValue")), c"autorelease") }
 /// Runs away from the main thread, so a slow disk or a large picture doesn't hold up the window. It must not touch the app's state.
 @c_fn("systole_read")
 pub fn on_read(this: Obj, cmd: Sel, path: Obj) needs { Rt } {
