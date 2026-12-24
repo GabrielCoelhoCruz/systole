@@ -33,7 +33,11 @@ fn did(me: Obj, what: Obj, json: Obj, code: i64) needs { Rt } {
         if page && !gb(my(me, c"keepPage"), c"isHidden") { show_kept(me, my_n(me, c"kept") == 0) }
         // Spotify may have made the change and only its answer was lost.
         if code >= 0 && (page || same(kind, k(c"like"))) { doubt(me, about) }
-        if my_n(me, c"section") == 7 && (same(kind, k(c"take")) || same(kind, k(c"order"))) { show_section(me, 7) }
+        if same(kind, k(c"take")) || same(kind, k(c"order")) {
+            // A search may have put the changed list aside. Its places are wrong now, so it is loaded again too.
+            if my_n(me, c"before") == 7 { let _ = keep(me, c"beforeRows", nil()) }
+            if my_n(me, c"section") == 7 { show_section(me, 7) }
+        }
         let why = at(at(json, c"error"), c"message")
         say_briefly(me, if my_n(me, c"narrow") == 1 { k(c"Spotify needs your OK first: open Home and choose Allow.") } else { join(k(c"Spotify didn't do that: "), if text_of(why) { why } else { k(c"no answer.") }) })
         settle_doubts(me)
@@ -107,6 +111,8 @@ fn check_saved(me: Obj, uri: Obj) needs { Rt } {
 }
 /// `what` is the uris asked about and, after a change that failed, how many changes there were by then.
 fn has_arrived(me: Obj, what: Obj, json: Obj) needs { Rt } {
+    // Without an answer the question is asked again later, or nobody needs it.
+    if !json.ok() { return }
     let uris = item(mo(what, c"componentsSeparatedByString:", k(c" ")), 0)
     let then = item(mo(what, c"componentsSeparatedByString:", k(c" ")), 1)
     if then.ok() && gi(then, c"integerValue") != my_n(me, c"changesMade") {
@@ -127,6 +133,9 @@ fn has_arrived(me: Obj, what: Obj, json: Obj) needs { Rt } {
                 load_rail(me)
             }
             show_kept(me, on)
+        } else if !Rt.get_bo(uri, Rt.sel(c"hasPrefix:"), k(c"spotify:track:")) && !Rt.get_bo(uri, Rt.sel(c"hasPrefix:"), k(c"spotify:episode:")) {
+            // A page that was left has no heart, but the sidebar may show it.
+            if then.ok() { load_rail(me) }
         } else if on != mo(my(me, c"savedIds"), c"objectForKey:", uri).ok() && (on || then.ok()) {
             flip_saved(me, uri)
             turned = true

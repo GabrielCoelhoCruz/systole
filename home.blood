@@ -442,6 +442,11 @@ fn tick_more(me: Obj) needs { Rt } {
 }
 fn more_arrived(me: Obj, json: Obj, code: i64) needs { Rt } {
     let ended = how_it_ended(code, json.ok())
+    if code == 429 {
+        // `asked_too_fast` has set when to ask again.
+        note(me, k(c"Spotify is limiting requests. Systole will ask for the rest again later."))
+        return
+    }
     if ended == Ended.Failed {
         // `wantMore` stays, or the next row to be drawn would ask at once.
         put_off(my(me, c"openNext"))
