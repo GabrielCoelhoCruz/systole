@@ -194,6 +194,8 @@ pub fn on_ready(this: Obj, cmd: Sel, note: Obj) needs { Rt } {
     // Lets go of old covers by itself; one that is needed again is fetched again.
     let _ = mi(keep(this, c"covers", m(new(c"NSCache"), c"autorelease")), c"setCountLimit:", 80)
     let _ = keep(this, c"waiting", dict())
+    // Reads covers inside files, as work you wait for.
+    let _ = mi(keep(this, c"reader", m(new(c"NSOperationQueue"), c"autorelease")), c"setQualityOfService:", 25)
     let _ = keep(this, c"queue", copy_list(saved(c"queue")))
     let _ = keep(this, c"liked", copy_list(saved(c"liked")))
     learn_liked(this)
@@ -257,6 +259,8 @@ fn delegate() -> Obj needs { Rt } {
     let _ = Rt.method_o(c, Rt.sel(c"windowDidResize:"), Rt.resized_cb(), c"v@:@")
     let _ = Rt.method_o(c, Rt.sel(c"scrolled:"), Rt.scrolled_cb(), c"v@:@")
     let _ = Rt.method_o(c, Rt.sel(c"scan:"), Rt.scan_cb(), c"v@:@")
+    let _ = Rt.method_o(c, Rt.sel(c"read:"), Rt.read_cb(), c"v@:@")
+    let _ = Rt.method_o(c, Rt.sel(c"wasRead:"), Rt.was_read_cb(), c"v@:@")
     let _ = Rt.method_o(c, Rt.sel(c"ended:"), Rt.ended_cb(), c"v@:@")
     for name in [c"mouseMoved:", c"mouseEntered:", c"mouseExited:"] { let _ = Rt.method_o(c, Rt.sel(name), Rt.point_cb(), c"v@:@") }
     let _ = Rt.method_o(c, Rt.sel(c"tableViewSelectionDidChange:"), Rt.picked_cb(), c"v@:@")
