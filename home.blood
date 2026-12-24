@@ -425,20 +425,43 @@ fn want_more(me: Obj, row: i64) needs { Rt } {
     let section = my_n(me, c"section")
     if !next.ok() || my(me, c"wantMore").ok() || gi(at(next, c"offset"), c"integerValue") == 0 { return }
     let end = if section == 4 { count(my(me, c"matchLarge")) + count(my(me, c"spotLarge")) } else { count(my(me, c"rowsLarge")) }
-    if row + 4 < end { return }
+    if row + 4 >= end { ask_more(me, next) }
+}
+fn ask_more(me: Obj, next: Obj) needs { Rt } {
+    let _ = keep(next, c"askAt", nil())
     let n = my_n(me, c"asked") + 1
     keep_n(me, c"asked", n)
     let what = keep(me, c"wantMore", join(k(c"more "), m(num(n), c"stringValue")))
     api(me, join(join(at(next, c"path"), k(c"&offset=")), m(at(next, c"offset"), c"stringValue")), what)
 }
-fn more_arrived(me: Obj, json: Obj) needs { Rt } {
+/// Asks again for a page that didn't come, while its list is still open.
+fn tick_more(me: Obj) needs { Rt } {
+    let next = my(me, c"openNext")
+    if !next.ok() || !my(me, c"wantMore").ok() || !due(next) { return }
+    ask_more(me, next)
+}
+fn more_arrived(me: Obj, json: Obj, code: i64) needs { Rt } {
+    let ended = how_it_ended(code, json.ok())
+    if ended == Ended.Failed {
+        // `wantMore` stays, or the next row to be drawn would ask at once.
+        put_off(my(me, c"openNext"))
+        note(me, k(c"Spotify didn't answer. Systole will ask for the rest again soon."))
+        return
+    }
     let _ = keep(me, c"wantMore", nil())
+    if ended == Ended.Refused {
+        let _ = keep(me, c"openNext", nil())
+        status(me, excuse(json, code))
+        return
+    }
+    if my_n(my(me, c"openNext"), c"tries") > 0 { status(me, k(c"")) }
+    let _ = keep(me, c"spotNote", nil())
     if my_n(me, c"section") == 4 {
         turn_page(me, at(json, c"tracks"))
         let songs = my(me, c"spotLarge")
         let found = spotify_tracks(at(at(json, c"tracks"), c"items"))
         for i in 0..count(found) { add_new(songs, item(found, i)) }
-        show_found(me, false, false)
+        show_found(me, false)
         return
     }
     turn_page(me, json)

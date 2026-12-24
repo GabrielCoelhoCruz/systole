@@ -568,7 +568,17 @@ fn token_arrived(me: Obj, json: Obj) needs { Rt } {
         let words = if my_n(me, c"lostChange") == 1 {
             if out { k(c"Spotify signed Systole out before your last change was made. Choose Connect Spotify to sign in again.") } else { k(c"Spotify didn't answer the sign-in, so your last change wasn't made.") }
         } else if out { k(c"Spotify signed Systole out. Choose Connect Spotify to sign in again.") } else { k(c"Spotify didn't answer the sign-in.") }
-        if lost && !out { say_briefly(me, words) } else { status(me, words) }
+        // A search or a next page that waited for the token goes without an answer too.
+        let searched = false
+        for i in 0..count(waited) {
+            let what = at(item(waited, i), c"what")
+            if my_n(me, c"section") == 4 && same(what, join(k(c"spot "), my(me, c"wantLarge"))) { searched = true }
+            // Signed out, asking again has no use.
+            if !out && same(what, my(me, c"wantMore")) { put_off(my(me, c"openNext")) }
+        }
+        // Other results can still come, and say this again instead of "Nothing found."
+        if searched { let _ = keep(me, c"spotNote", words) }
+        if lost && !out && !searched { say_briefly(me, words) } else { status(me, words) }
         show_link(me)
         return
     }
@@ -797,9 +807,21 @@ fn spotify_section(me: Obj, section: i64) needs { Rt } {
     api(me, path, what)
 }
 
-fn spotify_page(me: Obj, what: Obj, json: Obj) needs { Rt } {
+/// What to say when Spotify didn't send what was asked for.
+fn excuse(json: Obj, code: i64) -> Obj needs { Rt } {
+    let why = at(at(json, c"error"), c"message")
+    if code >= 400 && code < 500 && text_of(why) { join(k(c"Spotify: "), why) } else { k(c"Spotify didn't answer. Try again in a moment.") }
+}
+
+fn spotify_page(me: Obj, what: Obj, json: Obj, code: i64) needs { Rt } {
     if !same(what, my(me, c"wantPage")) || my_n(me, c"section") < 5 { return }
     let rows = my(me, c"rowsAll")
+    let ended = how_it_ended(code, json.ok())
+    if ended == Ended.Failed {
+        // What came before stays. Opening the page again asks again.
+        note(me, if count(rows) > 0 { k(c"Spotify didn't answer, so the rest of this list is missing. Open it again in a moment.") } else { excuse(json, code) })
+        return
+    }
     let section = my_n(me, c"section")
     let part = if section == 9 { at(json, c"tracks") } else { json }
     let more = if section == 6 { spotify_lists(at(part, c"items")) } else if section == 12 { show_rows(at(part, c"items")) } else if section == 13 { episode_rows(at(part, c"items"), my(me, c"openTitle")) } else { spotify_tracks(at(part, c"items"), number(at(part, c"offset")).to_i64()) }
@@ -813,11 +835,11 @@ fn spotify_page(me: Obj, what: Obj, json: Obj) needs { Rt } {
         }
     }
     let _ = mo(rows, c"addObjectsFromArray:", more)
-    keep_n(me, c"loaded", if text_of(at(part, c"next")) { 0 } else { 1 })
-    let problem = at(at(json, c"error"), c"message")
-    let closed = section == 7 && count(rows) == 0 && (problem.ok() || !is_a(at(json, c"items"), c"NSArray"))
+    keep_n(me, c"loaded", if text_of(at(part, c"next")) || ended == Ended.Refused { 0 } else { 1 })
+    let no_list = if ended == Ended.Refused { code == 403 || code == 404 } else { !is_a(at(json, c"items"), c"NSArray") }
+    let closed = section == 7 && count(rows) == 0 && no_list
     keep_n(me, c"closed", if closed { 1 } else { 0 })
-    status(me, if closed { k(c"Spotify doesn't share this playlist's songs with other apps. Play still plays all of it.") } else if text_of(problem) { join(k(c"Spotify: "), problem) } else if count(rows) == 0 { k(c"Nothing here yet.") } else { k(c"") })
+    status(me, if closed { k(c"Spotify doesn't share this playlist's songs with other apps. Play still plays all of it.") } else if ended == Ended.Refused { excuse(json, code) } else if count(rows) == 0 { k(c"Nothing here yet.") } else { k(c"") })
     tidy(me)
     // Search goes on long after an artist's own songs run out, so it stops after five pages.
     let enough = section == 9 && number(at(part, c"offset")) >= 40.0

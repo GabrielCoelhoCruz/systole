@@ -35,6 +35,14 @@ fn fetch_request(me: Obj, request: Obj, what: Obj) needs { Rt } {
     let _ = m(task, c"resume")
 }
 
+/// Sets when to ask again for what `o` waits for, later after each failure; `due` tells when it is time.
+fn put_off(o: Obj) needs { Rt } {
+    if !o.ok() { return }
+    keep_n(o, c"tries", my_n(o, c"tries") + 1)
+    let _ = keep(o, c"askAt", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.now() + pause_after(my_n(o, c"tries"))))
+}
+fn due(o: Obj) -> bool needs { Rt } { my(o, c"askAt").ok() && number(my(o, c"askAt")) <= Rt.now() }
+
 /// Asks the catalogue for songs; a later question makes the answer to this one stale.
 fn ask(me: Obj, address: Obj, small: bool) -> Obj needs { Rt } {
     let n = my_n(me, c"asked") + 1
@@ -64,6 +72,10 @@ fn search(me: Obj, text: Obj, small: bool) needs { Rt } {
     let _ = keep(me, if small { c"spotSmall" } else { c"spotLarge" }, nil())
     let _ = keep(me, if small { c"openSmall" } else { c"openLarge" }, nil())
     let what = ask(me, address, small)
+    if !small {
+        let _ = keep(me, c"spotNote", nil())
+        keep_n(me, c"openFailed", 0)
+    }
     // Spotify answers the same question on its own; the results meet in `show_found`.
     let songs = join(k(c"/search?type=track&limit=10&q="), escaped(text))
     if !small {
@@ -74,12 +86,13 @@ fn search(me: Obj, text: Obj, small: bool) needs { Rt } {
 }
 
 /// Search results: this Mac first, then Spotify, then the open catalogue.
-priv fn show_found(me: Obj, small: bool, failed: bool) needs { Rt } {
+priv fn show_found(me: Obj, small: bool) needs { Rt } {
     let rows = copy_list(my(me, if small { c"matchSmall" } else { c"matchLarge" }))
     let _ = mo(rows, c"addObjectsFromArray:", copy_list(my(me, if small { c"spotSmall" } else { c"spotLarge" })))
     let _ = mo(rows, c"addObjectsFromArray:", copy_list(my(me, if small { c"openSmall" } else { c"openLarge" })))
     let _ = keep(me, if small { c"rowsSmall" } else { c"rowsLarge" }, rows)
-    if !small { status(me, if count(rows) > 0 { k(c"") } else if failed { k(c"The catalogue didn't answer. Your own music still plays.") } else { k(c"Nothing found.") }) }
+    // Without Spotify's part the results aren't whole, even when others have some.
+    if !small && my(me, c"spotNote").ok() { note(me, my(me, c"spotNote")) } else if !small { status(me, if count(rows) > 0 { k(c"") } else if my_n(me, c"openFailed") == 1 { k(c"The catalogue didn't answer. Your own music still plays.") } else { k(c"Nothing found.") }) }
     reload(me)
 }
 
@@ -127,10 +140,13 @@ pub fn on_done(this: Obj, cmd: Sel, session: Obj, task: Obj, problem: Obj) needs
     // Soloist's socket ends here too, and it never had an answer to read.
     if !bytes.ok() { return }
     if asked_too_fast(this, task, what) { return }
+    let answer = m(task, c"response")
+    // Half an answer is no answer.
+    let code = if !problem.ok() && is_a(answer, c"NSHTTPURLResponse") { gi(answer, c"statusCode") } else { 0 }
     if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"art ")) {
         let address = mi(what, c"substringFromIndex:", 4)
         let image = m(mo(m(cls(c"NSImage"), c"alloc"), c"initWithData:", bytes), c"autorelease")
-        if !problem.ok() && image.ok() { art_arrived(this, address, image) }
+        if how_it_ended(code, image.ok()) == Ended.Answered { art_arrived(this, address, image) } else { art_failed(this, address) }
         return
     }
     if same(what, k(c"soloist")) {
@@ -138,14 +154,13 @@ pub fn on_done(this: Obj, cmd: Sel, session: Obj, task: Obj, problem: Obj) needs
         return
     }
     let json = Rt.send_oio(cls(c"NSJSONSerialization"), Rt.sel(c"JSONObjectWithData:options:error:"), bytes, 0, nil())
-    let lost = unanswered(gi(m(task, c"response"), c"statusCode"), problem.ok())
+    let lost = unanswered(code)
     if same(what, k(c"token")) {
         let quiet = lost && miss_waiting(this)
         keep_n(this, c"quietly", 0)
         if !quiet { token_arrived(this, json) }
         return
     }
-    // Half an answer is no answer.
     if lost && miss(this, what, m(m(m(task, c"originalRequest"), c"URL"), c"absoluteString")) { json = nil() }
     if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"rail ")) {
         rail_page(this, what, json)
@@ -173,11 +188,11 @@ pub fn on_done(this: Obj, cmd: Sel, session: Obj, task: Obj, problem: Obj) needs
         return
     }
     if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"did ")) {
-        did(this, what, json, gi(m(task, c"response"), c"statusCode"))
+        did(this, what, json, code)
         return
     }
     if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"words ")) {
-        lyrics_arrived(this, mi(what, c"substringFromIndex:", 6), json)
+        lyrics_arrived(this, mi(what, c"substringFromIndex:", 6), json, code)
         return
     }
     if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"home ")) {
@@ -189,7 +204,7 @@ pub fn on_done(this: Obj, cmd: Sel, session: Obj, task: Obj, problem: Obj) needs
         return
     }
     if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"more ")) {
-        if same(what, my(this, c"wantMore")) { more_arrived(this, json) }
+        if same(what, my(this, c"wantMore")) { more_arrived(this, json, code) }
         return
     }
     if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"about ")) {
@@ -201,7 +216,7 @@ pub fn on_done(this: Obj, cmd: Sel, session: Obj, task: Obj, problem: Obj) needs
         return
     }
     if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"page ")) {
-        spotify_page(this, what, json)
+        spotify_page(this, what, json, code)
         return
     }
     let from_spotify = Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"spot "))
@@ -211,17 +226,18 @@ pub fn on_done(this: Obj, cmd: Sel, session: Obj, task: Obj, problem: Obj) needs
     if from_spotify {
         let _ = keep(this, if small { c"spotSmall" } else { c"spotLarge" }, spotify_tracks(at(at(json, c"tracks"), c"items")))
         if !small && my_n(this, c"section") == 4 {
+            let _ = keep(this, c"spotNote", if how_it_ended(code, json.ok()) == Ended.Answered { nil() } else { excuse(json, code) })
             turn_page(this, at(json, c"tracks"))
             strip_arrived(this, json)
         }
-        show_found(this, small, false)
+        show_found(this, small)
         return
     }
-    let failed = problem.ok() || !is_a(at(json, c"data"), c"NSArray")
     let found = catalogue_tracks(json)
     if small || my_n(this, c"section") == 4 {
         let _ = keep(this, if small { c"openSmall" } else { c"openLarge" }, found)
-        show_found(this, small, failed)
+        if !small { keep_n(this, c"openFailed", if is_a(at(json, c"data"), c"NSArray") { 0 } else { 1 }) }
+        show_found(this, small)
         return
     }
     let _ = keep(this, c"rowsAll", found)
@@ -532,13 +548,15 @@ pub fn on_tick(this: Obj, cmd: Sel, timer: Obj) needs { Rt } {
     if is_demo() { take_picture(this) }
     tick_spotify(this)
     tick_again(this)
+    tick_covers(this)
+    tick_more(this)
     tick_missed(this)
     tick_sleep(this)
     note_heard(this)
     want_lyrics(this)
     show_words(this)
     let brief = my_n(this, c"brief")
-    if brief == 1 { status(this, k(c"")) } else if brief > 1 { keep_n(this, c"brief", brief - 1) }
+    if brief == 1 { status(this, my(this, c"nextNote")) } else if brief > 1 { keep_n(this, c"brief", brief - 1) }
     let playing = m(my(this, c"player"), c"currentItem")
     if playing.ok() && gi(playing, c"status") == 2 {
         // A song that can't play gives way to the next one, three times at most.

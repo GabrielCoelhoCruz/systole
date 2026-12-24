@@ -201,7 +201,8 @@ fn cover(me: Obj, view: Obj, track: Obj) needs { Rt } {
     let waiting = my(me, c"waiting")
     let others = mo(waiting, c"objectForKey:", address)
     if others.ok() {
-        let _ = mo(others, c"addObject:", view)
+        // A row is drawn many times while its cover is on the way.
+        if !Rt.get_bo(others, Rt.sel(c"containsObject:"), view) { let _ = mo(others, c"addObject:", view) }
         return
     }
     let _ = moo(waiting, c"setObject:forKey:", mo(cls(c"NSMutableArray"), c"arrayWithObject:", view), address)
@@ -216,6 +217,37 @@ fn art_arrived(me: Obj, address: Obj, image: Obj) needs { Rt } {
         if same(my(view, c"shows"), address) { hang(view, image) }
     }
     let _ = mo(my(me, c"waiting"), c"removeObjectForKey:", address)
+}
+
+/// The views go on waiting, so drawing a row again doesn't ask again; `tick_covers` does, after a pause.
+fn art_failed(me: Obj, address: Obj) needs { Rt } {
+    let views = mo(my(me, c"waiting"), c"objectForKey:", address)
+    // A cover inside a file comes when the file is read, not from the network.
+    if views.ok() && Rt.get_bo(address, Rt.sel(c"hasPrefix:"), k(c"http")) { put_off(views) }
+}
+/// Asks again for covers that didn't come, and forgets those whose views have moved on to another.
+fn tick_covers(me: Obj) needs { Rt } {
+    let waiting = my(me, c"waiting")
+    let all = m(waiting, c"allKeys")
+    for i in 0..count(all) {
+        let address = item(all, i)
+        let views = mo(waiting, c"objectForKey:", address)
+        if due(views) {
+            let wanted = false
+            // A card that a narrow window left out has no window, and waits until it is back.
+            let seen = false
+            for j in 0..count(views) {
+                if same(my(item(views, j), c"shows"), address) {
+                    wanted = true
+                    if m(item(views, j), c"window").ok() { seen = true }
+                }
+            }
+            if seen {
+                let _ = keep(views, c"askAt", nil())
+                fetch(me, address, join(k(c"art "), address))
+            } else if !wanted { let _ = mo(waiting, c"removeObjectForKey:", address) }
+        }
+    }
 }
 
 // ---- Song lists.
@@ -905,6 +937,7 @@ fn beat(side: f64, tile: bool) -> Obj needs { Rt } {
 // ---- Keeping the screen true.
 
 fn status(me: Obj, text: Obj) needs { Rt } {
+    let _ = keep(me, c"nextNote", nil())
     // A list that arrives has nothing to say, and that doesn't cut short what was just said.
     if gi(text, c"length") == 0 && my_n(me, c"brief") > 1 { return }
     let note = my(me, c"status")
@@ -919,6 +952,8 @@ fn say_briefly(me: Obj, text: Obj) needs { Rt } {
     status(me, text)
     keep_n(me, c"brief", 6)
 }
+/// Says that something didn't come, after whatever is being said briefly: that can be about a change that was lost.
+fn note(me: Obj, text: Obj) needs { Rt } { if my_n(me, c"brief") > 1 { let _ = keep(me, c"nextNote", text) } else { status(me, text) } }
 
 fn show_track(me: Obj) needs { Rt } {
     let track = current(me)
