@@ -266,6 +266,8 @@ fn start_scan(me: Obj) needs { Rt } {
     let _ = keep(me, c"scanner", Rt.send_timer(cls(c"NSTimer"), Rt.sel(c"scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:"), 0.02, me, Rt.sel(c"scan:"), nil(), true))
 }
 
+fn picture_in(tag: Obj) -> Obj needs { Rt } { m(mo(m(cls(c"NSImage"), c"alloc"), c"initWithData:", m(tag, c"dataValue")), c"autorelease") }
+
 fn read_file(me: Obj, path: Obj) needs { Rt } {
     let asset = mo(cls(c"AVURLAsset"), c"assetWithURL:", mo(cls(c"NSURL"), c"fileURLWithPath:", path))
     let t = dict()
@@ -280,15 +282,8 @@ fn read_file(me: Obj, path: Obj) needs { Rt } {
         let key = m(tag, c"commonKey")
         let text = m(tag, c"stringValue")
         if same(key, k(c"artwork")) {
-            let image = m(mo(m(cls(c"NSImage"), c"alloc"), c"initWithData:", m(tag, c"dataValue")), c"autorelease")
-            if image.ok() {
-                // The restored song may already be waiting for this cover.
-                art_arrived(me, path, image)
-                // A cover inside a file can't be asked for again, so it is kept.
-                if !my(me, c"ownCovers").ok() { let _ = keep(me, c"ownCovers", dict()) }
-                let _ = moo(my(me, c"ownCovers"), c"setObject:forKey:", image, path)
-                put(t, c"art", path)
-            }
+            // Only noted here. `on_read` reads it again when it is to be seen.
+            if picture_in(tag).ok() { put(t, c"art", path) }
         } else if text.ok() && gi(text, c"length") > 0 {
             if same(key, k(c"title")) { put(t, c"title", text) }
             if same(key, k(c"artist")) { put(t, c"artist", text) }
