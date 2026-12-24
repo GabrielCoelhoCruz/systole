@@ -121,7 +121,7 @@ test "a playlist without a snapshot is not trusted" {
         let _ = serve(me, up_to(120), c"one")
         open_at(me, 7, c"a")
         while count(my(me, c"later")) > 1 { let _ = mi(my(me, c"later"), c"removeObjectAtIndex:", 0) }
-        learn_mark(me, k(c"a"), nil())
+        learn_mark(me, my(kept_list(me, songs_path(k(c"a"))), c"about"), nil())
         assert serve(me, up_to(120), c"one") == 3
     }
 }
@@ -132,7 +132,7 @@ test "a snapshot that comes after the second page says nothing about the first" 
         open_at(me, 7, c"a")
         let _ = mi(my(me, c"later"), c"removeObjectAtIndex:", 0)
         assert serve(me, up_to(120), c"one") == 3
-        learn_mark(me, k(c"a"), k(c"late"))
+        learn_mark(me, my(kept_list(me, songs_path(k(c"a"))), c"about"), k(c"late"))
         open_at(me, 7, c"a")
         assert serve(me, up_to(120), c"late") == 3
     }
@@ -333,5 +333,67 @@ test "the oldest lists make room, never the open one" {
         open_at(me, 7, c"e")
         assert serve(me, up_to(2500), c"one") == 1
         assert count(my(me, c"rowsAll")) == LONGEST
+    }
+}
+
+/// Lets every question but those about lists go unanswered.
+fn drop_others(me: Obj) needs { Rt } {
+    let left = list()
+    let all = my(me, c"later")
+    for i in 0..count(all) { if Rt.get_bo(at(item(all, i), c"what"), Rt.sel(c"hasPrefix:"), k(c"list ")) { let _ = mo(left, c"addObject:", item(all, i)) } }
+    let _ = keep(me, c"later", left)
+}
+
+test "an unlike that fails while the likes load doesn't lose the song" {
+    provide { Rt } {
+        let me = list_app()
+        load_saved(me)
+        drop_others(me)
+        open_at(me, 5, c"")
+        assert serve(me, up_to(180), c"", 2) == 2
+        like_on_spotify(me, song(60))
+        let _ = keep(me, c"rowsLarge", list())
+        open_at(me, 10, c"")
+        did(me, join(k(c"did like "), song_uri(60)), nil(), 500)
+        let _ = m(my(me, c"later"), c"removeAllObjects")
+        tick_lists(me)
+        let _ = serve(me, up_to(180), c"")
+        open_at(me, 5, c"")
+        let _ = serve(me, up_to(180), c"")
+        assert on_screen(me) == up_to(180)
+    }
+}
+
+test "a like of a song nobody has at hand is read from Spotify, also while the likes load" {
+    provide { Rt } {
+        let me = list_app()
+        open_at(me, 5, c"")
+        assert serve(me, up_to(180), c"", 2) == 2
+        list_liked(me, song_uri(900), true)
+        let now: Vec<i64> = [900]
+        for i in 0..180i64 { now.push(i) }
+        let _ = m(my(me, c"later"), c"removeAllObjects")
+        tick_lists(me)
+        let _ = serve(me, now, c"")
+        assert on_screen(me) == now
+    }
+}
+
+test "a snapshot asked for at an earlier opening says nothing about this one" {
+    provide { Rt } {
+        let me = list_app()
+        open_at(me, 7, c"a")
+        let _ = serve(me, up_to(180), c"one")
+        open_at(me, 7, c"a")
+        let late = at(item(my(me, c"later"), 0), c"what")
+        let _ = m(my(me, c"later"), c"removeAllObjects")
+        let _ = keep(kept_list(me, songs_path(k(c"a"))), c"what", nil())
+        // Changed far down, after the question that is still on its way.
+        let now = up_to(180)
+        now[120] = 999
+        open_at(me, 7, c"a")
+        about_arrived(me, mi(late, c"substringFromIndex:", 6), json_of(c"snapshot_id", k(c"one")))
+        let _ = serve(me, now, c"two")
+        assert on_screen(me) == now
     }
 }

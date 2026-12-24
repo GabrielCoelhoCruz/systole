@@ -1357,7 +1357,9 @@ fn return_from_search(me: Obj) needs { Rt } {
     let rows = my(me, c"beforeRows")
     let _ = keep(me, c"wantLarge", nil())
     go_to(me, my(me, c"beforeOpen"))
-    if count(rows) == 0 || section == 9 || section == 10 || section == 14 {
+    // Signed out meanwhile, a Spotify page has only that to say.
+    let out = section >= 5 && !my(me, c"refresh").ok()
+    if count(rows) == 0 || section == 9 || section == 10 || section == 14 || out {
         show_section(me, section)
         return
     }

@@ -70,12 +70,21 @@ fn list_open(me: Obj) needs { Rt } {
     let _ = mo(my(me, c"rowsAll"), c"setArray:", shown(one))
     keep_n(me, c"loaded", 0)
     status(me, if count(shown(one)) > 0 { k(c"") } else { k(c"Loading…") })
-    if my(one, c"what").ok() { ask_about(me, one) } else { check_list(me, one) }
+    if !my(one, c"what").ok() {
+        check_list(me, one)
+    } else if my_n(one, c"section") == 7 {
+        // Its answer is on the way, and so is the snapshot that goes with it. This one is for the words above the songs.
+        api(me, about_path(my(one, c"openList")), join(k(c"about "), my(one, c"openList")))
+    }
 }
-/// What a playlist says about itself, with the snapshot it is at.
+/// What a playlist says about itself, with the snapshot it is at. The number tells this question from earlier ones.
 fn ask_about(me: Obj, one: Obj) needs { Rt } {
+    if my_n(one, c"section") != 7 { return }
     let id = my(one, c"openList")
-    if my_n(one, c"section") == 7 { api(me, about_path(id), join(k(c"about "), id)) }
+    let n = my_n(me, c"asked") + 1
+    keep_n(me, c"asked", n)
+    let _ = keep(one, c"about", join(join(id, k(c" ")), number_word(n)))
+    api(me, about_path(id), join(k(c"about "), my(one, c"about")))
 }
 /// Asks for the first page, which tells whether the kept songs still hold.
 fn check_list(me: Obj, one: Obj) needs { Rt } {
@@ -227,10 +236,10 @@ fn list_page(me: Obj, what: Obj, json: Obj, code: i64) needs { Rt } {
     }
     first_page(me, one, json)
 }
-/// The snapshot a playlist is at, or nil when Spotify didn't say.
-fn learn_mark(me: Obj, id: Obj, mark: Obj) needs { Rt } {
-    let one = kept_list(me, songs_path(id))
-    if !one.ok() || my_n(one, c"marking") == 0 { return }
+/// The snapshot a playlist is at, or nil when Spotify didn't say. `about` is the question; only the last one for the list counts.
+fn learn_mark(me: Obj, about: Obj, mark: Obj) needs { Rt } {
+    let one = kept_list(me, songs_path(item(mo(about, c"componentsSeparatedByString:", k(c" ")), 0)))
+    if !same(my(one, c"about"), about) || my_n(one, c"marking") == 0 { return }
     keep_n(one, c"marking", 0)
     let _ = keep(one, c"nextMark", mark)
     let held = my(one, c"held")
@@ -363,7 +372,7 @@ fn list_liked(me: Obj, uris: Obj, on: bool) needs { Rt } {
                 put(fresh, c"spot", num(0))
                 put(fresh, c"added", mo(m(new(c"NSISO8601DateFormatter"), c"autorelease"), c"stringFromDate:", m(cls(c"NSDate"), c"date")))
                 let _ = Rt.send_oi(rows, Rt.sel(c"insertObject:atIndex:"), fresh, 0)
-            } else { keep_n(one, c"unsure", 1) }
+            } else { distrust(one) }
         } else if !on && where >= 0 {
             shift(rows, where + 1, by)
             let _ = mi(rows, c"removeObjectAtIndex:", where)
@@ -376,10 +385,12 @@ fn list_liked(me: Obj, uris: Obj, on: bool) needs { Rt } {
     }
     let _ = keep(one, c"rows", rows)
 }
-/// Spotify didn't do what was asked, or its answer was lost.
+/// The kept songs may be wrong: Spotify didn't do what was asked, or this app can't follow what it did.
+/// Loading starts over from the first page, as only a full load makes the list sure again.
 fn distrust(one: Obj) needs { Rt } {
     if !one.ok() { return }
     drop_question(one)
+    keep_n(one, c"from", 0)
     keep_n(one, c"unsure", 1)
 }
 /// The open playlist was put in another order or lost songs, on screen and at Spotify.
