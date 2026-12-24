@@ -535,11 +535,11 @@ fn tick_login(me: Obj) needs { Rt } {
         return
     }
     let form = join(join(k(c"grant_type=authorization_code&redirect_uri=http%3A%2F%2F127.0.0.1%3A8989%2Flogin&code="), escaped(code)), k(c"&code_verifier="))
-    keep_n(me, c"signing", 1)
-    ask_token(me, join(form, my(me, c"verifier")))
+    ask_token(me, join(form, my(me, c"verifier")), k(c"token new"))
 }
 
-fn ask_token(me: Obj, form: Obj) needs { Rt } {
+/// `what` is "token new" for a sign-in and "token" when the saved one is renewed.
+fn ask_token(me: Obj, form: Obj, what: Obj) needs { Rt } {
     let url = mo(cls(c"NSURL"), c"URLWithString:", join(site(c"spotifyAccounts", c"https://accounts.spotify.com"), k(c"/api/token")))
     let r = mo(cls(c"NSMutableURLRequest"), c"requestWithURL:", url)
     let _ = mo(r, c"setHTTPMethod:", k(c"POST"))
@@ -547,16 +547,18 @@ fn ask_token(me: Obj, form: Obj) needs { Rt } {
     let body = join(join(form, k(c"&client_id=")), saved(c"spotifyClient"))
     let _ = mo(r, c"setHTTPBody:", mi(body, c"dataUsingEncoding:", 4))
     keep_n(me, c"tokenAsked", 1)
-    fetch_request(me, r, k(c"token"))
+    fetch_request(me, r, what)
 }
 
-fn token_arrived(me: Obj, json: Obj) needs { Rt } {
+fn token_arrived(me: Obj, json: Obj, signing: bool) needs { Rt } {
     keep_n(me, c"tokenAsked", 0)
     let token = at(json, c"access_token")
     if !text_of(token) {
         let waited = my(me, c"later")
         let _ = keep(me, c"later", list())
-        let out = same(at(json, c"error"), k(c"invalid_grant"))
+        let refused = same(at(json, c"error"), k(c"invalid_grant"))
+        // Refusing a new sign-in doesn't end the saved one.
+        let out = refused && !signing
         if out {
             store_token(me, nil())
             let _ = keep(me, c"refresh", nil())
@@ -567,7 +569,7 @@ fn token_arrived(me: Obj, json: Obj) needs { Rt } {
         if lost { keep_n(me, c"lostChange", 1) }
         let words = if my_n(me, c"lostChange") == 1 {
             if out { k(c"Spotify signed Systole out before your last change was made. Choose Connect Spotify to sign in again.") } else { k(c"Spotify didn't answer the sign-in, so your last change wasn't made.") }
-        } else if out { k(c"Spotify signed Systole out. Choose Connect Spotify to sign in again.") } else { k(c"Spotify didn't answer the sign-in.") }
+        } else if out { k(c"Spotify signed Systole out. Choose Connect Spotify to sign in again.") } else if refused { k(c"Spotify didn't accept that sign-in. Try again.") } else { k(c"Spotify didn't answer the sign-in.") }
         // A search or a next page that waited for the token goes without an answer too.
         let searched = false
         for i in 0..count(waited) {
@@ -591,8 +593,7 @@ fn token_arrived(me: Obj, json: Obj) needs { Rt } {
     let _ = keep(me, c"tokenEnds", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.now() + number(at(json, c"expires_in")) - 60.0))
     if text_of(at(json, c"refresh_token")) {
         // Signing in again also counts: it may have allowed more than before.
-        let first = !my(me, c"refresh").ok() || my_n(me, c"signing") == 1
-        keep_n(me, c"signing", 0)
+        let first = !my(me, c"refresh").ok() || signing
         store_token(me, at(json, c"refresh_token"))
         let _ = keep(me, c"refresh", at(json, c"refresh_token"))
         if first {
@@ -633,7 +634,7 @@ fn ask_spotify(me: Obj, how: Obj, path: Obj, body: Obj, what: Obj) needs { Rt } 
         put(d, c"how", how)
         put(d, c"body", body)
         let _ = mo(my(me, c"later"), c"addObject:", d)
-        if my_n(me, c"tokenAsked") == 0 { ask_token(me, join(k(c"grant_type=refresh_token&refresh_token="), escaped(my(me, c"refresh")))) }
+        if my_n(me, c"tokenAsked") == 0 { ask_token(me, join(k(c"grant_type=refresh_token&refresh_token="), escaped(my(me, c"refresh"))), k(c"token")) }
         return
     }
     let whole = if Rt.get_bo(path, Rt.sel(c"hasPrefix:"), k(c"/")) { join(site(c"spotifyApi", c"https://api.spotify.com/v1"), path) } else { path }
@@ -653,15 +654,22 @@ fn ask_spotify(me: Obj, how: Obj, path: Obj, body: Obj, what: Obj) needs { Rt } 
     fetch_request(me, r, what)
 }
 
+/// Seconds that a 429 asks to wait.
+fn pause_asked(answer: Obj) -> f64 needs { Rt } {
+    let pause = mo(answer, c"valueForHTTPHeaderField:", k(c"Retry-After"))
+    if pause.ok() { gf(pause, c"doubleValue") } else { 3.0 }
+}
 /// Spotify asks for a pause when questions come too fast. True when this one will be asked again.
 fn asked_too_fast(me: Obj, task: Obj, what: Obj) -> bool needs { Rt } {
     let answer = m(task, c"response")
     if !is_a(answer, c"NSHTTPURLResponse") || gi(answer, c"statusCode") != 429 || !my(me, c"refresh").ok() { return false }
     let request = m(task, c"originalRequest")
     if !same(m(request, c"HTTPMethod"), k(c"GET")) { return false }
-    let pause = mo(answer, c"valueForHTTPHeaderField:", k(c"Retry-After"))
-    let seconds = if pause.ok() { gf(pause, c"doubleValue") } else { 3.0 }
+    let seconds = pause_asked(answer)
     if seconds > 120.0 {
+        // A next page is asked for by itself, but not before Spotify allows it.
+        let next = my(me, c"openNext")
+        if next.ok() && same(what, my(me, c"wantMore")) { let _ = keep(next, c"askAt", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.now() + seconds)) }
         say_briefly(me, k(c"Spotify is limiting requests for a while. Playing still works."))
         return false
     }
@@ -682,7 +690,7 @@ fn tick_again(me: Obj) needs { Rt } {
     api(me, at(first, c"path"), at(first, c"what"))
 }
 
-// ---- What the window opens with: the sidebar, likes and Home. No answer means asking again later.
+// ---- What the window opens with: the sidebar, likes and Home, and what is saved. No answer means asking again later.
 
 /// Seconds between one round of asking and the next.
 const PAUSE: f64 = 15.0
@@ -690,7 +698,12 @@ const PAUSE: f64 = 15.0
 /// Puts a question aside for the next round, unless nobody needs it any more. False when it isn't one the window opens with.
 fn miss(me: Obj, what: Obj, path: Obj) -> bool needs { Rt } {
     let rail = Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"rail "))
-    if !rail && !same(what, k(c"saved")) && !same(what, k(c"me")) && !Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"home ")) { return false }
+    if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"has ")) {
+        // Asked for a page or the playing song, it is of no use once that has gone. After a failed change it always is.
+        let words = mo(what, c"componentsSeparatedByString:", k(c" "))
+        let uri = item(words, 1)
+        if count(words) < 3 && !same(uri, page_uri(me)) && !same(uri, at(current(me), c"id")) { return true }
+    } else if !rail && !same(what, k(c"saved")) && !same(what, k(c"me")) && !Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"home ")) { return false }
     // A newer reload of the sidebar took over from this one.
     if rail && !same(what, my(me, c"wantRail")) { return true }
     if !my(me, c"missed").ok() { let _ = keep(me, c"missed", dict()) }

@@ -155,10 +155,13 @@ pub fn on_done(this: Obj, cmd: Sel, session: Obj, task: Obj, problem: Obj) needs
     }
     let json = Rt.send_oio(cls(c"NSJSONSerialization"), Rt.sel(c"JSONObjectWithData:options:error:"), bytes, 0, nil())
     let lost = unanswered(code)
-    if same(what, k(c"token")) {
-        let quiet = lost && miss_waiting(this)
+    let signing = same(what, k(c"token new"))
+    if signing || same(what, k(c"token")) {
+        // A sign-in that failed says nothing about the saved one, so the window's questions can still be asked with that.
+        let quiet = (lost || code == 429 || signing && code >= 400) && miss_waiting(this) && !signing
+        if code == 429 { let _ = keep(this, c"missedAt", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.now() + std.num.max(pause_asked(answer) - PAUSE, 0.0))) }
         keep_n(this, c"quietly", 0)
-        if !quiet { token_arrived(this, json) }
+        if !quiet { token_arrived(this, json, signing) }
         return
     }
     if lost && miss(this, what, m(m(m(task, c"originalRequest"), c"URL"), c"absoluteString")) { json = nil() }
