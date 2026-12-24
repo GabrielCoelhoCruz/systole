@@ -23,6 +23,8 @@ launch; both apps were signed in to the same account and neither was making the 
 memory and CPU were read earlier that evening than Systole's. Launch is the middle of seven runs,
 taken in turns. Spotify had an animated song video on screen, which is part of its CPU.
 
+After 20 minutes open, Systole was at 148 MB. We have no such reading for Spotify.
+
 Spotify's app also does far more. [`bench/bench.swift`](bench/bench.swift) is the ruler, so you can
 check on your own Mac.
 
