@@ -11,6 +11,7 @@ fn change(me: Obj, how: std.ffi.CStr, path: Obj, body: Obj, what: Obj) needs { R
     }
     keep_n(me, c"changesMade", my_n(me, c"changesMade") + 1)
     keep_n(me, c"changesOut", my_n(me, c"changesOut") + 1)
+    if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"like ")) { list_liked(me, mi(what, c"substringFromIndex:", 5), same(k(how), k(c"PUT"))) }
     ask_spotify(me, k(how), path, body, join(k(c"did "), what))
 }
 /// Ends a request that never left this Mac. True when it was a change, which has to be taken back on screen.
@@ -29,11 +30,18 @@ fn did(me: Obj, what: Obj, json: Obj, code: i64) needs { Rt } {
         let about = item(mo(what, c"componentsSeparatedByString:", k(c" ")), 2)
         let page = same(kind, k(c"keep")) && same(about, page_uri(me))
         // The heart, or Save, was turned before the answer came, so it turns back.
-        if same(kind, k(c"like")) { flip_saved(me, about) }
+        if same(kind, k(c"like")) {
+            flip_saved(me, about)
+            let first = item(mo(about, c"componentsSeparatedByString:", k(c",")), 0)
+            list_liked(me, about, mo(my(me, c"savedIds"), c"objectForKey:", first).ok())
+            distrust(liked_list(me))
+        }
+        if same(kind, k(c"add")) { distrust(kept_list(me, songs_path(about))) }
         if page && !gb(my(me, c"keepPage"), c"isHidden") { show_kept(me, my_n(me, c"kept") == 0) }
         // Spotify may have made the change and only its answer was lost.
         if code >= 0 && (page || same(kind, k(c"like"))) { doubt(me, about) }
         if same(kind, k(c"take")) || same(kind, k(c"order")) {
+            forget_list(me, kept_list(me, songs_path(about)))
             // A search may have put the changed list aside. Its places are wrong now, so it is loaded again too.
             if my_n(me, c"before") == 7 { let _ = keep(me, c"beforeRows", nil()) }
             if my_n(me, c"section") == 7 { show_section(me, 7) }
@@ -44,6 +52,7 @@ fn did(me: Obj, what: Obj, json: Obj, code: i64) needs { Rt } {
         return
     }
     settle_doubts(me)
+    if same(kind, k(c"add")) { list_grew(me, item(mo(what, c"componentsSeparatedByString:", k(c" ")), 2), item(mo(what, c"componentsSeparatedByString:", k(c" ")), 3)) }
     if same(kind, k(c"made")) {
         let song = item(mo(what, c"componentsSeparatedByString:", k(c" ")), 2)
         if text_of(song) && gi(song, c"length") > 0 { add_to_list(me, at(json, c"id"), mo(song, c"componentsSeparatedByString:", k(c",")), at(json, c"name")) }
@@ -100,18 +109,12 @@ fn like_on_spotify(me: Obj, track: Obj) needs { Rt } {
 /// Learns which songs are liked: the newest thousand, and the one that plays.
 fn load_saved(me: Obj) needs { Rt } {
     let _ = keep(me, c"savedIds", dict())
-    forget_missed(me, c"saved")
+    // It runs at launch and after a sign-in, which can be somebody else's.
+    forget_lists(me)
     forget_missed(me, c"me")
-    api(me, k(c"/me/tracks?limit=50"), k(c"saved"))
+    keep_n(me, c"heartsWanted", 1)
+    check_list(me, take_list(me, k(c"/me/tracks?limit=50"), 5))
     api(me, k(c"/me"), k(c"me"))
-}
-fn saved_page(me: Obj, json: Obj) needs { Rt } {
-    let songs = spotify_tracks(at(json, c"items"))
-    for i in 0..count(songs) { let _ = moo(my(me, c"savedIds"), c"setObject:forKey:", num(1), at(item(songs, i), c"id")) }
-    if text_of(at(json, c"next")) && number(at(json, c"offset")) < 950.0 { api(me, at(json, c"next"), k(c"saved")) } else {
-        reload(me)
-        refresh(me)
-    }
 }
 fn check_saved(me: Obj, uri: Obj) needs { Rt } {
     if my(me, c"savedIds").ok() && uri.ok() && !mo(my(me, c"savedIds"), c"objectForKey:", uri).ok() {
@@ -214,7 +217,7 @@ fn add_to_list(me: Obj, list_id: Obj, uris: Obj, title: Obj) needs { Rt } {
     // Spotify takes 100 at a time.
     let from: i64 = 0
     while from < count(uris) {
-        change(me, c"POST", join(join(k(c"/playlists/"), list_id), k(c"/items")), json_of(c"uris", some_of(uris, from, 100)), k(c"add"))
+        change(me, c"POST", join(join(k(c"/playlists/"), list_id), k(c"/items")), json_of(c"uris", some_of(uris, from, 100)), join(join(join(k(c"add "), list_id), k(c" ")), mo(some_of(uris, from, 100), c"componentsJoinedByString:", k(c","))))
         from += 100
     }
     say_briefly(me, join(k(c"Added to "), title))
@@ -226,7 +229,7 @@ fn take_from_list(me: Obj, songs: Obj) needs { Rt } {
     while from < count(uris) {
         let some = list()
         for i in from..std.num.min(from + 100, count(uris)) { let _ = mo(some, c"addObject:", json_of(c"uri", item(uris, i))) }
-        change(me, c"DELETE", join(join(k(c"/playlists/"), my(me, c"openList")), k(c"/items")), json_of(c"items", some), k(c"take"))
+        change(me, c"DELETE", join(join(k(c"/playlists/"), my(me, c"openList")), k(c"/items")), json_of(c"items", some), join(k(c"take "), my(me, c"openList")))
         from += 100
     }
     // Spotify takes out every copy of a song, so the list here does too, and the ones below move up.
@@ -241,6 +244,7 @@ fn take_from_list(me: Obj, songs: Obj) needs { Rt } {
         }
     }
     let _ = keep(me, c"rowsAll", kept)
+    list_edited(me)
     let _ = mo(my(me, c"tableLarge"), c"deselectAll:", nil())
     tidy(me)
     say_briefly(me, join(k(c"Removed: "), name_of(songs)))

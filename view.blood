@@ -1365,6 +1365,8 @@ fn return_from_search(me: Obj) needs { Rt } {
     keep_n(my(me, c"tableLarge"), c"cursor", 0)
     let _ = keep(me, c"rowsAll", rows)
     status(me, k(c""))
+    // It may have been loading still, and it can have changed since.
+    if list_path(me).ok() { list_open(me) }
     tidy(me)
     let y = part(my(me, c"beforeSpot"), 1)
     let _ = m(my(me, c"tableLarge"), c"layoutSubtreeIfNeeded")

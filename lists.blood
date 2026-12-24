@@ -1,0 +1,412 @@
+/// Opened lists: Liked songs, playlists and albums. Each is loaded once and kept in memory, so opening it again
+/// shows it at once while one question finds out whether it still holds. A kept list has `rows`, how far Spotify's
+/// pages were read (`reached`), Spotify's `total` and, for a playlist, the snapshot they came from (`mark`).
+namespace systole
+
+/// The longest a list gets.
+const LONGEST: i64 = 2000
+/// How many songs all kept lists have together before the ones opened longest ago make room.
+const MOST_KEPT: i64 = 6000
+/// How many of the newest likes are read at launch, for the hearts.
+const HEARTS: i64 = 1000
+
+fn songs_path(id: Obj) -> Obj needs { Rt } { join(join(k(c"/playlists/"), id), k(c"/items?limit=50")) }
+/// What the open page asks for, which is also the name its list is kept under. Nil for a page that isn't kept.
+fn list_path(me: Obj) -> Obj needs { Rt } {
+    let section = my_n(me, c"section")
+    if section == 5 { k(c"/me/tracks?limit=50") } else if section == 7 { songs_path(my(me, c"openList")) } else if section == 8 { join(join(k(c"/albums/"), my(me, c"openList")), k(c"/tracks?limit=50")) } else { nil() }
+}
+fn kept_list(me: Obj, path: Obj) -> Obj needs { Rt } {
+    let all = my(me, c"lists")
+    for i in 0..count(all) { if same(my(item(all, i), c"path"), path) { return item(all, i) } }
+    nil()
+}
+fn liked_list(me: Obj) -> Obj needs { Rt } { kept_list(me, k(c"/me/tracks?limit=50")) }
+fn is_open(me: Obj, one: Obj) -> bool needs { Rt } { same(my(one, c"path"), list_path(me)) }
+/// Whether the hearts still need more of the likes.
+fn for_hearts(me: Obj, one: Obj) -> bool needs { Rt } { my_n(me, c"heartsWanted") == 1 && one.raw == liked_list(me).raw }
+
+/// Nothing of the account that was signed in stays. Answers still on their way find no list that waits for them.
+fn forget_lists(me: Obj) needs { Rt } {
+    let _ = keep(me, c"lists", nil())
+    keep_n(me, c"heartsWanted", 0)
+}
+fn forget_list(me: Obj, one: Obj) needs { Rt } { let _ = mo(my(me, c"lists"), c"removeObjectIdenticalTo:", one) }
+fn kept_songs(me: Obj) -> i64 needs { Rt } {
+    let all = my(me, c"lists")
+    let n: i64 = 0
+    for i in 0..count(all) { n += count(my(item(all, i), c"rows")) }
+    n
+}
+fn make_room(me: Obj) needs { Rt } {
+    let all = copy_list(my(me, c"lists"))
+    for i in 0..count(all) {
+        let one = item(all, i)
+        if kept_songs(me) > MOST_KEPT && !is_open(me, one) && !for_hearts(me, one) { forget_list(me, one) }
+    }
+}
+/// The list kept under this path, now the last to make room, or a new one.
+fn take_list(me: Obj, path: Obj, section: i64) -> Obj needs { Rt } {
+    if !my(me, c"lists").ok() { let _ = keep(me, c"lists", list()) }
+    let old = kept_list(me, path)
+    let one = if old.ok() { old } else { m(new(c"NSObject"), c"autorelease") }
+    forget_list(me, one)
+    let _ = mo(my(me, c"lists"), c"addObject:", one)
+    if !old.ok() {
+        let _ = keep(one, c"path", path)
+        let _ = keep(one, c"rows", list())
+        keep_n(one, c"section", section)
+    }
+    one
+}
+
+// ---- Asking.
+
+/// Shows what is kept of the open page's list and asks Spotify whether it still holds.
+fn list_open(me: Obj) needs { Rt } {
+    let one = take_list(me, list_path(me), my_n(me, c"section"))
+    for name in [c"openList", c"openTitle", c"openArt"] { let _ = keep(one, name, my(me, name)) }
+    make_room(me)
+    let _ = mo(my(me, c"rowsAll"), c"setArray:", shown(one))
+    keep_n(me, c"loaded", 0)
+    status(me, if count(shown(one)) > 0 { k(c"") } else { k(c"Loading…") })
+    if my(one, c"what").ok() { ask_about(me, one) } else { check_list(me, one) }
+}
+/// What a playlist says about itself, with the snapshot it is at.
+fn ask_about(me: Obj, one: Obj) needs { Rt } {
+    let id = my(one, c"openList")
+    if my_n(one, c"section") == 7 { api(me, about_path(id), join(k(c"about "), id)) }
+}
+/// Asks for the first page, which tells whether the kept songs still hold.
+fn check_list(me: Obj, one: Obj) needs { Rt } {
+    for name in [c"coming", c"held", c"nextMark"] { let _ = keep(one, name, nil()) }
+    keep_n(one, c"from", 0)
+    keep_n(one, c"marking", 1)
+    // Until a change of our own is through, an answer could still be from before it.
+    if count(my(one, c"rows")) > 0 && my_n(me, c"changesOut") > 0 {
+        ask_soon(one)
+        return
+    }
+    ask_about(me, one)
+    ask_page(me, one, 0)
+}
+fn ask_page(me: Obj, one: Obj, from: i64) needs { Rt } {
+    let _ = keep(one, c"askAt", nil())
+    if !my(me, c"refresh").ok() { return }
+    keep_n(one, c"from", from)
+    let n = my_n(me, c"asked") + 1
+    keep_n(me, c"asked", n)
+    let what = keep(one, c"what", join(k(c"list "), number_word(n)))
+    let path = my(one, c"path")
+    api(me, if from == 0 { path } else { join(join(path, k(c"&offset=")), number_word(from)) }, what)
+}
+fn number_word(n: i64) -> Obj needs { Rt } { m(num(n), c"stringValue") }
+fn ask_soon(one: Obj) needs { Rt } { let _ = keep(one, c"askAt", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.now())) }
+/// The list that waits for this answer. None does when it was forgotten or changed since the question.
+fn waiting_list(me: Obj, what: Obj) -> Obj needs { Rt } {
+    let all = my(me, c"lists")
+    for i in 0..count(all) { if same(my(item(all, i), c"what"), what) { return item(all, i) } }
+    nil()
+}
+/// A page didn't come. While somebody needs the list it is asked for again, later after each failure.
+fn put_off_list(me: Obj, what: Obj) needs { Rt } {
+    let one = waiting_list(me, what)
+    if !one.ok() { return }
+    let _ = keep(one, c"what", nil())
+    put_off(one)
+}
+fn tick_lists(me: Obj) needs { Rt } {
+    if my_n(me, c"changesOut") > 0 || number(my(me, c"missedAt")) > Rt.now() { return }
+    let all = copy_list(my(me, c"lists"))
+    for i in 0..count(all) {
+        let one = item(all, i)
+        let open = is_open(me, one)
+        if due(one) && (open || for_hearts(me, one)) {
+            if my_n(one, c"from") == 0 { check_list(me, one) } else { ask_page(me, one, my_n(one, c"reached")) }
+            // Nobody waits for the hearts, so a sign-in that fails for them says nothing.
+            if !open { keep_n(me, c"quietly", my_n(me, c"tokenAsked")) }
+        }
+    }
+}
+
+// ---- Answers.
+
+/// Whether the songs after the last one of a first page are the ones already known. Likes come on top and can go
+/// anywhere, so as many after it as before means that none of them went.
+pub fn rest_holds(total: i64, at: i64, old_total: i64, old_at: i64) -> bool { total - at == old_total - old_at }
+
+fn spot_of(row: Obj) -> i64 needs { Rt } { number(at(row, c"spot")).to_i64() }
+fn shift(rows: Obj, first: i64, by: i64) needs { Rt } {
+    if by == 0 { return }
+    for i in first..count(rows) { put(item(rows, i), c"spot", num(spot_of(item(rows, i)) + by)) }
+}
+/// Where the known songs go on after this first page, or -1 when they can't be trusted.
+fn rest_after(one: Obj, page: Obj, total: i64) -> i64 needs { Rt } {
+    let rows = my(one, c"rows")
+    let n = count(page)
+    if n == 0 || count(rows) == 0 || my_n(one, c"unsure") == 1 { return -1 }
+    let last = item(page, n - 1)
+    if my_n(one, c"section") == 5 {
+        let old = place(rows, at(last, c"id"))
+        return if old >= 0 && rest_holds(total, spot_of(last), my_n(one, c"total"), spot_of(item(rows, old))) { old + 1 } else { -1 }
+    }
+    if total != my_n(one, c"total") || count(rows) < n { return -1 }
+    if my_n(one, c"section") == 7 && !same(my(one, c"nextMark"), my(one, c"mark")) { return -1 }
+    for i in 0..n { if !same(at(item(page, i), c"id"), at(item(rows, i), c"id")) { return -1 } }
+    n
+}
+/// The songs to show. While a changed list loads, the old ones fill in for what hasn't come yet.
+fn shown(one: Obj) -> Obj needs { Rt } {
+    let coming = my(one, c"coming")
+    let rows = my(one, c"rows")
+    if !coming.ok() { return rows }
+    let out = copy_list(coming)
+    let old = place(rows, at(m(coming, c"lastObject"), c"id"))
+    for i in (if old >= 0 { old + 1 } else { count(coming) })..count(rows) { let _ = mo(out, c"addObject:", item(rows, i)) }
+    out
+}
+fn list_rows(one: Obj, json: Obj, from: i64) -> Obj needs { Rt } {
+    let rows = spotify_tracks(at(json, c"items"), from)
+    if my_n(one, c"section") == 8 {
+        // An album's songs come without the album they are on.
+        for i in 0..count(rows) {
+            put(item(rows, i), c"art", my(one, c"openArt"))
+            put(item(rows, i), c"albumId", my(one, c"openList"))
+            put(item(rows, i), c"albumName", my(one, c"openTitle"))
+        }
+    }
+    rows
+}
+
+fn list_page(me: Obj, what: Obj, json: Obj, code: i64) needs { Rt } {
+    let one = waiting_list(me, what)
+    if !one.ok() { return }
+    let open = is_open(me, one)
+    let ended = how_it_ended(code, json.ok())
+    if ended == Ended.Failed {
+        // A long pause that Spotify asked for has already set when to ask again.
+        if my(one, c"askAt").ok() { let _ = keep(one, c"what", nil()) } else { put_off_list(me, what) }
+        if open { note(me, if count(shown(one)) > 0 { k(c"Spotify didn't answer. Systole will ask again soon.") } else { excuse(json, code) }) }
+        return
+    }
+    let _ = keep(one, c"what", nil())
+    keep_n(one, c"tries", 0)
+    let first = my_n(one, c"from") == 0
+    let no_list = if ended == Ended.Refused { code == 403 || code == 404 } else { !is_a(at(json, c"items"), c"NSArray") }
+    if ended == Ended.Refused || no_list {
+        if for_hearts(me, one) { hearts_known(me) }
+        // What is kept of a list that can't be read any more goes too.
+        if first { forget_list(me, one) }
+        if open {
+            if first { let _ = m(my(me, c"rowsAll"), c"removeAllObjects") }
+            let closed = my_n(one, c"section") == 7 && no_list && count(my(me, c"rowsAll")) == 0
+            keep_n(me, c"closed", if closed { 1 } else { 0 })
+            status(me, if closed { k(c"Spotify doesn't share this playlist's songs with other apps. Play still plays all of it.") } else if ended == Ended.Refused { excuse(json, code) } else { k(c"Nothing here yet.") })
+            tidy(me)
+        }
+        return
+    }
+    if !first {
+        // From here on a snapshot could be of a later state than the first page.
+        keep_n(one, c"marking", 0)
+        let coming = my(one, c"coming")
+        let more = list_rows(one, json, my_n(one, c"from"))
+        let _ = mo(if coming.ok() { coming } else { my(one, c"rows") }, c"addObjectsFromArray:", more)
+        // Changed elsewhere while it loaded: good enough to show, not to keep.
+        if number(at(json, c"total")).to_i64() != my_n(one, c"total") {
+            keep_n(one, c"drifted", 1)
+            keep_n(one, c"unsure", 1)
+        }
+        read_on(me, one, json)
+        return
+    }
+    if my_n(one, c"section") == 7 && count(my(one, c"rows")) > 0 && my_n(one, c"marking") == 1 {
+        // The snapshot decides, and it isn't here yet.
+        let _ = keep(one, c"held", json)
+        return
+    }
+    first_page(me, one, json)
+}
+/// The snapshot a playlist is at, or nil when Spotify didn't say.
+fn learn_mark(me: Obj, id: Obj, mark: Obj) needs { Rt } {
+    let one = kept_list(me, songs_path(id))
+    if !one.ok() || my_n(one, c"marking") == 0 { return }
+    keep_n(one, c"marking", 0)
+    let _ = keep(one, c"nextMark", mark)
+    let held = my(one, c"held")
+    if held.ok() {
+        let _ = keep(one, c"held", nil())
+        first_page(me, one, held)
+    } else if my_n(one, c"from") > 0 || !my(one, c"what").ok() && !my(one, c"askAt").ok() {
+        // The first page is in already, of a list that had nothing to compare with.
+        let _ = keep(one, c"mark", mark)
+    }
+}
+fn first_page(me: Obj, one: Obj, json: Obj) needs { Rt } {
+    let page = list_rows(one, json, 0)
+    let total = number(at(json, c"total")).to_i64()
+    let rows = my(one, c"rows")
+    let read = count(at(json, c"items"))
+    let rest = rest_after(one, page, total)
+    if rest >= 0 || count(rows) == 0 || !text_of(at(json, c"next")) {
+        let all = copy_list(page)
+        let by = if rest >= 0 { spot_of(m(page, c"lastObject")) - spot_of(item(rows, rest - 1)) } else { 0 }
+        if rest >= 0 { for i in rest..count(rows) { let _ = mo(all, c"addObject:", item(rows, i)) } }
+        shift(all, count(page), by)
+        keep_n(one, c"reached", if rest >= 0 { std.num.max(my_n(one, c"reached") + by, read) } else { read })
+        let _ = keep(one, c"rows", all)
+        let _ = keep(one, c"mark", my(one, c"nextMark"))
+        keep_n(one, c"unsure", 0)
+    } else {
+        let _ = keep(one, c"coming", page)
+        keep_n(one, c"reached", read)
+        keep_n(one, c"unsure", 1)
+    }
+    keep_n(one, c"drifted", 0)
+    keep_n(one, c"total", total)
+    read_on(me, one, json)
+}
+/// Takes in what just came, and asks for the next page while there is one that somebody needs.
+fn read_on(me: Obj, one: Obj, json: Obj) needs { Rt } {
+    let read = count(at(json, c"items"))
+    let from = my_n(one, c"from")
+    if from > 0 { keep_n(one, c"reached", from + read) }
+    let coming = my(one, c"coming")
+    let n = count(if coming.ok() { coming } else { my(one, c"rows") })
+    // A page with nothing on it has none after it, whatever it says.
+    let whole = read == 0 || my_n(one, c"reached") >= my_n(one, c"total") || from == my_n(one, c"reached") - read && !text_of(at(json, c"next"))
+    let done = whole || n >= LONGEST
+    if done {
+        if coming.ok() {
+            let _ = keep(one, c"rows", coming)
+            let _ = keep(one, c"coming", nil())
+            let _ = keep(one, c"mark", my(one, c"nextMark"))
+        }
+        keep_n(one, c"unsure", my_n(one, c"drifted"))
+    }
+    let hearts = for_hearts(me, one)
+    if my_n(one, c"section") == 5 { learn_hearts(me, one, from) }
+    if is_open(me, one) {
+        keep_n(me, c"loaded", if whole && my_n(one, c"unsure") == 0 { 1 } else { 0 })
+        keep_n(me, c"closed", 0)
+        status(me, if n == 0 && done { k(c"Nothing here yet.") } else { k(c"") })
+        show_list(me, shown(one))
+    }
+    if hearts && (done || n >= HEARTS) { hearts_known(me) }
+    if done { make_room(me) } else if is_open(me, one) || for_hearts(me, one) { ask_page(me, one, my_n(one, c"reached")) }
+}
+/// Puts these songs on screen. Ones that only came after the others leave a pick alone.
+fn show_list(me: Obj, rows: Obj) needs { Rt } {
+    let old = my(me, c"rowsAll")
+    let had = count(old)
+    if same(old, rows) { return }
+    let grew = had <= count(rows)
+    let i: i64 = 0
+    while grew && i < had {
+        // Mostly the very same rows, and this runs for each page of a long list.
+        let was = mi(old, c"objectAtIndex:", i)
+        let now = mi(rows, c"objectAtIndex:", i)
+        grew = was.raw == now.raw || same(at(was, c"id"), at(now, c"id"))
+        i += 1
+    }
+    if !grew { let _ = mo(my(me, c"tableLarge"), c"deselectAll:", nil()) }
+    let _ = mo(old, c"setArray:", rows)
+    tidy(me)
+}
+
+/// Every like that comes by has a heart.
+fn learn_hearts(me: Obj, one: Obj, from: i64) needs { Rt } {
+    let rows = if my(one, c"coming").ok() { my(one, c"coming") } else { my(one, c"rows") }
+    let i = count(rows) - 1
+    while i >= 0 && spot_of(item(rows, i)) >= from {
+        let _ = moo(my(me, c"savedIds"), c"setObject:forKey:", num(1), at(item(rows, i), c"id"))
+        i -= 1
+    }
+}
+fn hearts_known(me: Obj) needs { Rt } {
+    keep_n(me, c"heartsWanted", 0)
+    reload(me)
+    refresh(me)
+}
+
+// ---- Changes made here. The kept list follows at once, and a question asked before the change no longer counts.
+
+fn drop_question(one: Obj) needs { Rt } {
+    let busy = my(one, c"what").ok() || my(one, c"held").ok() || my(one, c"askAt").ok()
+    // What a changed list had loaded so far could mix songs from before and after.
+    if my(one, c"coming").ok() || my_n(one, c"section") == 7 { keep_n(one, c"from", 0) }
+    for name in [c"what", c"held", c"coming"] { let _ = keep(one, name, nil()) }
+    if busy { ask_soon(one) }
+}
+/// Any song this app has at hand, by its id.
+fn known_song(me: Obj, uri: Obj) -> Obj needs { Rt } {
+    for name in [c"rowsLarge", c"rowsAll", c"queue", c"rowsSmall"] {
+        let where = place(my(me, name), uri)
+        if where >= 0 { return started_from(item(my(me, name), where), nil()) }
+    }
+    nil()
+}
+/// `uris`, which commas keep apart, were liked or unliked.
+fn list_liked(me: Obj, uris: Obj, on: bool) needs { Rt } {
+    let one = liked_list(me)
+    if !one.ok() { return }
+    drop_question(one)
+    let rows = copy_list(my(one, c"rows"))
+    let all = mo(uris, c"componentsSeparatedByString:", k(c","))
+    for i in 0..count(all) {
+        let where = place(rows, item(all, i))
+        let by: i64 = if on { 1 } else { -1 }
+        if on && where < 0 {
+            let fresh = known_song(me, item(all, i))
+            if fresh.ok() {
+                shift(rows, 0, by)
+                put(fresh, c"spot", num(0))
+                put(fresh, c"added", mo(m(new(c"NSISO8601DateFormatter"), c"autorelease"), c"stringFromDate:", m(cls(c"NSDate"), c"date")))
+                let _ = Rt.send_oi(rows, Rt.sel(c"insertObject:atIndex:"), fresh, 0)
+            } else { keep_n(one, c"unsure", 1) }
+        } else if !on && where >= 0 {
+            shift(rows, where + 1, by)
+            let _ = mi(rows, c"removeObjectAtIndex:", where)
+        }
+        // One that isn't among the songs read so far is further down, and doesn't move the next page.
+        let below = !on && where < 0 && my_n(one, c"reached") < my_n(one, c"total")
+        let moves = on == (where < 0)
+        if moves || below { keep_n(one, c"total", my_n(one, c"total") + by) }
+        if moves { keep_n(one, c"reached", my_n(one, c"reached") + by) }
+    }
+    let _ = keep(one, c"rows", rows)
+}
+/// Spotify didn't do what was asked, or its answer was lost.
+fn distrust(one: Obj) needs { Rt } {
+    if !one.ok() { return }
+    drop_question(one)
+    keep_n(one, c"unsure", 1)
+}
+/// The open playlist was put in another order or lost songs, on screen and at Spotify.
+fn list_edited(me: Obj) needs { Rt } {
+    let one = kept_list(me, list_path(me))
+    if !one.ok() { return }
+    distrust(one)
+    let _ = keep(one, c"rows", copy_list(my(me, c"rowsAll")))
+}
+/// Spotify added these songs to the end of a playlist.
+fn list_grew(me: Obj, id: Obj, uris: Obj) needs { Rt } {
+    let one = kept_list(me, songs_path(id))
+    if !one.ok() { return }
+    let whole = my_n(one, c"reached") >= my_n(one, c"total") && !my(one, c"coming").ok()
+    distrust(one)
+    let all = mo(uris, c"componentsSeparatedByString:", k(c","))
+    let rows = copy_list(my(one, c"rows"))
+    for i in 0..count(all) {
+        let fresh = known_song(me, item(all, i))
+        if !whole || !fresh.ok() || count(rows) >= LONGEST { return }
+        put(fresh, c"spot", num(my_n(one, c"total") + i))
+        let _ = mo(fresh, c"removeObjectForKey:", k(c"added"))
+        let _ = mo(rows, c"addObject:", fresh)
+    }
+    let _ = keep(one, c"rows", rows)
+    if is_open(me, one) {
+        show_list(me, rows)
+        ask_soon(one)
+    }
+}

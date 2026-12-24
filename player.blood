@@ -164,13 +164,13 @@ pub fn on_done(this: Obj, cmd: Sel, session: Obj, task: Obj, problem: Obj) needs
         if !quiet { token_arrived(this, json, signing) }
         return
     }
+    if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"list ")) {
+        list_page(this, what, json, code)
+        return
+    }
     if lost && miss(this, what, m(m(m(task, c"originalRequest"), c"URL"), c"absoluteString")) { json = nil() }
     if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"rail ")) {
         rail_page(this, what, json)
-        return
-    }
-    if same(what, k(c"saved")) {
-        saved_page(this, json)
         return
     }
     if same(what, k(c"me")) {
@@ -494,6 +494,7 @@ pub fn on_tick(this: Obj, cmd: Sel, timer: Obj) needs { Rt } {
     tick_shelves(this)
     tick_home(this)
     tick_more(this)
+    tick_lists(this)
     tick_missed(this)
     tick_sleep(this)
     note_heard(this)
