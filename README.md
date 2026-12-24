@@ -103,6 +103,11 @@ The idea of a tiny native player in the menu bar comes from [busic](https://gith
 `film/render.sh` renders the film and the banner: a ray-traced record, bloom, motion blur and a synthesised score, with
 no graphics library beyond the Mac's own text and shapes. It also needs ffmpeg, to pack the pictures and the sound into one file.
 
+## Help out
+
+Bugs, ideas and pull requests are welcome. You can work on most of it without a Spotify account; see
+[CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## Not Spotify
 
 Systole isn't made, endorsed or supported by Spotify. You use your own Soloist key and your own Spotify
