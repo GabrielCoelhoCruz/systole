@@ -47,6 +47,14 @@ fn get_soloist(me: Obj) needs { Rt } {
     fetch(me, k(c"https://soloist-builds.spotifycdn.com/soloist_release_osx_arm64.tar.gz"), k(c"soloist"))
 }
 
+/// Whether this file is Soloist as Spotify signed it. Reads all of it, so it isn't asked at every launch.
+fn is_whole(path: Obj) -> bool needs { Rt } {
+    let check = words_of(c"--verify --strict")
+    let _ = mo(check, c"addObject:", k(c"-R=anchor apple generic and certificate leaf[subject.OU] = \"2FNC3A47ZF\""))
+    let _ = mo(check, c"addObject:", path)
+    run_tool(k(c"/usr/bin/codesign"), check, nil()) == 0
+}
+
 fn soloist_arrived(me: Obj, bytes: Obj, problem: Obj) needs { Rt } {
     let archive = join(support(), k(c"/soloist.tgz"))
     let fresh = join(support(), k(c"/fresh"))
@@ -56,10 +64,7 @@ fn soloist_arrived(me: Obj, bytes: Obj, problem: Obj) needs { Rt } {
     let unpack = words_of(c"-xzf")
     for part in [archive, k(c"-C"), fresh, k(c"soloist")] { let _ = mo(unpack, c"addObject:", part) }
     let found = join(fresh, k(c"/soloist"))
-    let check = words_of(c"--verify --strict")
-    let _ = mo(check, c"addObject:", k(c"-R=anchor apple generic and certificate leaf[subject.OU] = \"2FNC3A47ZF\""))
-    let _ = mo(check, c"addObject:", found)
-    let good = !problem.ok() && run_tool(k(c"/usr/bin/tar"), unpack, nil()) == 0 && run_tool(k(c"/usr/bin/codesign"), check, nil()) == 0
+    let good = !problem.ok() && run_tool(k(c"/usr/bin/tar"), unpack, nil()) == 0 && is_whole(found)
     let _ = moo(files(), c"removeItemAtPath:error:", archive, nil())
     if !good {
         let _ = moo(files(), c"removeItemAtPath:error:", fresh, nil())
@@ -95,13 +100,15 @@ fn use_key(me: Obj) needs { Rt } {
 
 fn stop_soloist(me: Obj) needs { Rt } {
     let task = my(me, c"soloist")
+    // Forgotten first: the timer goes on during the wait, and would take this for a failure.
+    let _ = keep(me, c"soloist", nil())
+    let _ = keep(me, c"wire", nil())
+    keep_n(me, c"linked", 0)
+    hold_song(me)
     if task.ok() && gb(task, c"isRunning") {
         let _ = m(task, c"terminate")
         let _ = m(task, c"waitUntilExit")
     }
-    let _ = keep(me, c"soloist", nil())
-    let _ = keep(me, c"wire", nil())
-    keep_n(me, c"linked", 0)
 }
 
 fn start_soloist(me: Obj) needs { Rt } {
@@ -122,7 +129,8 @@ fn start_soloist(me: Obj) needs { Rt } {
     let quiet = m(cls(c"NSFileHandle"), c"fileHandleWithNullDevice")
     let _ = mo(task, c"setStandardOutput:", quiet)
     let _ = mo(task, c"setStandardError:", quiet)
-    let _ = m(task, c"launch")
+    // With `launch`, a damaged file would take Systole down with it. This way it counts as one that stopped.
+    let _ = mo(task, c"launchAndReturnError:", nil())
 }
 
 fn loudness() -> f64 needs { Rt } {
@@ -348,14 +356,12 @@ fn tick_spotify(me: Obj) needs { Rt } {
     let task = my(me, c"soloist")
     if !task.ok() { return }
     if !gb(task, c"isRunning") {
-        let _ = keep(me, c"wire", nil())
-        keep_n(me, c"linked", 0)
-        let tries = my_n(me, c"spTries") + 1
+        stop_soloist(me)
+        let tries = stops_in_a_row(my_n(me, c"spTries"), Rt.now() - number(my(me, c"spStopAt")))
         keep_n(me, c"spTries", tries)
-        if tries <= 3 { start_soloist(me) } else {
-            let _ = keep(me, c"soloist", nil())
-            status(me, k(c"Spotify's player keeps stopping. Choose Connect Spotify to try again."))
-        }
+        let _ = keep(me, c"spStopAt", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.now()))
+        if tries <= 3 { start_soloist(me) }
+        if !my(me, c"soloist").ok() { status(me, k(c"Spotify's player keeps stopping. Choose Connect Spotify to try again.")) }
         show_link(me)
         return
     }
@@ -776,7 +782,8 @@ fn rail_page(me: Obj, what: Obj, json: Obj) needs { Rt } {
 
 fn show_link(me: Obj) needs { Rt } {
     let running = my(me, c"soloist").ok()
-    let words = if !running && !my(me, c"refresh").ok() { k(c"Connect Spotify…") } else if running && my_n(me, c"linked") == 0 { k(c"Pair with Spotify…") } else { k(c"Spotify ready") }
+    // With a key but no Soloist, there is something to choose here even when the lists work.
+    let words = if !running && (!my(me, c"refresh").ok() || saved(c"soloistKey").ok()) { k(c"Connect Spotify…") } else if running && my_n(me, c"linked") == 0 { k(c"Pair with Spotify…") } else { k(c"Spotify ready") }
     let _ = mo(my(me, c"link"), c"setTitle:", join(k(c"  "), words))
 }
 
@@ -812,7 +819,8 @@ fn connect_dialog(me: Obj) needs { Rt } {
     keep_n(me, c"spTries", 0)
     if gi(typed_key, c"length") > 0 { let _ = keep(me, c"key", typed_key) }
     if my(me, c"key").ok() || saved(c"soloistKey").ok() {
-        if !exists(soloist()) { get_soloist(me) } else if my(me, c"key").ok() || !my(me, c"soloist").ok() { use_key(me) }
+        let start = my(me, c"key").ok() || !my(me, c"soloist").ok()
+        if !exists(soloist()) || (start && !is_whole(soloist())) { get_soloist(me) } else if start { use_key(me) }
     }
     let changed = !same(typed_client, saved(c"spotifyClient"))
     if gi(typed_client, c"length") > 0 && (changed || !my(me, c"refresh").ok()) {
