@@ -619,7 +619,9 @@ fn token_arrived(me: Obj, json: Obj, signing: bool) needs { Rt } {
     let allowed = at(json, c"scope")
     keep_n(me, c"narrow", if text_of(allowed) && !Rt.get_bo(allowed, Rt.sel(c"containsString:"), k(c"user-modify-playback-state")) { 1 } else { 0 })
     keep_n(me, c"covers_ok", if text_of(allowed) && Rt.get_bo(allowed, Rt.sel(c"containsString:"), k(c"ugc-image-upload")) { 1 } else { 0 })
-    let _ = keep(me, c"tokenEnds", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.now() + number(at(json, c"expires_in")) - 60.0))
+    // Spotify's tokens last an hour. One that doesn't say so mustn't count as already over, or Systole would ask for the next at once, without end.
+    let lasts = number(at(json, c"expires_in"))
+    let _ = keep(me, c"tokenEnds", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.now() + if lasts > 60.0 { lasts - 60.0 } else { 3540.0 }))
     if text_of(at(json, c"refresh_token")) {
         // Signing in again also counts: it may have allowed more than before.
         let first = !my(me, c"refresh").ok() || signing
