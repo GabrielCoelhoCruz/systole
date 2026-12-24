@@ -214,7 +214,28 @@ fn picture(side: f64, radius: f64) -> Obj needs { Rt } {
 /// The layer crops a cover to its circle, where an image view would leave gaps.
 fn hang(view: Obj, image: Obj) needs { Rt } {
     let disc = my(view, c"disc")
-    let _ = mo(if disc.ok() { disc } else { m(view, c"layer") }, c"setContents:", image)
+    let _ = mo(if disc.ok() { disc } else { m(view, c"layer") }, c"setContents:", if my_n(view, c"little") == 1 { little(image) } else { image })
+}
+/// The cover for a row, 72 pixels on its short side. The whole one takes 17 times the memory, for the same look at that size.
+fn little(image: Obj) -> Obj needs { Rt } {
+    if !image.ok() || my(image, c"little").ok() { return my(image, c"little") }
+    let box = mo(image, c"valueForKey:", k(c"size"))
+    let short = std.num.min(part(box, 0), part(box, 1))
+    if short <= 0.0 { return image }
+    let w = (part(box, 0) * 72.0 / short).to_i64()
+    let h = (part(box, 1) * 72.0 / short).to_i64()
+    let blank = m(Rt.send_rep(m(cls(c"NSBitmapImageRep"), c"alloc"), Rt.sel(c"initWithBitmapDataPlanes:pixelsWide:pixelsHigh:bitsPerSample:samplesPerPixel:hasAlpha:isPlanar:colorSpaceName:bytesPerRow:bitsPerPixel:"), 0, w, h, 8, 4, true, false, k(c"NSCalibratedRGBColorSpace"), 0, 32), c"autorelease")
+    let rep = mo(blank, c"bitmapImageRepByRetaggingWithColorSpace:", m(cls(c"NSColorSpace"), c"sRGBColorSpace"))
+    let paper = cls(c"NSGraphicsContext")
+    let _ = m(paper, c"saveGraphicsState")
+    let context = mo(paper, c"graphicsContextWithBitmapImageRep:", rep)
+    let _ = mi(context, c"setImageInterpolation:", 3)
+    let _ = mo(paper, c"setCurrentContext:", context)
+    let _ = Rt.send_4f(image, Rt.sel(c"drawInRect:"), 0.0, 0.0, w.to_f64(), h.to_f64())
+    let _ = m(paper, c"restoreGraphicsState")
+    let small = m(Rt.send_ff(m(cls(c"NSImage"), c"alloc"), Rt.sel(c"initWithSize:"), w.to_f64(), h.to_f64()), c"autorelease")
+    let _ = mo(small, c"addRepresentation:", rep)
+    keep(image, c"little", small)
 }
 
 /// A cover cut as a record, with its hole. It turns while music plays, unless the Mac is set to reduce motion.
@@ -355,6 +376,7 @@ pub fn on_cell(this: Obj, cmd: Sel, table: Obj, column: Obj, row: i64) -> Obj ne
         pad(cell, if slim { 4.0 } else { 6.0 }, if slim { 10.0 } else { 8.0 })
         let _ = mo(cell, c"setIdentifier:", k(c"song"))
         let art = keep(cell, c"art", picture(if slim { 24.0 } else { 36.0 }, if slim { 5.0 } else { 6.0 }))
+        keep_n(art, c"little", 1)
         // Shown over the cover: play under the pointer, a sound mark on the song that plays.
         let veil = keep(cell, c"veil", m(new(c"NSImageView"), c"autorelease"))
         paint(veil, mf(ink(), c"colorWithAlphaComponent:", 0.62), if slim { 5.0 } else { 6.0 })
@@ -1123,8 +1145,13 @@ fn show_track(me: Obj) needs { Rt } {
     announce(me)
 }
 
-fn tint(me: Obj, name: std.ffi.CStr, image: Obj, on: bool) needs { Rt } {
+/// Gives these buttons their symbol and colour, unless they have them already: it is asked twice a second.
+fn tint(me: Obj, name: std.ffi.CStr, icon: std.ffi.CStr, about: std.ffi.CStr, points: f64, on: bool) needs { Rt } {
     let all = my(me, name)
+    let now = join(k(icon), if on { k(c" on") } else { k(c"") })
+    if same(now, my(all, c"shows")) { return }
+    let _ = keep(all, c"shows", now)
+    let image = symbol(icon, about, points)
     for i in 0..count(all) {
         let _ = mo(item(all, i), c"setImage:", image)
         keep_n(item(all, i), c"on", if on { 1 } else { 0 })
@@ -1164,10 +1191,10 @@ fn refresh(me: Obj) needs { Rt } {
         write(item(my(me, c"lengths"), i), ns(clock(length)))
     }
     let repeat = my_n(me, c"repeat")
-    tint(me, c"shuffles", symbol(c"shuffle", c"Shuffle", 14.0), my_n(me, c"shuffle") == 1)
-    tint(me, c"repeats", if repeat == 2 { symbol(c"repeat.1", c"Repeat this song", 14.0) } else { symbol(c"repeat", c"Repeat", 14.0) }, repeat > 0)
+    tint(me, c"shuffles", c"shuffle", c"Shuffle", 14.0, my_n(me, c"shuffle") == 1)
+    tint(me, c"repeats", if repeat == 2 { c"repeat.1" } else { c"repeat" }, if repeat == 2 { c"Repeat this song" } else { c"Repeat" }, 14.0, repeat > 0)
     let liked = is_liked(me, current(me))
-    tint(me, c"hearts", if liked { symbol(c"heart.fill", c"Unlike", 15.0) } else { symbol(c"heart", c"Like", 15.0) }, liked)
+    tint(me, c"hearts", if liked { c"heart.fill" } else { c"heart" }, if liked { c"Unlike" } else { c"Like" }, 15.0, liked)
 }
 
 /// 0 discover, 1 my music, 2 liked, 3 up next, 4 search results, 5 Spotify likes, 6 playlists, 7 one playlist,
