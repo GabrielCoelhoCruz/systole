@@ -1,0 +1,63 @@
+namespace systole
+
+fn songs_named(ids: Vec<str>) -> Obj needs { Rt } {
+    let out = list()
+    for id in ids {
+        let song = dict()
+        put(song, c"id", ns(id))
+        let _ = mo(out, c"addObject:", song)
+    }
+    out
+}
+fn has_ids(songs: Obj, ids: Vec<str>) -> bool needs { Rt } {
+    if count(songs) != ids.len().to_i64() { return false }
+    for i in 0..ids.len() { if !same(at(item(songs, i.to_i64()), c"id"), ns(ids[i])) { return false } }
+    true
+}
+
+test "liking many puts each new one on top, as one by one did" {
+    provide { Rt } {
+        let liked = songs_named(["a", "b"])
+        assert turn_favourites(liked, songs_named(["c", "a", "d"]), true) == 2
+        assert has_ids(liked, ["d", "c", "a", "b"])
+    }
+}
+
+test "a song picked twice is liked once" {
+    provide { Rt } {
+        let liked = list()
+        assert turn_favourites(liked, songs_named(["a", "b", "a"]), true) == 2
+        assert has_ids(liked, ["b", "a"])
+    }
+}
+
+test "unliking many leaves the others in their order" {
+    provide { Rt } {
+        let liked = songs_named(["a", "b", "c", "d", "e"])
+        assert turn_favourites(liked, songs_named(["d", "x", "a"]), false) == 2
+        assert has_ids(liked, ["b", "c", "e"])
+        assert turn_favourites(liked, copy_list(liked), false) == 3
+        assert has_ids(liked, [])
+    }
+}
+
+test "nothing to change is told apart, so nothing is saved" {
+    provide { Rt } {
+        let liked = songs_named(["a"])
+        assert turn_favourites(liked, songs_named(["a"]), true) == 0
+        assert turn_favourites(liked, songs_named(["b"]), false) == 0
+        assert turn_favourites(liked, list(), true) == 0
+        assert has_ids(liked, ["a"])
+    }
+}
+
+test "a list read from disk with odd entries survives liking and unliking" {
+    provide { Rt } {
+        let liked = songs_named(["a"])
+        let _ = mo(liked, c"addObject:", dict())
+        let _ = mo(liked, c"addObject:", k(c"not a song"))
+        assert turn_favourites(liked, songs_named(["b"]), true) == 1
+        assert turn_favourites(liked, songs_named(["a", "b"]), false) == 2
+        assert count(liked) == 2
+    }
+}
