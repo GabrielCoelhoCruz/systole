@@ -937,9 +937,9 @@ fn beat(side: f64, tile: bool) -> Obj needs { Rt } {
 // ---- Keeping the screen true.
 
 fn status(me: Obj, text: Obj) needs { Rt } {
-    let _ = keep(me, c"nextNote", nil())
-    // A list that arrives has nothing to say, and that doesn't cut short what was just said.
+    // A list that arrives has nothing to say, and that doesn't cut short what was just said, or drop what waits after it.
     if gi(text, c"length") == 0 && my_n(me, c"brief") > 1 { return }
+    let _ = keep(me, c"nextNote", nil())
     let note = my(me, c"status")
     // A sign-in that wasn't saved is told whenever nothing else is, or loading Home would wipe it at once.
     let words = if gi(text, c"length") == 0 && my_n(me, c"unsaved") == 1 { k(c"Your Spotify sign-in wasn't saved. You may need to sign in again next time.") } else { text }
@@ -1019,6 +1019,8 @@ fn refresh(me: Obj) needs { Rt } {
 /// 8 an album, 9 an artist, 10 Home, 11 all of one shelf, 12 podcasts, 13 one podcast.
 fn mark_section(me: Obj, section: i64) needs { Rt } {
     keep_n(me, c"section", section)
+    // What waits to be said is about the page that was open.
+    let _ = keep(me, c"nextNote", nil())
     let _ = mb(my(me, c"genres"), c"setHidden:", section != 0)
     let tabs = my(me, c"sections")
     let _ = mb(my(me, c"homePage"), c"setHidden:", section != 10)
