@@ -226,8 +226,8 @@ fn fill_shelf(me: Obj, s: Obj, rows: Obj) needs { Rt } {
     let _ = mb(s, c"setHidden:", count(rows) == 0)
     let cards = my(s, c"cards")
     let old = copy_list(m(cards, c"views"))
-    let n = std.num.min(count(rows), 10)
-    // The same row in the same place keeps its card, so covers don't blink as shelves fill.
+    let n = std.num.min(count(rows), cards_across(me))
+    // Only the cards that fit; `refill` adds more to a wider window. The same row in the same place keeps its card, so covers don't blink as shelves fill.
     for i in 0..count(old) {
         let card = item(old, i)
         if i >= n || !same(at(my(card, c"row"), c"id"), at(item(rows, i), c"id")) {
@@ -264,6 +264,8 @@ fn fit_card(me: Obj, c: Obj) needs { Rt } {
     for name in [c"artWide", c"artHigh"] { let _ = mf(my(c, name), c"setConstant:", wide - 16.0) }
     if at(my(c, c"row"), c"singer").ok() { let _ = mf(m(my(c, c"pic"), c"layer"), c"setCornerRadius:", (wide - 16.0) / 2.0) }
 }
+/// A wider window has room for more cards.
+fn refill(me: Obj, s: Obj) needs { Rt } { if count(m(my(s, c"cards"), c"views")) != std.num.min(count(my(s, c"rows")), cards_across(me)) { fill_shelf(me, s, my(s, c"rows")) } else { fit_shelf(me, s) } }
 fn fit_shelf(me: Obj, s: Obj) needs { Rt } {
     let cards = m(my(s, c"cards"), c"views")
     for i in 0..count(cards) { fit_card(me, item(cards, i)) }
@@ -288,13 +290,10 @@ fn hang_near(me: Obj) needs { Rt } {
     for name in shelf_names() { hang_shelf(me, my(me, name)) }
 }
 fn hang_shelf(me: Obj, s: Obj) needs { Rt } {
-    let near = s.raw == my(me, c"strip").raw || in_sight(me, s)
+    let on = s.raw == my(me, c"strip").raw || in_sight(me, s)
     let cards = m(my(s, c"cards"), c"views")
-    // The cards past these are left out by the window's width.
-    let across = cards_across(me)
     for i in 0..count(cards) {
         let pic = my(item(cards, i), c"pic")
-        let on = near && i < across
         if on != (my_n(pic, c"near") == 1) {
             keep_n(pic, c"near", if on { 1 } else { 0 })
             if on { cover(me, pic, my(item(cards, i), c"row")) } else {
@@ -315,8 +314,8 @@ fn in_sight(me: Obj, s: Obj) -> bool needs { Rt } {
 }
 fn fit_shelves(me: Obj) needs { Rt } {
     let _ = m(m(my(me, c"window"), c"contentView"), c"layoutSubtreeIfNeeded")
-    for name in shelf_names() { fit_shelf(me, my(me, name)) }
-    fit_shelf(me, my(me, c"strip"))
+    for name in shelf_names() { refill(me, my(me, name)) }
+    refill(me, my(me, c"strip"))
     keep_n(me, c"fitted", shelf_width(me).to_i64())
 }
 @c_fn("systole_resized")
