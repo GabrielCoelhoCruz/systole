@@ -85,3 +85,7 @@ pub fn side_by_side(spots: Vec<i64>) -> bool {
     for i in 1..spots.len() { if spots[i] != spots[i - 1] + 1 { return false } }
     true
 }
+
+/// Whether a question got no real answer, so asking it later can help: the connection broke, or the server
+/// is in trouble. A refusal is an answer.
+pub fn unanswered(code: i64, broken: bool) -> bool { broken || code == 0 || code == 408 || code >= 500 }

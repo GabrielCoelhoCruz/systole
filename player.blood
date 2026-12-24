@@ -138,10 +138,15 @@ pub fn on_done(this: Obj, cmd: Sel, session: Obj, task: Obj, problem: Obj) needs
         return
     }
     let json = Rt.send_oio(cls(c"NSJSONSerialization"), Rt.sel(c"JSONObjectWithData:options:error:"), bytes, 0, nil())
+    let lost = unanswered(gi(m(task, c"response"), c"statusCode"), problem.ok())
     if same(what, k(c"token")) {
-        token_arrived(this, json)
+        let quiet = lost && miss_waiting(this)
+        keep_n(this, c"quietly", 0)
+        if !quiet { token_arrived(this, json) }
         return
     }
+    // Half an answer is no answer.
+    if lost && miss(this, what, m(m(m(task, c"originalRequest"), c"URL"), c"absoluteString")) { json = nil() }
     if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"rail ")) {
         rail_page(this, what, json)
         return
@@ -525,6 +530,7 @@ pub fn on_tick(this: Obj, cmd: Sel, timer: Obj) needs { Rt } {
     if is_demo() { take_picture(this) }
     tick_spotify(this)
     tick_again(this)
+    tick_missed(this)
     tick_sleep(this)
     note_heard(this)
     want_lyrics(this)

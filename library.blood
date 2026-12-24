@@ -87,6 +87,8 @@ fn like_on_spotify(me: Obj, track: Obj) needs { Rt } {
 /// Learns which songs are liked: the newest thousand, and the one that plays.
 fn load_saved(me: Obj) needs { Rt } {
     let _ = keep(me, c"savedIds", dict())
+    forget_missed(me, c"saved")
+    forget_missed(me, c"me")
     api(me, k(c"/me/tracks?limit=50"), k(c"saved"))
     api(me, k(c"/me"), k(c"me"))
 }

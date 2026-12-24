@@ -96,3 +96,13 @@ test "only songs that follow each other move as one" {
     assert !side_by_side([4, 6])
     assert !side_by_side([])
 }
+
+test "a question is only asked again when nobody could answer it" {
+    assert unanswered(0, true)
+    assert unanswered(200, true)
+    assert unanswered(503, false)
+    assert !unanswered(200, false)
+    assert !unanswered(403, false)
+    // Too many questions has a wait of its own.
+    assert !unanswered(429, false)
+}
