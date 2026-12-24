@@ -178,8 +178,8 @@ fn show_lyrics(me: Obj, on: bool) needs { Rt } {
     save(c"lyrics", num(my_n(me, c"lyrics")))
     let _ = mb(my(me, c"wordsView"), c"setHidden:", !on)
     let _ = mb(m(my(me, c"tableNext"), c"enclosingScrollView"), c"setHidden:", on)
-    let _ = mo(my(me, c"lyricsKey"), c"setContentTintColor:", if on { foam() } else { mist() })
-    let _ = mo(my(me, c"nextHead"), c"setContentTintColor:", if on { mist() } else { foam() })
+    let _ = mo(my(me, c"lyricsKey"), c"setContentTintColor:", if on { red() } else { mist() })
+    let _ = mo(my(me, c"nextHead"), c"setContentTintColor:", if on { mist() } else { red() })
     if on {
         if current(me).ok() { want_lyrics(me) } else { say_words(me, k(c"Play a song to see its lyrics.")) }
         keep_n(me, c"line", -2)

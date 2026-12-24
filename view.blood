@@ -12,6 +12,8 @@ fn mist() -> Obj needs { Rt } { rgb(163.0, 163.0, 163.0) }
 /// Lifted a step above the background: what the pointer or the arrow keys are on.
 fn lift() -> Obj needs { Rt } { rgb(38.0, 38.0, 38.0) }
 fn clear() -> Obj needs { Rt } { m(cls(c"NSColor"), c"clearColor") }
+/// Under the place you are in, whose name is red.
+fn blush() -> Obj needs { Rt } { rgb(46.0, 31.0, 34.0) }
 fn red() -> Obj needs { Rt } { rgb(242.0, 62.0, 84.0) }
 
 /// Hands back the rule, for a side that changes later.
@@ -318,18 +320,12 @@ pub fn on_cell(this: Obj, cmd: Sel, table: Obj, column: Obj, row: i64) -> Obj ne
     let _ = mo(cell, c"setToolTip:", at(track, c"artist"))
     let secs = at(track, c"secs")
     write(my(cell, c"time"), if secs.ok() { ns(clock(gf(secs, c"doubleValue"))) } else { k(c"") })
-    let _ = mb(my(cell, c"love"), c"setHidden:", !is_liked(this, track) || !tells_likes(this, table))
+    let _ = mb(my(cell, c"love"), c"setHidden:", !is_liked(this, track))
     let art = my(cell, c"art")
     if !same(my(art, c"shows"), at(track, c"art")) || !m(m(art, c"layer"), c"contents").ok() { cover(this, art, track) }
     dress(table, cell, row)
     if is_table(this, table, c"tableLarge") { want_more(this, row) }
     cell
-}
-
-/// A heart says something only where some songs have none.
-fn tells_likes(me: Obj, table: Obj) -> bool needs { Rt } {
-    let here = my_n(me, c"section")
-    !is_table(me, table, c"tableNext") && !(is_table(me, table, c"tableLarge") && (here == 2 || here == 5))
 }
 
 /// How a row looks for where the pointer and the arrow keys are.
@@ -427,7 +423,6 @@ fn table(me: Obj, name: std.ffi.CStr) -> Obj needs { Rt } {
     let _ = mo(scroll, c"setDocumentView:", t)
     let _ = mb(scroll, c"setDrawsBackground:", false)
     let _ = mb(scroll, c"setHasVerticalScroller:", true)
-    let _ = mi(scroll, c"setScrollerStyle:", 1)
     let _ = mb(scroll, c"setAutohidesScrollers:", true)
     watch_pointer(me, scroll)
     scroll
@@ -541,13 +536,9 @@ fn player_bar(me: Obj) -> Obj needs { Rt } {
     let names = stack(true, 2.0)
     add(names, twin(me, c"titles", label(13.0, 0.3, foam())))
     add(names, twin(me, c"artists", label(12.0, 0.0, mist())))
+    let _ = Rt.send_pri(names, Rt.sel(c"setHuggingPriority:forOrientation:"), 1.0, 0)
     add(left, names)
-    // Beside the name it is about, not at the far end of the bar.
     add(left, twin(me, c"hearts", button(me, c"heart", c"Like", 15.0, 6)))
-    for name in [c"titles", c"artists"] { let _ = Rt.send_pri(m(my(me, name), c"lastObject"), Rt.sel(c"setContentCompressionResistancePriority:forOrientation:"), 260.0, 0) }
-    let rest = spacer()
-    let _ = Rt.send_pri(rest, Rt.sel(c"setContentHuggingPriority:forOrientation:"), 1.0, 0)
-    add(left, rest)
     let middle = stack(true, 0.0)
     let _ = mi(middle, c"setAlignment:", 9)
     let _ = Rt.send_pri(middle, Rt.sel(c"setHuggingPriority:forOrientation:"), 1.0, 0)
@@ -720,9 +711,8 @@ fn header(me: Obj) -> Obj needs { Rt } {
     let kept = keep(me, c"keepPage", chip(me, k(c"Saved"), 92))
     let _ = mb(kept, c"setHidden:", true)
     add(row, kept)
-    // The player's own button is the red one; two would compete.
     let play = keep(me, c"playAll", chip(me, k(c"Play"), 33))
-    paint(play, foam(), 15.0)
+    paint(play, red(), 15.0)
     let _ = mo(play, c"setContentTintColor:", ink())
     add(row, keep(me, c"mixAll", chip(me, k(c"Shuffle"), 34)))
     add(row, play)
@@ -1086,8 +1076,8 @@ fn mark_section(me: Obj, section: i64) needs { Rt } {
     let _ = mb(my(me, c"header"), c"setHidden:", section == 10)
     for i in 0..count(tabs) {
         let on = gi(item(tabs, i), c"tag") - 60 == section
-        let _ = mo(item(tabs, i), c"setContentTintColor:", if on { foam() } else { mist() })
-        paint(my(item(tabs, i), c"pill"), if on { lift() } else { clear() }, 8.0)
+        let _ = mo(item(tabs, i), c"setContentTintColor:", if on { red() } else { foam() })
+        paint(my(item(tabs, i), c"pill"), if on { blush() } else { clear() }, 8.0)
     }
 }
 
