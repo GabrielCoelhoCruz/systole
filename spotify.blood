@@ -281,6 +281,10 @@ fn entity_track(e: Obj) -> Obj needs { Rt } {
 
 fn soloist_says(me: Obj, json: Obj) needs { Rt } {
     let kind = at(json, c"type")
+    if is_old_news(me, at(json, c"item")) {
+        keep_n(me, c"doubt", 1)
+        return
+    }
     if same(kind, k(c"auth_state")) {
         if my_n(me, c"linked") == 1 && number(at(json, c"logged_in")) == 0.0 {
             save(c"soloistPaired", nil())
@@ -333,6 +337,8 @@ fn soloist_says(me: Obj, json: Obj) needs { Rt } {
     // The message below says why a song wasn't added.
     if same(kind, k(c"error")) { keep_n(me, c"adding", 0) }
     if same(kind, k(c"error")) && text_of(at(json, c"message")) { status(me, join(k(c"Spotify: "), at(json, c"message"))) }
+    // The first word of what plays, after the sign-in.
+    if same(kind, k(c"playback_state")) && my_n(me, c"linked") == 1 && my(me, c"pickBy").ok() { start_early(me) }
 }
 
 /// Shuffle and repeat belong to whoever's queue plays; when it isn't Systole's, the buttons show that one's.
@@ -369,6 +375,12 @@ fn spotify_item(me: Obj, entity: Obj) needs { Rt } {
         }
         return
     }
+    // The song that was asked for is never another app's, even if something else was taken for its answer.
+    if plays_asked(me) && same(uri, my(me, c"askedFor")) {
+        let _ = keep(me, c"spUri", uri)
+        keep_n(me, c"spAsked", 0)
+        return
+    }
     // A paused song says nothing about what to show; it counts once it plays.
     if my_n(me, c"spAsked") == 0 && my_n(me, c"spPlaying") == 0 && my_n(me, c"follow") == 0 { return }
     let _ = keep(me, c"spUri", uri)
@@ -402,6 +414,23 @@ fn spotify_item(me: Obj, entity: Obj) needs { Rt } {
     say(me, c"get_queue")
 }
 
+/// Whether the song shown is the one Systole last asked Soloist for.
+fn plays_asked(me: Obj) -> bool needs { Rt } { my_n(me, c"follow") == 0 && my(me, c"askedFor").ok() && same(my(me, c"askedFor"), at(current(me), c"id")) }
+/// Whether word of a song can be from before Systole asked for its own. What another device plays can be told that late,
+/// so for three seconds only the song asked for counts. `tick_early` then asks Soloist again.
+fn is_old_news(me: Obj, entity: Obj) -> bool needs { Rt } {
+    if !entity.ok() || !plays_asked(me) || !is_just_asked(me) { return false }
+    let uri = at(entity, c"uri")
+    let waits = my_n(me, c"spAsked") == 1
+    if !text_of(uri) || gi(uri, c"length") == 0 { return waits }
+    if same(uri, my(me, c"askedFor")) { return false }
+    // Spotify may answer with another release of the song.
+    if waits { return !same(at(at(at(entity, c"decorations"), c"identity"), c"name"), at(current(me), c"title")) }
+    // Near its end, the next one is due.
+    !same(uri, my(me, c"spUri")) && my_n(me, c"spNear") == 0
+}
+fn is_just_asked(me: Obj) -> bool needs { Rt } { Rt.media_time() - number(my(me, c"askedAt")) < 3.0 }
+
 /// From here on Spotify's own queue plays. The player here has to be empty: with a song in it, its end would skip Spotify's.
 fn follow_spotify(me: Obj) needs { Rt } {
     let _ = m(my(me, c"player"), c"pause")
@@ -427,6 +456,9 @@ fn play_spotify(me: Obj, track: Obj) needs { Rt } {
     put(zero, c"speed", num(0))
     hold_position(me, zero)
     keep_n(me, c"spPlaying", 1)
+    let _ = keep(me, c"askedFor", at(track, c"id"))
+    let _ = keep(me, c"askedAt", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.media_time()))
+    keep_n(me, c"doubt", 0)
     tell(me, c"play", c"uri", at(track, c"id"))
 }
 

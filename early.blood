@@ -21,22 +21,29 @@ fn stop_awaiting(me: Obj) needs { Rt } {
     keep_n(me, c"awaits", 0)
     drop_early(me)
 }
-/// Twice a second: once Soloist has signed in, starts the song that waits as if it was picked now.
+/// Starts the song that waits as if it was picked now.
+fn start_early(me: Obj) needs { Rt } {
+    if my_n(me, c"follow") == 1 {
+        // Without its queue the song can't come back, and `start` would save the other app's over it.
+        if !own_queue(me) {
+            drop_early(me)
+            return
+        }
+        own_options(me)
+    }
+    start(me)
+}
+/// Twice a second: starts the song that waits if Soloist has signed in without a word of what plays, and asks again
+/// what plays when there was word of another song just after one was asked for.
 fn tick_early(me: Obj) needs { Rt } {
+    if my_n(me, c"doubt") == 1 && my_n(me, c"linked") == 1 && !is_just_asked(me) {
+        keep_n(me, c"doubt", 0)
+        say(me, c"get_state")
+    }
     if !my(me, c"pickBy").ok() { return }
-    // At a sign-in Soloist first tells what other devices play. That has to be over, or it is taken for this song.
     keep_n(me, c"pickLooks", if my_n(me, c"linked") == 1 { my_n(me, c"pickLooks") + 1 } else { 0 })
     if my_n(me, c"linked") == 1 {
-        if my_n(me, c"pickLooks") < 2 { return }
-        if my_n(me, c"follow") == 1 {
-            // Without its queue the song can't come back, and `start` would save the other app's over it.
-            if !own_queue(me) {
-                drop_early(me)
-                return
-            }
-            own_options(me)
-        }
-        start(me)
+        if my_n(me, c"pickLooks") >= 2 { start_early(me) }
     } else if Rt.now() > number(my(me, c"pickBy")) {
         stop_awaiting(me)
         note(me, k(c"Open Spotify on this network, play a song and pick Systole as the device."))
