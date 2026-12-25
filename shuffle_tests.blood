@@ -37,6 +37,7 @@ test "songs added while shuffle is on stay when it is turned off" {
         // Those that play next stay behind the song that plays, the others at the end.
         assert queued(me) == [0, 1, 2, 3, 20, 21, 4, 5, 6, 7, 8, 9, 30, 31]
         assert playing_now(me) == 3
+        clean_up()
     }
 }
 
@@ -50,6 +51,7 @@ test "a song added while shuffle is on is still the one that plays when it is tu
         assert playing_now(me) == 20
         advance(me, false)
         assert playing_now(me) == 4
+        clean_up()
     }
 }
 
@@ -74,6 +76,7 @@ test "songs that follow by themselves stay when shuffle is turned off" {
         assert count(my(me, c"queue")) == 5
         assert same(at(current(me), c"id"), on_now)
         for i in 0..3i64 { assert same(at(item(my(me, c"queue"), i), c"id"), song_uri(i)) }
+        clean_up()
     }
 }
 
@@ -101,6 +104,28 @@ test "the next launch has the queue as shuffle left it" {
         assert straight.0 == [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
         assert straight.1 == on_now
         throw_away(folder)
+        clean_up()
+    }
+}
+
+test "the next launch has a song that was added after each press of shuffle" {
+    provide { Rt } {
+        let folder = own_folder()
+        let me = mix_app(1, false)
+        open_saves(me, folder)
+        for n in 20..22i64 {
+            shuffle(me)
+            finish_saves(me)
+            assert next_launch(folder).0 == queued(me)
+            play_next(me, mix_songs(n, n + 1))
+            finish_saves(me)
+            let found = next_launch(folder)
+            assert found.0 == queued(me)
+            assert found.0.contains(n)
+            assert found.1 == 1
+        }
+        throw_away(folder)
+        clean_up()
     }
 }
 
@@ -121,6 +146,7 @@ test "a queue read back from its file keeps its songs when shuffle is turned off
         assert queued(me) == before
         assert playing_now(me) == on_now
         throw_away(folder)
+        clean_up()
     }
 }
 
@@ -133,6 +159,7 @@ test "a song picked in the shuffled queue keeps the first order" {
         shuffle(me)
         assert queued(me) == [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
         assert playing_now(me) == picked_one
+        clean_up()
     }
 }
 
@@ -147,6 +174,7 @@ test "a song picked under Up next keeps the first order of what is left" {
         let left: Vec<i64> = []
         for i in 0..10i64 { if i != gone && i != second { left.push(i) } }
         assert queued(me) == left
+        clean_up()
     }
 }
 
@@ -157,6 +185,7 @@ test "another list picked while shuffle is on has an order of its own" {
         shuffle(me)
         assert queued(me) == [40, 41, 42, 43, 44]
         assert playing_now(me) == 42
+        clean_up()
     }
 }
 
@@ -170,6 +199,7 @@ test "a queue moved around after shuffle keeps that order the next time" {
         choose(me, my(me, c"queue"), 0)
         shuffle(me)
         assert queued(me) == [0, 5, 1, 2, 3, 4, 6, 7, 8, 9]
+        clean_up()
     }
 }
 
@@ -183,6 +213,7 @@ test "the same song twice in the queue: the one that plays stays the one that pl
         shuffle(me)
         assert queued(me) == [0, 1, 2, 3, 4, 1]
         assert my_n(me, c"index") == 5
+        clean_up()
     }
 }
 
@@ -192,6 +223,7 @@ test "the menu bar player shows the queue as it is after shuffle is turned off" 
         let _ = keep(me, c"rowsSmall", my(me, c"queue"))
         shuffle(me)
         assert numbers(my(me, c"rowsSmall")) == queued(me)
+        clean_up()
     }
 }
 
@@ -204,6 +236,7 @@ test "after a restart shuffle is turned off without losing a song" {
         play_next(me, mix_songs(20, 21))
         shuffle(me)
         assert queued(me) == [0, 20, 1, 2, 3, 4]
+        clean_up()
     }
 }
 
@@ -218,6 +251,7 @@ test "a Home shelf started again has the shelf's order, not the queue's" {
         choose(me, shelf, 0)
         shuffle(me)
         assert queued(me) == [0, 1, 2, 3, 4]
+        clean_up()
     }
 }
 
@@ -231,5 +265,6 @@ test "the menu bar player follows the queue after a song is picked there" {
         let found = keep(me, c"rowsSmall", mix_songs(40, 45))
         choose(me, found, 1)
         assert my(me, c"rowsSmall").raw == found.raw
+        clean_up()
     }
 }
