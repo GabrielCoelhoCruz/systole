@@ -7,6 +7,8 @@ fn page_app() -> Obj needs { Rt } {
     // A cell has the words of a field, and needs no window.
     let _ = keep(me, c"searchLarge", m(new(c"NSTextFieldCell"), c"autorelease"))
     let _ = keep(me, c"trail", list())
+    // Without it the one in the file is read.
+    let _ = keep(me, c"home", dict())
     // A search asks the open catalogue too. Here that goes to a port of this Mac where nobody answers.
     let config = m(cls(c"NSURLSessionConfiguration"), c"ephemeralSessionConfiguration")
     let nowhere = json_of(c"HTTPSProxy", k(c"127.0.0.1"))

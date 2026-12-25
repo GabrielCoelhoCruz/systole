@@ -956,7 +956,12 @@ fn load_rail(me: Obj) needs { Rt } {
     // The old list stays on screen until the new one is whole.
     let _ = keep(me, c"railNew", list())
     forget_missed(me, c"rail")
-    if !my(me, c"rowsLists").ok() { let _ = keep(me, c"rowsLists", my(me, c"railNew")) }
+    if !my(me, c"rowsLists").ok() {
+        // At launch that is the last one's list.
+        if my(me, c"refresh").ok() { recall_home(me) }
+        let kept = at(my(me, c"home"), c"lists")
+        let _ = keep(me, c"rowsLists", if kept.ok() { kept } else { my(me, c"railNew") })
+    }
     // Two reloads can be under way at once. Only the newest one's answers count, whichever come first.
     let n = my_n(me, c"asked") + 1
     keep_n(me, c"asked", n)
@@ -983,9 +988,10 @@ fn rail_page(me: Obj, what: Obj, json: Obj, code: i64) needs { Rt } {
     let _ = m(my(me, c"tableLists"), c"reloadData")
     show_lists(me)
     if text_of(at(json, c"next")) { api(me, at(json, c"next"), what) } else { fill_adders(me) }
-    if !text_of(at(json, c"next")) && news && at(my(me, c"home"), c"recentRaw").ok() {
-        show_home(me)
+    if !text_of(at(json, c"next")) && news {
+        put(my(me, c"home"), c"lists", rows)
         save_home_soon(me)
+        if at(my(me, c"home"), c"recentRaw").ok() { show_home(me) }
     }
 }
 /// Puts the sidebar's playlists on the Playlists page, when that is open.

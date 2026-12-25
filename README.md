@@ -99,7 +99,7 @@ apps, so Home works its suggestions out from your recent plays, top songs and to
 With Lyrics on, the title and artist of each song go to [LRCLIB](https://lrclib.net), an open lyrics
 library. What you have heard is kept only on this Mac, for two months. So is the list of songs in your music
 folders, in `~/Library/Application Support/Systole/local-songs.plist`, which lets them show at once. So is Home as you last saw it, which
-shows at launch while the new one loads; signing out deletes it. The queue, Favourites and the songs heard have files in the same folder.
+shows at launch while the new one loads, with the playlists in the sidebar; signing out deletes it. The queue, Favourites and the songs heard have files in the same folder.
 
 ## Build
 
