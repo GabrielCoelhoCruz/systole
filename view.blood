@@ -263,6 +263,8 @@ fn turning(side: f64) -> Obj needs { Rt } {
         let _ = mf(turn, c"setDuration:", 24.0)
         let _ = Rt.send_f32(turn, Rt.sel(c"setRepeatCount:"), 1000000.0)
         let _ = mb(turn, c"setRemovedOnCompletion:", false)
+        // The edge moves less than a point in a thirtieth of a second. Without this, macOS redraws it as often as the screen can.
+        let _ = Rt.send_3f32(turn, Rt.sel(c"setPreferredFrameRateRange:"), 24.0, 30.0, 30.0)
         let _ = moo(disc, c"addAnimation:forKey:", turn, k(c"turn"))
         let _ = Rt.send_f32(disc, Rt.sel(c"setSpeed:"), 0.0)
     }

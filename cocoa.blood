@@ -31,6 +31,7 @@ pub extern service Rt {
     fn send_b(o: Obj, s: Sel, a: bool) -> Obj = "objc_msgSend"
     fn send_f(o: Obj, s: Sel, a: f64) -> Obj = "objc_msgSend"
     fn send_f32(o: Obj, s: Sel, a: f32) -> Obj = "objc_msgSend"
+    fn send_3f32(o: Obj, s: Sel, a: f32, b: f32, c: f32) -> Obj = "objc_msgSend"
     fn send_ff(o: Obj, s: Sel, a: f64, b: f64) -> Obj = "objc_msgSend"
     fn send_fi(o: Obj, s: Sel, a: f64, b: f64, i: i64) -> Obj = "objc_msgSend"
     fn send_of(o: Obj, s: Sel, a: Obj, b: f64) -> Obj = "objc_msgSend"
