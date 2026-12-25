@@ -1,0 +1,406 @@
+/// Where the song on this Mac is, from answers that come later: none may count for another song or another place.
+namespace systole
+
+/// Two minutes of silence, in the folder for temporary files.
+fn quiet_song() -> Obj needs { Rt } {
+    let name = join(join(k(c"systole-test-"), m(m(cls(c"NSUUID"), c"UUID"), c"UUIDString")), k(c".wav"))
+    let path = mo(m(m(m(cls(c"NSFileManager"), c"defaultManager"), c"temporaryDirectory"), c"path"), c"stringByAppendingPathComponent:", name)
+    let b = std.bytes.Bytes.new()
+    b.push_str("RIFF")
+    b.push_u32_le(960036)
+    b.push_str("WAVEfmt ")
+    b.push_u32_le(16)
+    // Plain samples, one channel, 8000 a second of 8 bits.
+    b.push_u32_le(65537)
+    b.push_u32_le(8000)
+    b.push_u32_le(8000)
+    b.push_u32_le(524289)
+    b.push_str("data")
+    b.push_u32_le(960000)
+    let quiet = std.bytes.Bytes.new()
+    for _ in 0..8000u64 { quiet.push_byte(128) }
+    for _ in 0..120i64 { b.push_bytes(quiet.view_of()) }
+    let _ = Rt.send_oi(Rt.data_bytes(cls(c"NSData"), Rt.sel(c"dataWithBytes:length:"), b.view_of()), Rt.sel(c"writeToFile:atomically:"), path, 1)
+    path
+}
+/// An app with that song at the front of its queue, not started.
+fn quiet_app() -> Obj needs { Rt } {
+    let me = line_app()
+    put(item(my(me, c"queue"), 0), c"url", quiet_song())
+    put_on(me, at(current(me), c"url"))
+    me
+}
+fn let_go(me: Obj) needs { Rt } {
+    let _ = m(my(me, c"player"), c"pause")
+    let _ = moo(m(cls(c"NSFileManager"), c"defaultManager"), c"removeItemAtPath:error:", at(item(my(me, c"queue"), 0), c"url"), nil())
+    clean_up()
+}
+fn decimal(n: f64) -> Obj needs { Rt } { mf(cls(c"NSNumber"), c"numberWithDouble:", n) }
+/// The player's answer to a question asked now.
+fn answered(me: Obj, spot: f64) -> Obj needs { Rt } {
+    let news = json_of(c"song", my(me, c"playing"))
+    put(news, c"turn", num(my_n(me, c"clockTurn")))
+    put(news, c"spot", decimal(spot))
+    put(news, c"at", decimal(Rt.media_time()))
+    put(news, c"speed", decimal(1.0))
+    put(news, c"long", decimal(120.0))
+    news
+}
+fn hear_back(me: Obj, news: Obj) needs { Rt } { on_clocked(me, Rt.sel(c"clocked:"), news) }
+fn is_near(a: f64, b: f64) -> bool { a - b < 0.1 && b - a < 0.1 }
+fn run_for(seconds: f64) needs { Rt } { let _ = mo(m(cls(c"NSRunLoop"), c"currentRunLoop"), c"runUntilDate:", mf(cls(c"NSDate"), c"dateWithTimeIntervalSinceNow:", seconds)) }
+/// Lets the system work until the sound goes, twenty seconds at most.
+fn wait_for_sound(me: Obj) needs { Rt } {
+    let until = Rt.media_time() + 20.0
+    while gi(my(me, c"player"), c"timeControlStatus") != 2 && Rt.media_time() < until { run_for(0.02) }
+    assert gi(my(me, c"player"), c"timeControlStatus") == 2
+}
+
+test "between two answers the time goes on at the song's speed, and not for ever" {
+    assert spot_now(10.0, 0.5, 1.0) == 10.5
+    assert spot_now(10.0, 0.5, 2.0) == 11.0
+    assert spot_now(10.0, 0.5, 0.0) == 10.0
+    // The answer can be from a moment after the question of where it is.
+    assert spot_now(10.0, -0.5, 1.0) == 10.0
+    assert spot_now(10.0, 3600.0, 1.0) == 15.0
+}
+
+test "an answer from before a seek never moves the song back" {
+    provide { Rt } {
+        let me = quiet_app()
+        hear_back(me, answered(me, 20.0))
+        assert position(me) == 20.0
+        let old = answered(me, 21.0)
+        seek(me, 60.0)
+        hear_back(me, old)
+        assert position(me) == 60.0
+        // Nor does one from between two seeks.
+        let between = answered(me, 60.0)
+        seek(me, 5.0)
+        hear_back(me, between)
+        assert position(me) == 5.0
+        hear_back(me, answered(me, 5.2))
+        assert position(me) == 5.2
+        let_go(me)
+    }
+}
+
+test "an answer about the last song never counts for this one" {
+    provide { Rt } {
+        let me = quiet_app()
+        hear_back(me, answered(me, 40.0))
+        let old = answered(me, 41.0)
+        // Next.
+        advance(me, false)
+        assert my_n(me, c"index") == 1
+        hear_back(me, old)
+        assert position(me) < 1.0
+        assert !my(my(me, c"playing"), c"long").ok()
+        // Previous, early in the song: the one before starts anew.
+        let _ = m(my(me, c"player"), c"pause")
+        old = answered(me, 0.9)
+        back(me)
+        assert my_n(me, c"index") == 0
+        hear_back(me, old)
+        assert position(me) < 0.5
+        // Previous again, later in the song: the same one from its start.
+        let _ = m(my(me, c"player"), c"pause")
+        hear_back(me, answered(me, 50.0))
+        assert position(me) == 50.0
+        old = answered(me, 50.5)
+        back(me)
+        hear_back(me, old)
+        assert position(me) == 0.0
+        let_go(me)
+    }
+}
+
+test "an answer from before the player moved on by itself never counts for the next song" {
+    provide { Rt } {
+        let me = quiet_app()
+        hear_back(me, answered(me, 119.5))
+        recheck_line(me)
+        recheck_line(me)
+        assert behind(me) == 1
+        let first = my(me, c"playing")
+        let old = answered(me, 119.9)
+        let _ = m(my(me, c"player"), c"advanceToNextItem")
+        on_ended(me, Rt.sel(c"ended:"), word_of_end(first))
+        assert my_n(me, c"index") == 1
+        hear_back(me, old)
+        assert position(me) < 1.0
+        let_go(me)
+    }
+}
+
+test "the time stands still while paused, goes on after, and a seek while paused stays where it was put" {
+    provide { Rt } {
+        let me = quiet_app()
+        toggle(me)
+        wait_for_sound(me)
+        hear_back(me, answered(me, 10.0))
+        run_for(0.3)
+        assert position(me) > 10.25
+        let old = answered(me, 10.0)
+        toggle(me)
+        let spot = position(me)
+        assert spot > 10.25
+        hear_back(me, old)
+        run_for(0.3)
+        assert position(me) == spot
+        seek(me, 70.0)
+        run_for(0.3)
+        assert position(me) == 70.0
+        toggle(me)
+        wait_for_sound(me)
+        // It goes on with the sound, and the pause isn't counted.
+        assert position(me) == 70.0
+        hear_back(me, answered(me, 70.0))
+        run_for(0.3)
+        assert position(me) > 70.25
+        let_go(me)
+    }
+}
+
+test "the time never runs ahead of a song whose sound isn't there yet" {
+    provide { Rt } {
+        let me = quiet_app()
+        toggle(me)
+        wait_for_sound(me)
+        // The player says that it plays, but its clock stands still.
+        let news = answered(me, 12.0)
+        put(news, c"speed", decimal(0.0))
+        hear_back(me, news)
+        run_for(0.2)
+        assert position(me) == 12.0
+        hear_back(me, answered(me, 12.0))
+        run_for(0.2)
+        assert position(me) > 12.15
+        // Nothing is known yet after a jump.
+        seek(me, 50.0)
+        run_for(0.2)
+        assert position(me) == 50.0
+        let_go(me)
+    }
+}
+
+test "the time follows the player's speed" {
+    provide { Rt } {
+        let me = quiet_app()
+        toggle(me)
+        wait_for_sound(me)
+        let started = Rt.media_time()
+        let news = answered(me, 10.0)
+        put(news, c"speed", decimal(2.0))
+        hear_back(me, news)
+        run_for(0.4)
+        assert is_near(position(me), 10.0 + (Rt.media_time() - started) * 2.0)
+        let_go(me)
+    }
+}
+
+test "the next song waits and joins the line at the same places as before" {
+    provide { Rt } {
+        let me = quiet_app()
+        hear_back(me, answered(me, 117.9))
+        recheck_line(me)
+        recheck_line(me)
+        assert next_up(me) == 1
+        assert behind(me) == -1
+        hear_back(me, answered(me, 118.1))
+        recheck_line(me)
+        assert behind(me) == 1
+        // Seconds back out of the end.
+        seek(me, 30.0)
+        recheck_line(me)
+        assert behind(me) == -1
+        // A song from a server is asked for ten seconds before the end.
+        put(item(my(me, c"queue"), 1), c"url", k(c"https://127.0.0.1:9/stream"))
+        hear_back(me, answered(me, 109.9))
+        recheck_line(me)
+        recheck_line(me)
+        assert !my(me, c"upNext").ok()
+        hear_back(me, answered(me, 110.1))
+        recheck_line(me)
+        assert my(me, c"upNext").ok()
+        let_go(me)
+    }
+}
+
+test "a song is heard once, after half a minute" {
+    provide { Rt } {
+        let me = quiet_app()
+        let _ = keep(me, c"heard", nil())
+        toggle(me)
+        wait_for_sound(me)
+        hear_back(me, answered(me, 29.5))
+        note_heard(me)
+        assert count(m(my(me, c"heard"), c"allKeys")) == 0
+        hear_back(me, answered(me, 30.0))
+        note_heard(me)
+        let all = my(me, c"heard")
+        assert count(m(all, c"allKeys")) == 1
+        hear_back(me, answered(me, 31.0))
+        note_heard(me)
+        // Noted again, it would be a new list.
+        assert my(me, c"heard").raw == all.raw
+        let _ = mo(defaults(), c"removeObjectForKey:", k(c"heard"))
+        let_go(me)
+    }
+}
+
+test "the lyrics follow the time between two answers" {
+    provide { Rt } {
+        let me = quiet_app()
+        keep_n(me, c"lyrics", 1)
+        let words = list()
+        for i in 0..4i64 {
+            let line = json_of(c"at", num(i * 10))
+            put(line, c"text", number_word(i))
+            let _ = mo(words, c"addObject:", line)
+        }
+        let _ = keep(me, c"words", words)
+        toggle(me)
+        wait_for_sound(me)
+        hear_back(me, answered(me, 19.5))
+        show_words(me)
+        assert my_n(me, c"line") == 1
+        run_for(0.4)
+        show_words(me)
+        assert my_n(me, c"line") == 2
+        seek(me, 0.0)
+        show_words(me)
+        assert my_n(me, c"line") == 0
+        let_go(me)
+    }
+}
+
+test "an answer without a time changes nothing" {
+    provide { Rt } {
+        let me = quiet_app()
+        hear_back(me, answered(me, 20.0))
+        // As for a song that can't play: not a number.
+        hear_back(me, answered(me, 0.0 / 0.0))
+        assert position(me) == 20.0
+        let_go(me)
+    }
+}
+
+/// The app's own class, since questions and the word of a jump come in through it. It plays nothing yet.
+fn whole_app(me: Obj) -> Obj needs { Rt } {
+    let made = cls(c"SystoleDelegate")
+    let app = if made.ok() { m(made, c"new") } else { delegate() }
+    for name in [c"queue", c"player", c"shuffles", c"repeats", c"hearts", c"liked", c"savedIds"] { let _ = keep(app, name, my(me, name)) }
+    let line = keep(app, c"clock", m(new(c"NSOperationQueue"), c"autorelease"))
+    let _ = mb(line, c"setSuspended:", true)
+    Rt.associate(app, Rt.sel(c"seeked"), block_about(48), 0)
+    app
+}
+/// The word that a jump is done, `turn` being the jump's number.
+fn land(me: Obj, turn: i64) needs { Rt } { on_landed(me, Rt.sel(c"landed:"), num(turn)) }
+
+test "nothing is asked until the player says that the last jump is done" {
+    provide { Rt } {
+        let me = quiet_app()
+        let app = whole_app(me)
+        put_on(app, at(current(app), c"url"))
+        settle_down(app)
+        // The question from `put_on`, if the song was ready at once.
+        keep_n(app, c"clockAsked", 0)
+        seek(app, 60.0)
+        let first = my_n(app, c"clockTurn")
+        seek(app, 30.0)
+        ask_clock(app)
+        assert my_n(app, c"clockAsked") == 0
+        assert position(app) == 30.0
+        land(app, first)
+        ask_clock(app)
+        assert my_n(app, c"clockAsked") == 0
+        land(app, my_n(app, c"clockTurn"))
+        assert my_n(app, c"clockAsked") == 1
+        let_go(me)
+    }
+}
+
+test "the word of a jump in the last song never counts for a jump in this one" {
+    provide { Rt } {
+        let me = quiet_app()
+        let app = whole_app(me)
+        put_on(app, at(current(app), c"url"))
+        settle_down(app)
+        seek(app, 60.0)
+        let old = my_n(app, c"clockTurn")
+        // Another song, and a jump in it before the word about the first one comes.
+        put_on(app, at(current(app), c"url"))
+        assert my_n(app, c"clockJump") == 0
+        settle_down(app)
+        keep_n(app, c"clockAsked", 0)
+        seek(app, 90.0)
+        land(app, old)
+        ask_clock(app)
+        assert my_n(app, c"clockAsked") == 0
+        assert position(app) == 90.0
+        land(app, my_n(app, c"clockTurn"))
+        assert my_n(app, c"clockAsked") == 1
+        let_go(me)
+    }
+}
+
+test "a song that isn't ready stands still and isn't asked" {
+    provide { Rt } {
+        let me = line_app()
+        put_on(me, k(c"/nowhere/gone.m4a"))
+        let before = number(my(me, c"clockAt"))
+        run_for(0.05)
+        ask_clock(me)
+        assert my_n(me, c"clockAsked") == 0
+        assert number(my(me, c"clockAt")) > before
+        assert position(me) == 0.0
+    }
+}
+
+/// Runs what waits for the main thread until the last question has its answer, twenty seconds at most.
+fn wait_for_answer(me: Obj) needs { Rt } {
+    let until = Rt.media_time() + 20.0
+    while (my_n(me, c"clockAsked") == 1 || my_n(me, c"clockJump") > 0) && Rt.media_time() < until { run_for(0.02) }
+    assert my_n(me, c"clockAsked") == 0
+}
+test "one question at a time, a late answer is asked for again, and an empty player isn't asked" {
+    provide { Rt } {
+        let me = quiet_app()
+        // No `NSApplication` knows it: the word of a jump comes on any thread, where that can't be asked.
+        let app = whole_app(me)
+        let line = my(app, c"clock")
+        put_on(app, at(current(app), c"url"))
+        settle_down(app)
+        ask_clock(app)
+        ask_clock(app)
+        assert gi(line, c"operationCount") == 1
+        // Its answer is from before this, so it is asked again without waiting for the timer.
+        set_going(app, false)
+        let _ = mb(line, c"setSuspended:", false)
+        wait_for_answer(app)
+        assert number(my(my(app, c"playing"), c"long")) == 120.0
+        // The same with a jump after the question.
+        let _ = keep(my(app, c"playing"), c"long", nil())
+        let _ = mb(line, c"setSuspended:", true)
+        ask_clock(app)
+        seek(app, 60.0)
+        let _ = mb(line, c"setSuspended:", false)
+        let until = Rt.media_time() + 20.0
+        while (!my(my(app, c"playing"), c"long").ok() || my_n(app, c"clockJump") > 0) && Rt.media_time() < until { run_for(0.02) }
+        assert position(app) == 60.0
+        assert number(my(my(app, c"playing"), c"long")) == 120.0
+        wait_for_answer(app)
+        // Answers go on being about where it is.
+        seek(app, 80.0)
+        wait_for_answer(app)
+        assert position(app) == 80.0
+        let _ = mb(line, c"setSuspended:", true)
+        empty_player(app)
+        ask_clock(app)
+        assert gi(line, c"operationCount") == 0
+        assert position(app) == 0.0
+        let_go(me)
+    }
+}
