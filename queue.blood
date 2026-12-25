@@ -52,11 +52,19 @@ pub fn arrange(before: i64, artists: Vec<i64>, heard: Vec<bool>) -> Vec<u64> {
     let last = before
     for round in [false, true] {
         let first: u64 = 0
+        // What is left between `first` and `end` is all by `skipped`, so a search for anyone else goes on from `end`. Looking at those
+        // songs again each time took far too long for a list that is mostly by one artist.
+        let skipped = last
+        let end: u64 = 0
         loop {
             while first < artists.len() && (used[first] || heard[first] != round) { first += 1 }
             if first >= artists.len() { break }
-            let pick = first
+            let pick = if last == skipped { std.num.max(first, end) } else { first }
             while pick < artists.len() && (used[pick] || heard[pick] != round || artists[pick] == last) { pick += 1 }
+            if pick > first {
+                skipped = last
+                end = pick
+            }
             if pick >= artists.len() { pick = first }
             used[pick] = true
             last = artists[pick]

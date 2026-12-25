@@ -1,0 +1,70 @@
+/// The order of a shuffle is the one it always was, only found sooner.
+namespace systole
+
+/// `arrange` as it was: it looks from the first song left for each one.
+fn arrange_by_looking(before: i64, artists: Vec<i64>, heard: Vec<bool>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let used: Vec<bool> = []
+    for _ in 0..artists.len() { used.push(false) }
+    let last = before
+    for round in [false, true] {
+        let first: u64 = 0
+        loop {
+            while first < artists.len() && (used[first] || heard[first] != round) { first += 1 }
+            if first >= artists.len() { break }
+            let pick = first
+            while pick < artists.len() && (used[pick] || heard[pick] != round || artists[pick] == last) { pick += 1 }
+            if pick >= artists.len() { pick = first }
+            used[pick] = true
+            last = artists[pick]
+            out.push(pick)
+        }
+    }
+    out
+}
+
+test "every short list gets the order it always got" {
+    let checked: u64 = 0
+    // All lists of up to five songs by three artists, each heard or not, after each artist and after none of them.
+    for n in 0..6u64 {
+        let all: u64 = 1
+        for _ in 0..n { all *= 6 }
+        for code in 0..all {
+            let artists: Vec<i64> = []
+            let heard: Vec<bool> = []
+            let left = code
+            for _ in 0..n {
+                artists.push((left % 3).to_i64())
+                heard.push(left / 3 % 2 == 1)
+                left = left / 6
+            }
+            for before in 0..4i64 {
+                assert arrange(before, artists, heard) == arrange_by_looking(before, artists, heard)
+                checked += 1
+            }
+        }
+    }
+    assert checked == 4 * 9331
+}
+
+test "a long list gets the order it always got, however its artists are spread" {
+    provide { Rt } {
+        for round in 0..60u32 {
+            let artists: Vec<i64> = []
+            let heard: Vec<bool> = []
+            let others = Rt.random(6) + 1
+            for _ in 0..Rt.random(700) {
+                // From all by one artist to hardly any by that one.
+                artists.push(if Rt.random(10) < round % 11 { 0 } else { Rt.random(others).to_i64() + 1 })
+                heard.push(Rt.random(4) < round / 11)
+            }
+            let order = arrange(round.to_i64() % 3, artists, heard)
+            assert order == arrange_by_looking(round.to_i64() % 3, artists, heard)
+            // Each song once.
+            let sorted = order.clone()
+            sorted.sort()
+            assert sorted.len() == artists.len()
+            for i in 0..sorted.len() { assert sorted[i] == i }
+        }
+    }
+}
