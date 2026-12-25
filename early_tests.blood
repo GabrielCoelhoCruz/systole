@@ -50,6 +50,39 @@ test "at the sign-in the song waits for one more look, so Soloist can first tell
     }
 }
 
+test "when Soloist restarts right after the sign-in, the wait for its first words starts over" {
+    provide { Rt } {
+        let me = early_app(60.0)
+        keep_n(me, c"linked", 1)
+        tick_early(me)
+        keep_n(me, c"linked", 0)
+        tick_early(me)
+        keep_n(me, c"linked", 1)
+        tick_early(me)
+        // Still waiting: the second look, which starts the song, is yet to come.
+        assert my(me, c"pickBy").ok()
+        assert my_n(me, c"pickLooks") == 1
+        drop_early(me)
+        assert my_n(me, c"pickLooks") == 0
+    }
+}
+
+test "the button shows Pause as soon as a song waits" {
+    provide { Rt } {
+        let me = line_app()
+        let button = m(new(c"NSButton"), c"autorelease")
+        let _ = keep(me, c"plays", list())
+        let _ = mo(my(me, c"plays"), c"addObject:", button)
+        put(current(me), c"id", k(c"spotify:track:1"))
+        keep_n(me, c"awaits", 1)
+        start_or_wait(me)
+        assert my(me, c"pickBy").ok()
+        assert same(m(button, c"accessibilityLabel"), k(c"Pause"))
+        empty_player(me)
+        clean_up()
+    }
+}
+
 test "the system's play command leaves a song that waits alone, and its pause command drops it" {
     provide { Rt, KeysRt } {
         let me = line_app()
