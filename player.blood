@@ -29,10 +29,7 @@ fn fetch(me: Obj, address: Obj, what: Obj) needs { Rt } {
 
 fn fetch_request(me: Obj, request: Obj, what: Obj) needs { Rt } {
     if is_demo() { return }
-    let task = mo(my(me, c"net"), c"dataTaskWithRequest:", request)
-    let _ = mo(task, c"setTaskDescription:", what)
-    let _ = keep(task, c"bytes", m(cls(c"NSMutableData"), c"data"))
-    let _ = m(task, c"resume")
+    let _ = ask_net(me, request, what, Rt.media_time())
 }
 
 /// Sets when to ask again for what `o` waits for, later after each failure; `due` tells when it is time.
@@ -130,6 +127,7 @@ fn catalogue_tracks(json: Obj) -> Obj needs { Rt } {
 @c_fn("systole_data")
 pub fn on_data(this: Obj, cmd: Sel, session: Obj, task: Obj, data: Obj) needs { Rt } {
     let _ = mo(my(task, c"bytes"), c"appendData:", data)
+    heard_some(task, Rt.media_time())
 }
 
 @c_fn("systole_done")
@@ -138,13 +136,19 @@ pub fn on_done(this: Obj, cmd: Sel, session: Obj, task: Obj, problem: Obj) needs
     let bytes = my(task, c"bytes")
     // Soloist's socket ends here too, and it never had an answer to read.
     if !bytes.ok() { return }
+    let answer = m(task, c"response")
+    // Half an answer is no answer.
+    let code = if !problem.ok() && is_a(answer, c"NSHTTPURLResponse") { gi(answer, c"statusCode") } else { 0 }
+    let word = how_it_counts(this, task, code, Rt.media_time())
+    if word == Word.Old || same(what, k(c"check")) { return }
+    if word == Word.Lost {
+        code = 0
+        bytes = nil()
+    }
     let art = if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"art ")) { mi(what, c"substringFromIndex:", 4) } else { nil() }
     // Before anything else, as a cover that has to come later doesn't hold up the others.
     if art.ok() { end_turn(this, art) }
     if asked_too_fast(this, task, what) { return }
-    let answer = m(task, c"response")
-    // Half an answer is no answer.
-    let code = if !problem.ok() && is_a(answer, c"NSHTTPURLResponse") { gi(answer, c"statusCode") } else { 0 }
     if art.ok() {
         let image = m(mo(m(cls(c"NSImage"), c"alloc"), c"initWithData:", bytes), c"autorelease")
         if how_it_ended(code, image.ok()) == Ended.Answered { art_arrived(this, art, image) } else { art_failed(this, art) }
@@ -154,7 +158,7 @@ pub fn on_done(this: Obj, cmd: Sel, session: Obj, task: Obj, problem: Obj) needs
         soloist_arrived(this, bytes, problem)
         return
     }
-    let json = Rt.send_oio(cls(c"NSJSONSerialization"), Rt.sel(c"JSONObjectWithData:options:error:"), bytes, 0, nil())
+    let json = if bytes.ok() { Rt.send_oio(cls(c"NSJSONSerialization"), Rt.sel(c"JSONObjectWithData:options:error:"), bytes, 0, nil()) } else { nil() }
     let lost = unanswered(code)
     let signing = same(what, k(c"token new"))
     if signing || same(what, k(c"token")) {
@@ -742,6 +746,7 @@ fn announce(me: Obj) needs { Rt } {
 @c_fn("systole_tick")
 pub fn on_tick(this: Obj, cmd: Sel, timer: Obj) needs { Rt } {
     if is_demo() { take_picture(this) }
+    tick_net(this, Rt.media_time())
     tick_spotify(this)
     tick_again(this)
     tick_covers(this)
