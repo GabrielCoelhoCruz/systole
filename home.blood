@@ -59,8 +59,8 @@ fn opens(row: Obj) -> bool needs { Rt } { at(row, c"list").ok() || at(row, c"alb
 
 // ---- Home.
 
-/// Every shelf but "loved" and "faded", which `show_home` works out from "always" and "oldest".
-fn kept_names() -> [std.ffi.CStr; 9] { [c"recent", c"tops", c"always", c"oldest", c"singers", c"fresh", c"more", c"follows", c"albums"] }
+/// The sidebar's playlists, and every shelf but "loved" and "faded", which `show_home` works out from "always" and "oldest".
+fn kept_names() -> [std.ffi.CStr; 10] { [c"recent", c"tops", c"always", c"oldest", c"singers", c"fresh", c"more", c"follows", c"albums", c"lists"] }
 /// Goes up when the rows in the file change shape, so a file from another version is left alone.
 const HOME_FORMAT: i64 = 1
 
@@ -73,6 +73,7 @@ fn write_home(home: Obj, path: Obj) -> bool needs { Rt } {
 }
 /// The kept Home, or nil when there is none that can be read.
 fn read_home(path: Obj) -> Obj needs { Rt } {
+    if !path.ok() { return nil() }
     let d = mo(cls(c"NSDictionary"), c"dictionaryWithContentsOfFile:", path)
     if number(at(d, c"format")).to_i64() != HOME_FORMAT { return nil() }
     let home = dict()
@@ -102,7 +103,7 @@ fn forget_home(me: Obj) needs { Rt } {
     let _ = keep(me, c"homeAt", nil())
     keep_n(me, c"homeLikes", 0)
     let _ = keep(me, c"home", dict())
-    keep_n(me, c"railWhole", 0)
+    forget_rail(me)
     keep_n(me, c"homeRound", my_n(me, c"homeRound") + 1)
     show_home(me)
 }
@@ -116,16 +117,19 @@ fn home_answer(me: Obj, what: Obj) -> Obj needs { Rt } {
     if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), mark) { mi(what, c"substringFromIndex:", gi(mark, c"length")) } else { nil() }
 }
 
+/// Home as the last launch left it, for this one to start with.
+fn recall_home(me: Obj) needs { Rt } {
+    if my(me, c"home").ok() { return }
+    let kept = read_home(home_file(me))
+    let _ = keep(me, c"home", if kept.ok() { kept } else { dict() })
+}
 /// Asks for everything on Home, at most once in ten minutes. What is there stays until its own answer comes.
 fn load_home(me: Obj) needs { Rt } {
     if !my(me, c"refresh").ok() { return }
     let last = my(me, c"homeAt")
     if last.ok() && Rt.now() - number(last) < 600.0 { return }
     let _ = keep(me, c"homeAt", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.now()))
-    if !my(me, c"home").ok() {
-        let kept = read_home(home_file(me))
-        let _ = keep(me, c"home", if kept.ok() { kept } else { dict() })
-    }
+    recall_home(me)
     forget_missed(me, c"home ")
     keep_n(me, c"homeRound", my_n(me, c"homeRound") + 1)
     ask_home(me, k(c"/me/player/recently-played?limit=50"), k(c"recent"))

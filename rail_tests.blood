@@ -1,0 +1,122 @@
+/// The Playlists page and the sidebar are one list: what the page shows at once, what it asks, and what a sign-out leaves.
+namespace systole
+
+/// Answers the sidebar's question for playlists 0 to `n`, which are named after their number unless `renamed` is one of them.
+fn serve_rail(me: Obj, n: i64, renamed: i64 = -1, most: i64 = 1000) -> i64 needs { Rt } {
+    let pages: i64 = 0
+    let from: i64 = 0
+    let what = my(me, c"wantRail")
+    while from < n && pages < most {
+        let page = playlists(from, std.num.min(n - from, 50), from + 50 < n)
+        if renamed >= from && renamed < from + 50 { put(item(at(page, c"items"), renamed - from), c"name", k(c"999")) }
+        rail_page(me, what, page, 200)
+        from += 50
+        pages += 1
+    }
+    pages
+}
+/// An app whose sidebar has `n` playlists, on another page.
+fn rail_app(n: i64) -> Obj needs { Rt } {
+    let me = page_app()
+    keep_n(me, c"section", 10)
+    load_rail(me)
+    let _ = serve_rail(me, n)
+    me
+}
+
+test "the Playlists page shows the sidebar's playlists at once and reads them again behind that" {
+    provide { Rt } {
+        let me = rail_app(120)
+        let asked = questions(me, c"rail ")
+        show_section(me, 6)
+        assert on_screen(me) == up_to(120)
+        assert questions(me, c"rail ") == asked + 1
+        assert questions(me, c"page ") == 0
+        // A new name far down, which neither the total nor the first page tells.
+        assert serve_rail(me, 120, 110) == 3
+        let now = up_to(120)
+        now[110] = 999
+        assert on_screen(me) == now
+        assert same(at(item(my(me, c"rowsLists"), 110), c"title"), k(c"999"))
+        // One that went.
+        show_section(me, 10)
+        show_section(me, 6)
+        let _ = serve_rail(me, 119)
+        assert on_screen(me) == up_to(119)
+    }
+}
+
+test "the Playlists page fills with the sidebar while that still loads, and asks nothing more" {
+    provide { Rt } {
+        let me = page_app()
+        load_rail(me)
+        let _ = serve_rail(me, 120, -1, 1)
+        let asked = count(my(me, c"later"))
+        show_section(me, 6)
+        assert on_screen(me) == up_to(50)
+        assert count(my(me, c"later")) == asked
+        for from in [50i64, 100i64] { rail_page(me, my(me, c"wantRail"), playlists(from, if from == 50 { 50 } else { 20 }, from == 50), 200) }
+        assert on_screen(me) == up_to(120)
+    }
+}
+
+test "an answer that doesn't come leaves the playlists, and the next opening asks at once" {
+    provide { Rt } {
+        let me = rail_app(120)
+        show_section(me, 6)
+        rail_page(me, my(me, c"wantRail"), nil(), 0)
+        assert on_screen(me) == up_to(120)
+        let asked = questions(me, c"rail ")
+        show_section(me, 10)
+        show_section(me, 6)
+        assert questions(me, c"rail ") == asked + 1
+        // The same after a sign-in that failed for good, with which the question was lost.
+        token_arrived(me, dict(), false)
+        show_section(me, 6)
+        assert questions(me, c"rail ") == 1
+    }
+}
+
+test "playlists that are as they were give Home nothing to do" {
+    provide { Rt } {
+        let me = page_app()
+        let _ = keep(me, c"home", json_of(c"recentRaw", list()))
+        for name in shelf_names() { let _ = keep(me, name, m(new(c"NSView"), c"autorelease")) }
+        for turn in [(60i64, true), (60i64, false), (59i64, true)] {
+            load_rail(me)
+            let _ = keep(me, c"homeSave", nil())
+            let _ = serve_rail(me, turn.0)
+            assert my(me, c"homeSave").ok() == turn.1
+        }
+    }
+}
+
+test "a change made here shows on the open Playlists page too" {
+    provide { Rt } {
+        let me = rail_app(60)
+        show_section(me, 6)
+        let _ = serve_rail(me, 60)
+        did(me, k(c"did lists"), dict(), 200)
+        let _ = serve_rail(me, 59)
+        assert on_screen(me) == up_to(59)
+    }
+}
+
+test "nothing of the old account's playlists stays, and its late answers don't count" {
+    provide { Rt } {
+        let me = rail_app(60)
+        show_section(me, 6)
+        let late = my(me, c"wantRail")
+        forget_home(me)
+        assert count(my(me, c"rowsLists")) == 0
+        assert count(my(me, c"rowsAll")) == 0
+        rail_page(me, late, playlists(0, 50, false), 200)
+        assert count(my(me, c"rowsLists")) == 0
+        load_rail(me)
+        rail_page(me, late, playlists(0, 50, false), 200)
+        assert count(my(me, c"rowsLists")) == 0
+        // The next one's fill the page as they come.
+        assert serve_rail(me, 120, -1, 1) == 1
+        assert on_screen(me) == up_to(50)
+    }
+}

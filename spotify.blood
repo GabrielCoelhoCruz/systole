@@ -134,6 +134,30 @@ fn start_soloist(me: Obj) needs { Rt } {
     let _ = mo(task, c"setStandardError:", quiet)
     // With `launch`, a damaged file would take Systole down with it. This way it counts as one that stopped.
     let _ = mo(task, c"launchAndReturnError:", nil())
+    keep_n(me, c"looks", 0)
+    if !my(me, c"looking").ok() { let _ = keep(me, c"looking", Rt.send_timer(cls(c"NSTimer"), Rt.sel(c"scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:"), 0.02, me, Rt.sel(c"look:"), nil(), true)) }
+}
+/// Every 20 ms after a start, so Soloist is connected as soon as it has a port. `looks_again` says when that ends.
+@c_fn("systole_look")
+pub fn on_look(this: Obj, cmd: Sel, timer: Obj) needs { Rt } {
+    let looks = my_n(this, c"looks") + 1
+    keep_n(this, c"looks", looks)
+    if looks_again(looks, gb(my(this, c"soloist"), c"isRunning") && !my(this, c"wire").ok()) { reach(this) } else {
+        let _ = m(timer, c"invalidate")
+        let _ = keep(this, c"looking", nil())
+    }
+}
+/// Connects to Soloist if it has said which port it listens on.
+fn reach(me: Obj) needs { Rt } {
+    let port = Rt.send_oio(cls(c"NSString"), Rt.sel(c"stringWithContentsOfFile:encoding:error:"), join(soloist_data(), k(c"/ws.port")), 4, nil())
+    let clean = mo(port, c"stringByTrimmingCharactersInSet:", m(cls(c"NSCharacterSet"), c"whitespaceAndNewlineCharacterSet"))
+    // The file can be there a moment before the number is in it.
+    if gi(clean, c"length") == 0 { return }
+    let url = mo(cls(c"NSURL"), c"URLWithString:", join(k(c"ws://127.0.0.1:"), clean))
+    if !url.ok() { return }
+    let _ = keep(me, c"wire", mo(my(me, c"net"), c"webSocketTaskWithURL:", url))
+    let _ = m(my(me, c"wire"), c"resume")
+    listen(me)
 }
 
 fn loudness() -> f64 needs { Rt } {
@@ -195,7 +219,8 @@ pub fn on_hear(block: Obj, message: Obj, problem: Obj) needs { Rt } {
 }
 
 fn tell(me: Obj, what: std.ffi.CStr, field: std.ffi.CStr, v: Obj) needs { Rt } {
-    if !my(me, c"wire").ok() { return }
+    // Before the sign-in Soloist refuses everything, and its refusal would show as a message.
+    if !my(me, c"wire").ok() || my_n(me, c"linked") == 0 { return }
     let d = dict()
     put(d, c"type", k(c"command"))
     put(d, c"command", k(what))
@@ -405,7 +430,7 @@ fn play_spotify(me: Obj, track: Obj) needs { Rt } {
     tell(me, c"play", c"uri", at(track, c"id"))
 }
 
-/// Twice a second: finds Soloist's port, brings it back if it stopped, and hands it the next song in time.
+/// Twice a second: finds Soloist's port if it came late, brings it back if it stopped, and hands it the next song in time.
 fn tick_spotify(me: Obj) needs { Rt } {
     tick_login(me)
     tick_early(me)
@@ -423,14 +448,7 @@ fn tick_spotify(me: Obj) needs { Rt } {
         return
     }
     if !my(me, c"wire").ok() {
-        let port = Rt.send_oio(cls(c"NSString"), Rt.sel(c"stringWithContentsOfFile:encoding:error:"), join(soloist_data(), k(c"/ws.port")), 4, nil())
-        if !port.ok() { return }
-        let clean = mo(port, c"stringByTrimmingCharactersInSet:", m(cls(c"NSCharacterSet"), c"whitespaceAndNewlineCharacterSet"))
-        let url = mo(cls(c"NSURL"), c"URLWithString:", join(k(c"ws://127.0.0.1:"), clean))
-        if !url.ok() { return }
-        let _ = keep(me, c"wire", mo(my(me, c"net"), c"webSocketTaskWithURL:", url))
-        let _ = m(my(me, c"wire"), c"resume")
-        listen(me)
+        reach(me)
         return
     }
     if Rt.now() > number(my(me, c"addBy")) { not_added(me) }
@@ -626,6 +644,7 @@ fn token_arrived(me: Obj, json: Obj, signing: bool) needs { Rt } {
     if !text_of(token) {
         let waited = my(me, c"later")
         let _ = keep(me, c"later", list())
+        keep_n(me, c"railAsked", 0)
         let refused = same(at(json, c"error"), k(c"invalid_grant"))
         // Refusing a new sign-in doesn't end the saved one.
         let out = refused && !signing
@@ -884,7 +903,7 @@ fn spotify_lists(rows: Obj) -> Obj needs { Rt } {
     out
 }
 
-/// Asks for a Spotify section's first page; the rest follow by themselves. Lists of songs are kept, in `lists.blood`.
+/// Asks for a Spotify section's first page; the rest follow by themselves. Lists of songs and episodes are kept, in `lists.blood`.
 fn spotify_section(me: Obj, section: i64) needs { Rt } {
     if !my(me, c"refresh").ok() {
         status(me, k(c"Choose Connect Spotify to see this."))
@@ -894,11 +913,17 @@ fn spotify_section(me: Obj, section: i64) needs { Rt } {
         list_open(me)
         return
     }
+    if section == 6 {
+        // Nothing tells whether a playlist far down has a new name, so all of them are read again.
+        if my_n(me, c"railAsked") == 0 { load_rail(me) }
+        show_lists(me)
+        return
+    }
     status(me, k(c"Loading…"))
     let n = my_n(me, c"asked") + 1
     keep_n(me, c"asked", n)
     let what = keep(me, c"wantPage", join(k(c"page "), m(num(n), c"stringValue")))
-    let path = if section == 6 { k(c"/me/playlists?limit=50") } else if section == 12 { k(c"/me/shows?limit=50") } else if section == 13 { join(join(k(c"/shows/"), my(me, c"openList")), k(c"/episodes?limit=50")) } else if section == 9 { songs_by(my(me, c"openTitle")) } else { top_path(me, c"tracks") }
+    let path = if section == 12 { k(c"/me/shows?limit=50") } else if section == 9 { songs_by(my(me, c"openTitle")) } else { top_path(me, c"tracks") }
     if section == 12 { api(me, k(c"/me/episodes?limit=50"), join(k(c"strip "), what)) }
     if section == 14 { api(me, top_path(me, c"artists"), join(k(c"strip "), what)) }
     if section == 9 {
@@ -926,10 +951,8 @@ fn spotify_page(me: Obj, what: Obj, json: Obj, code: i64) needs { Rt } {
     }
     let section = my_n(me, c"section")
     let part = if section == 9 { at(json, c"tracks") } else { json }
-    let more = if section == 6 { spotify_lists(at(part, c"items")) } else if section == 12 { show_rows(at(part, c"items")) } else if section == 13 { episode_rows(at(part, c"items"), my(me, c"openTitle")) } else { spotify_tracks(at(part, c"items"), number(at(part, c"offset")).to_i64()) }
+    let more = if section == 12 { show_rows(at(part, c"items")) } else { spotify_tracks(at(part, c"items"), number(at(part, c"offset")).to_i64()) }
     if section == 9 { more = by_artist(more, my(me, c"openTitle")) }
-    // A podcast's own episodes come without the podcast.
-    if section == 13 { for i in 0..count(more) { put(item(more, i), c"showId", my(me, c"openList")) } }
     let _ = mo(rows, c"addObjectsFromArray:", more)
     keep_n(me, c"loaded", if text_of(at(part, c"next")) || ended == Ended.Refused { 0 } else { 1 })
     status(me, if ended == Ended.Refused { excuse(json, code) } else if count(rows) == 0 { k(c"Nothing here yet.") } else { k(c"") })
@@ -939,32 +962,63 @@ fn spotify_page(me: Obj, what: Obj, json: Obj, code: i64) needs { Rt } {
     if text_of(at(part, c"next")) && !enough && count(rows) < 2000 { api(me, at(part, c"next"), what) }
 }
 
-/// Your playlists, always at hand in the rail.
+/// Your playlists, always at hand in the rail. The Playlists page shows the same list.
 fn load_rail(me: Obj) needs { Rt } {
     // The old list stays on screen until the new one is whole.
     let _ = keep(me, c"railNew", list())
     forget_missed(me, c"rail")
-    if !my(me, c"rowsLists").ok() { let _ = keep(me, c"rowsLists", my(me, c"railNew")) }
+    if !my(me, c"rowsLists").ok() {
+        // At launch that is the last one's list.
+        if my(me, c"refresh").ok() { recall_home(me) }
+        let kept = at(my(me, c"home"), c"lists")
+        let _ = keep(me, c"rowsLists", if kept.ok() { kept } else { my(me, c"railNew") })
+    }
     // Two reloads can be under way at once. Only the newest one's answers count, whichever come first.
     let n = my_n(me, c"asked") + 1
     keep_n(me, c"asked", n)
     let what = keep(me, c"wantRail", join(k(c"rail "), m(num(n), c"stringValue")))
+    keep_n(me, c"railAsked", 1)
     api(me, k(c"/me/playlists?limit=50"), what)
 }
-fn rail_page(me: Obj, what: Obj, json: Obj) needs { Rt } {
-    if !same(what, my(me, c"wantRail")) || !is_a(at(json, c"items"), c"NSArray") { return }
+fn rail_page(me: Obj, what: Obj, json: Obj, code: i64) needs { Rt } {
+    if !same(what, my(me, c"wantRail")) { return }
+    if !is_a(at(json, c"items"), c"NSArray") {
+        keep_n(me, c"railAsked", 0)
+        if my_n(me, c"section") == 6 { note(me, if unanswered(code) && count(my(me, c"rowsAll")) > 0 { k(c"Spotify didn't answer. Systole will ask again soon.") } else { excuse(json, code) }) }
+        return
+    }
     let rows = my(me, c"railNew")
     let _ = mo(rows, c"addObjectsFromArray:", spotify_lists(at(json, c"items")))
+    // Home names the playlists you played from, and is written down after a change.
+    let news = my_n(me, c"railWhole") == 0 || !same(rows, my(me, c"rowsLists"))
     if !text_of(at(json, c"next")) {
         let _ = keep(me, c"rowsLists", rows)
         keep_n(me, c"railWhole", 1)
+        keep_n(me, c"railAsked", 0)
     }
     let _ = m(my(me, c"tableLists"), c"reloadData")
+    show_lists(me)
     if text_of(at(json, c"next")) { api(me, at(json, c"next"), what) } else { fill_adders(me) }
-    if !text_of(at(json, c"next")) && at(my(me, c"home"), c"recentRaw").ok() {
-        show_home(me)
+    if !text_of(at(json, c"next")) && news {
+        put(my(me, c"home"), c"lists", rows)
         save_home_soon(me)
+        if at(my(me, c"home"), c"recentRaw").ok() { show_home(me) }
     }
+}
+/// Puts the sidebar's playlists on the Playlists page, when that is open.
+fn show_lists(me: Obj) needs { Rt } {
+    if my_n(me, c"section") != 6 { return }
+    let rows = copy_list(my(me, c"rowsLists"))
+    status(me, if count(rows) > 0 { k(c"") } else if my_n(me, c"railAsked") == 1 { k(c"Loading…") } else { k(c"Nothing here yet.") })
+    show_list(me, rows)
+}
+/// Another account may come next. An answer still on its way finds nobody who waits for it.
+fn forget_rail(me: Obj) needs { Rt } {
+    for name in [c"rowsLists", c"wantRail"] { let _ = keep(me, name, nil()) }
+    for name in [c"railWhole", c"railAsked"] { keep_n(me, name, 0) }
+    if my_n(me, c"section") == 6 { show_list(me, list()) }
+    let _ = m(my(me, c"tableLists"), c"reloadData")
+    fill_adders(me)
 }
 
 // ---- Connecting.

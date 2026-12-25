@@ -264,12 +264,13 @@ test "after signing out nothing of the account is on this Mac, and the next laun
         let me = relaunched(folder)
         for name in shelf_names() { let _ = shelf(me, name, c"") }
         let home = keep(me, c"home", dict())
-        put(home, c"tops", rows_with(c"old"))
+        for name in [c"tops", c"lists"] { put(home, name, rows_with(c"list:old")) }
+        let _ = keep(me, c"rowsLists", at(home, c"lists"))
         assert write_home(home, home_file(me))
         save_likes_soon(me)
         assert exists(likes_path(me)) && exists(home_file(me))
         signed_out(me)
-        assert !my(me, c"refresh").ok() && !liked_list(me).ok()
+        assert !my(me, c"refresh").ok() && !liked_list(me).ok() && count(my(me, c"rowsLists")) == 0
         quit(me)
         assert count(moo(files(), c"contentsOfDirectoryAtPath:error:", folder, nil())) == 0
         let next = relaunched(folder)
@@ -282,11 +283,19 @@ test "likes of another account go as soon as Spotify says who this is" {
     provide { Rt } {
         let folder = kept_folder(180)
         let me = relaunched(folder)
+        for name in shelf_names() { let _ = shelf(me, name, c"") }
+        let home = keep(me, c"home", dict())
+        for name in [c"tops", c"lists"] { put(home, name, rows_with(c"list:old")) }
+        let _ = keep(me, c"rowsLists", at(home, c"lists"))
+        assert write_home(home, home_file(me))
         open_at(me, 5, c"")
         i_am(me, k(c"other"))
         assert hearts(me) == 0
         assert count(my(me, c"rowsAll")) == 0
-        assert !exists(likes_path(me))
+        assert !exists(likes_path(me)) && !exists(home_file(me))
+        assert count(at(my(me, c"home"), c"tops")) == 0 && count(my(me, c"rowsLists")) == 0
+        // The sidebar is read again, and only that answer counts.
+        assert same(at(item(my(me, c"later"), count(my(me, c"later")) - 3), c"what"), my(me, c"wantRail"))
         drop_others(me)
         // One is the question from before, whose answer finds no list any more.
         assert serve(me, [501, 502], c"") == 2

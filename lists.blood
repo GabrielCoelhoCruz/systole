@@ -1,7 +1,8 @@
-/// Opened lists: Liked songs, playlists and albums. Each is loaded once and kept in memory, so opening it again
+/// Opened lists: Liked songs, playlists, albums and podcasts. Each is loaded once and kept in memory, so opening it again
 /// shows it at once while one question finds out whether it still holds. A kept list has `rows`, how far Spotify's
 /// pages were read (`reached`), Spotify's `total` and, for a playlist, the snapshot they came from (`mark`).
 /// Liked songs are also kept in a file, so the next launch has them at once and asks the same one question.
+/// Nothing tells whether a podcast changed, so its kept list only fills the page while all of it is read again.
 namespace systole
 
 /// The longest a list gets.
@@ -20,7 +21,7 @@ fn songs_path(id: Obj) -> Obj needs { Rt } { join(join(k(c"/playlists/"), id), k
 /// What the open page asks for, which is also the name its list is kept under. Nil for a page that isn't kept.
 fn list_path(me: Obj) -> Obj needs { Rt } {
     let section = my_n(me, c"section")
-    if section == 5 { k(c"/me/tracks?limit=50") } else if section == 7 { songs_path(my(me, c"openList")) } else if section == 8 { join(join(k(c"/albums/"), my(me, c"openList")), k(c"/tracks?limit=50")) } else { nil() }
+    if section == 5 { k(c"/me/tracks?limit=50") } else if section == 7 { songs_path(my(me, c"openList")) } else if section == 8 { join(join(k(c"/albums/"), my(me, c"openList")), k(c"/tracks?limit=50")) } else if section == 13 { join(join(k(c"/shows/"), my(me, c"openList")), k(c"/episodes?limit=50")) } else { nil() }
 }
 fn kept_list(me: Obj, path: Obj) -> Obj needs { Rt } {
     let all = my(me, c"lists")
@@ -153,12 +154,16 @@ fn forget_likes(me: Obj) needs { Rt } {
     let _ = keep(me, c"meId", nil())
     forget_lists(me)
 }
-/// Spotify said who is signed in. Likes in the file that are someone else's go, and this account's are read.
+/// Spotify said who is signed in. When the likes in the file are someone else's, they go with that account's Home and
+/// sidebar, and this account's are read.
 fn i_am(me: Obj, id: Obj) needs { Rt } {
     let owner = my(liked_list(me), c"owner")
     if text_of(id) && owner.ok() && !same(owner, id) {
+        forget_home(me)
         forget_likes(me)
+        load_rail(me)
         load_saved(me)
+        if my_n(me, c"section") == 10 { load_home(me) }
         if my_n(me, c"section") == 5 {
             show_list(me, list())
             list_open(me)
@@ -287,6 +292,8 @@ fn rest_after(one: Obj, page: Obj, total: i64) -> i64 needs { Rt } {
     let rows = my(one, c"rows")
     let n = count(page)
     if n == 0 || count(rows) == 0 || my_n(one, c"unsure") == 1 { return -1 }
+    // Spotify doesn't say in what order a podcast's episodes come, so the first page proves nothing about the others.
+    if my_n(one, c"section") == 13 { return -1 }
     let last = item(page, n - 1)
     if my_n(one, c"section") == 5 {
         if !newest_first(page) { return -1 }
@@ -309,6 +316,12 @@ fn shown(one: Obj) -> Obj needs { Rt } {
     out
 }
 fn list_rows(one: Obj, json: Obj, from: i64) -> Obj needs { Rt } {
+    if my_n(one, c"section") == 13 {
+        let episodes = episode_rows(at(json, c"items"), my(one, c"openTitle"))
+        // A podcast's own episodes come without the podcast.
+        for i in 0..count(episodes) { put(item(episodes, i), c"showId", my(one, c"openList")) }
+        return episodes
+    }
     let rows = spotify_tracks(at(json, c"items"), from)
     if my_n(one, c"section") == 8 {
         // An album's songs come without the album they are on.

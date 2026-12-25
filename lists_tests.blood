@@ -397,3 +397,107 @@ test "a snapshot asked for at an earlier opening says nothing about this one" {
         assert on_screen(me) == now
     }
 }
+
+/// Spotify's answer for a page of a podcast's episodes. Each is its own item, not one level deeper as songs are.
+fn episodes(ids: Vec<i64>, from: i64) -> Obj needs { Rt } {
+    let d = answer(ids, from)
+    let items = list()
+    for i in 0..count(at(d, c"items")) { let _ = mo(items, c"addObject:", at(item(at(d, c"items"), i), c"track")) }
+    put(d, c"items", items)
+    d
+}
+/// Answers the questions about the open podcast until none is left or `most` were answered, and gives how many there were.
+fn serve_episodes(me: Obj, ids: Vec<i64>, most: i64 = 1000) -> i64 needs { Rt } {
+    let one = kept_list(me, list_path(me))
+    let n: i64 = 0
+    while my(one, c"what").ok() && n < most {
+        list_page(me, my(one, c"what"), episodes(ids, my_n(one, c"from")), 200)
+        n += 1
+    }
+    n
+}
+
+test "a podcast opened again is there at once, and is read whole behind that" {
+    provide { Rt } {
+        let me = list_app()
+        open_at(me, 13, c"a")
+        assert count(my(me, c"rowsAll")) == 0
+        assert serve_episodes(me, up_to(180)) == 4
+        assert my_n(me, c"loaded") == 1
+        open_at(me, 10, c"")
+        open_at(me, 13, c"a")
+        assert on_screen(me) == up_to(180)
+        // Nothing says that the pages after the first are as they were.
+        for _ in 0..4 {
+            assert serve_episodes(me, up_to(180), 1) == 1
+            assert on_screen(me) == up_to(180)
+        }
+        assert my_n(me, c"loaded") == 1
+        assert same(at(item(my(me, c"rowsAll"), 179), c"showId"), k(c"a"))
+    }
+}
+
+test "a podcast shows what Spotify has, wherever episodes came or went" {
+    provide { Rt } {
+        let first: Vec<i64> = [900]
+        for i in 0..180i64 { first.push(i) }
+        let last = up_to(180)
+        last.push(900)
+        let middle: Vec<i64> = []
+        for i in 0..180i64 {
+            if i == 90 { middle.push(900) }
+            middle.push(i)
+        }
+        let gone = up_to(180)
+        let _ = gone.try_remove(120)
+        // The same total and the same first and last page.
+        let swapped = up_to(180)
+        swapped[120] = 900
+        let turned: Vec<i64> = []
+        for i in 0..180i64 { turned.push(179 - i) }
+        for now in [first, last, middle, gone, swapped, turned, up_to(20)] {
+            let me = list_app()
+            open_at(me, 13, c"a")
+            let _ = serve_episodes(me, up_to(180))
+            open_at(me, 13, c"a")
+            let _ = serve_episodes(me, now)
+            assert on_screen(me) == now
+            assert my_n(me, c"loaded") == 1
+        }
+    }
+}
+
+test "a podcast goes on after an outage, and one read halfway loads whole at the next opening" {
+    provide { Rt } {
+        let me = list_app()
+        open_at(me, 13, c"a")
+        assert serve_episodes(me, up_to(180), 2) == 2
+        let one = kept_list(me, list_path(me))
+        list_page(me, my(one, c"what"), nil(), 0)
+        assert count(my(me, c"rowsAll")) == 100
+        let _ = keep(one, c"askAt", num(0))
+        tick_lists(me)
+        assert serve_episodes(me, up_to(180), 1) == 1
+        assert on_screen(me) == up_to(150)
+        // Left while the last page is on its way.
+        open_at(me, 10, c"")
+        let _ = keep(one, c"what", nil())
+        open_at(me, 13, c"a")
+        assert on_screen(me) == up_to(150)
+        assert serve_episodes(me, up_to(180)) == 4
+        assert on_screen(me) == up_to(180)
+    }
+}
+
+test "an episode that can't be shown doesn't shift a podcast's pages" {
+    provide { Rt } {
+        let me = list_app()
+        open_at(me, 13, c"a")
+        let page = episodes(up_to(120), 0)
+        let _ = Rt.send_io(at(page, c"items"), Rt.sel(c"replaceObjectAtIndex:withObject:"), 5, dict())
+        let one = kept_list(me, list_path(me))
+        list_page(me, my(one, c"what"), page, 200)
+        assert count(my(me, c"rowsAll")) == 49
+        assert my_n(one, c"from") == 50
+    }
+}
