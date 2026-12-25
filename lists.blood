@@ -170,6 +170,7 @@ fn i_am(me: Obj, id: Obj) needs { Rt } {
         }
     }
     let _ = keep(me, c"meId", id)
+    home_of(me, id)
 }
 
 // ---- Asking.
