@@ -142,3 +142,53 @@ test "an answer from before a reload or another sign-in doesn't count" {
         assert !home_answer(me, what).ok()
     }
 }
+
+test "the sidebar's playlists come back with Home, and the kept ones stay until all new ones are there" {
+    provide { Rt } {
+        let path = a_file(c"home.plist")
+        let me = rail_app(120)
+        assert write_home(my(me, c"home"), path)
+        // The next launch.
+        let next = page_app()
+        let _ = keep(next, c"home", read_home(path))
+        throw_away(path)
+        load_rail(next)
+        show_section(next, 6)
+        assert on_screen(next) == up_to(120)
+        assert same(my(next, c"rowsLists"), my(me, c"rowsLists"))
+        assert serve_rail(next, 110, -1, 2) == 2
+        assert on_screen(next) == up_to(120)
+        rail_page(next, my(next, c"wantRail"), playlists(100, 10, false), 200)
+        assert on_screen(next) == up_to(110)
+        assert count(at(my(next, c"home"), c"lists")) == 110
+    }
+}
+
+test "only a change to the playlists writes them again" {
+    provide { Rt } {
+        let me = rail_app(60)
+        assert my(me, c"homeSave").ok()
+        let _ = keep(me, c"homeSave", nil())
+        load_rail(me)
+        let _ = serve_rail(me, 60)
+        assert !my(me, c"homeSave").ok()
+        load_rail(me)
+        let _ = serve_rail(me, 60, 55)
+        assert my(me, c"homeSave").ok()
+    }
+}
+
+test "after a sign-out no playlists are kept, and a late answer brings none back" {
+    provide { Rt } {
+        let me = rail_app(60)
+        load_rail(me)
+        let late = my(me, c"wantRail")
+        forget_home(me)
+        rail_page(me, late, playlists(0, 50, false), 200)
+        assert count(at(my(me, c"home"), c"lists")) == 0
+        assert !my(me, c"homeSave").ok()
+        let _ = keep(me, c"refresh", nil())
+        load_rail(me)
+        assert count(my(me, c"rowsLists")) == 0
+    }
+}
