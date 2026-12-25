@@ -487,6 +487,8 @@ fn signed_out(me: Obj) needs { Rt } {
     for name in [c"refresh", c"token"] { let _ = keep(me, name, nil()) }
     forget_home(me)
     forget_likes(me)
+    let _ = keep(me, c"savedIds", dict())
+    reload(me)
     if my_n(me, c"unsaved") == 1 {
         keep_n(me, c"unsaved", 0)
         status(me, k(c""))
@@ -652,7 +654,7 @@ fn token_arrived(me: Obj, json: Obj, signing: bool) needs { Rt } {
         let lost = false
         for i in 0..count(waited) { if never_sent(me, at(item(waited, i), c"what")) { lost = true } }
         if out {
-            // After the lost changes, as each of those turns its heart back.
+            // Again after the lost changes, as each of those turns its heart back.
             let _ = keep(me, c"savedIds", dict())
             reload(me)
         }

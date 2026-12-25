@@ -194,9 +194,9 @@ test "after a sign-out no playlists are kept, and a late answer brings none back
 }
 
 /// How many questions Home asked, and answers each with `code`, until none is left.
-fn serve_home(me: Obj, refuse: std.ffi.CStr = c"nothing") -> i64 needs { Rt } {
+fn serve_home(me: Obj, refuse: std.ffi.CStr = c"nothing", most: i64 = 1000) -> i64 needs { Rt } {
     let asked: i64 = 0
-    while count(my(me, c"later")) > 0 {
+    while count(my(me, c"later")) > 0 && asked < most {
         let one = item(my(me, c"later"), 0)
         let _ = mi(my(me, c"later"), c"removeObjectAtIndex:", 0)
         asked += 1
@@ -204,7 +204,7 @@ fn serve_home(me: Obj, refuse: std.ffi.CStr = c"nothing") -> i64 needs { Rt } {
         let no = Rt.get_bo(path, Rt.sel(c"hasPrefix:"), k(refuse))
         let songs = c"{\"total\":1,\"items\":[{\"uri\":\"spotify:track:1\",\"name\":\"One\",\"artists\":[{\"id\":\"a\",\"name\":\"A\"}]}]}"
         let artists = c"{\"items\":[{\"id\":\"a\",\"name\":\"A\"},{\"id\":\"b\",\"name\":\"B\"}]}"
-        let json = from_json(if Rt.get_bo(path, Rt.sel(c"hasPrefix:"), k(c"/me/top/artists")) { artists } else if Rt.get_bo(path, Rt.sel(c"hasPrefix:"), k(c"/me/t")) { songs } else { c"{\"items\":[]}" })
+        let json = from_json(if Rt.get_bo(path, Rt.sel(c"hasPrefix:"), k(c"/me/top/artists")) { artists } else if Rt.get_bo(path, Rt.sel(c"hasPrefix:"), k(c"/me/t")) { songs } else if Rt.get_bo(path, Rt.sel(c"hasPrefix:"), k(c"/search")) { c"{\"tracks\":{\"items\":[]}}" } else { c"{\"items\":[]}" })
         home_part(me, at(one, c"what"), if no { dict() } else { json }, if no { 403 } else { 200 })
     }
     asked
@@ -292,6 +292,32 @@ test "a Home of another account goes, with its file, as soon as Spotify says who
         // The sidebar, the likes and who this is, and Home, which takes the first page of the likes from the second of these.
         assert serve_home(me) == 13
         throw_away(folder)
+    }
+}
+
+test "an answer without the songs it should have doesn't count as new" {
+    provide { Rt } {
+        for odd in [c"tops", c"always", c"singers", c"fresh", c"more A"] {
+            for body in [c"{}", c"{\"items\":null,\"tracks\":{\"items\":null}}", c"{\"items\":{},\"tracks\":[]}"] {
+                let me = home_app()
+                load_home(me)
+                // The other answers are good, and there was a Home already.
+                for name in kept_names() { put(my(me, c"home"), name, rows_with(c"old")) }
+                let all = my(me, c"later")
+                let done = false
+                while count(all) > 0 {
+                    let one = item(all, 0)
+                    let what = at(one, c"what")
+                    if !done && same(home_answer(me, what), k(odd)) {
+                        done = true
+                        let _ = mi(all, c"removeObjectAtIndex:", 0)
+                        home_part(me, what, from_json(body), 200)
+                    } else { let _ = serve_home(me, c"nothing", 1) }
+                }
+                assert done
+                assert !at(my(me, c"home"), c"mostAt").ok()
+            }
+        }
     }
 }
 
