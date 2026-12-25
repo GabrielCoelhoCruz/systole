@@ -126,6 +126,18 @@ priv fn save_index(entries: Obj) needs { Rt } {
 
 @derive(Copy, Eq) priv enum Step { End, Nothing, Added }
 
+/// The size and date of a file, or of the one a link leads to. `fileAttributes` has the same ones, but also reads what Finder and
+/// other apps noted on the file, which takes about ten times as long.
+fn facts_of(path: Obj) -> Obj needs { Rt } {
+    let facts = own_facts(path)
+    if number(at(facts, c"NSURLIsSymbolicLinkKey")) > 0.0 { own_facts(m(path, c"stringByResolvingSymlinksInPath")) } else { facts }
+}
+priv fn own_facts(path: Obj) -> Obj needs { Rt } {
+    let names = mo(k(c"NSURLFileSizeKey,NSURLContentModificationDateKey,NSURLIsSymbolicLinkKey"), c"componentsSeparatedByString:", k(c","))
+    // Told that it is no folder, it doesn't look at the disk to find out. A folder gets no size, but it isn't a song either.
+    moo(Rt.send_ob(cls(c"NSURL"), Rt.sel(c"fileURLWithPath:isDirectory:"), path, false), c"resourceValuesForKeys:error:", names, nil())
+}
+
 /// Looks at the next file in a folder, and reads it if it is new or has changed.
 priv fn next_file(scan: Scan, walk: Obj, root: Obj, kinds: Obj) -> Step needs { Rt } {
     let pool = new(c"NSAutoreleasePool")
@@ -137,10 +149,9 @@ priv fn next_file(scan: Scan, walk: Obj, root: Obj, kinds: Obj) -> Step needs { 
     // One folder can be inside another.
     if Rt.get_bo(scan.seen, Rt.sel(c"containsObject:"), path) { return .Nothing }
     let _ = mo(scan.seen, c"addObject:", path)
-    let facts = m(walk, c"fileAttributes")
-    if same(at(facts, c"NSFileType"), k(c"NSFileTypeSymbolicLink")) { facts = moo(files(), c"attributesOfItemAtPath:error:", m(path, c"stringByResolvingSymlinksInPath"), nil()) }
-    let size = at(facts, c"NSFileSize")
-    let date = at(facts, c"NSFileModificationDate")
+    let facts = facts_of(path)
+    let size = at(facts, c"NSURLFileSizeKey")
+    let date = at(facts, c"NSURLContentModificationDateKey")
     let old = mo(scan.known, c"objectForKey:", path)
     let entry = if is_unchanged(old, size, date) { old } else { entry_of(read_song(path), size, date) }
     let _ = mo(scan.found, c"addObject:", entry)
