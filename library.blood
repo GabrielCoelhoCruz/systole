@@ -113,6 +113,7 @@ fn load_saved(me: Obj) needs { Rt } {
     forget_lists(me)
     forget_missed(me, c"me")
     keep_n(me, c"heartsWanted", 1)
+    bring_likes(me)
     check_list(me, take_list(me, k(c"/me/tracks?limit=50"), 5))
     api(me, k(c"/me"), k(c"me"))
 }

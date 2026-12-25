@@ -101,6 +101,7 @@ fn forget_home(me: Obj) needs { Rt } {
     let _ = moo(files(), c"removeItemAtPath:error:", home_file(), nil())
     let _ = keep(me, c"homeSave", nil())
     let _ = keep(me, c"homeAt", nil())
+    keep_n(me, c"homeLikes", 0)
     let _ = keep(me, c"home", dict())
     keep_n(me, c"railWhole", 0)
     keep_n(me, c"homeRound", my_n(me, c"homeRound") + 1)
@@ -132,7 +133,11 @@ fn load_home(me: Obj) needs { Rt } {
     ask_home(me, k(c"/me/top/tracks?limit=50&time_range=short_term"), k(c"tops"))
     ask_home(me, k(c"/me/top/artists?limit=20&time_range=short_term"), k(c"singers"))
     ask_home(me, k(c"/me/top/tracks?limit=50&time_range=long_term"), k(c"always"))
-    ask_home(me, k(c"/me/tracks?limit=50"), k(c"likes"))
+    // At launch the hearts wait for this very page.
+    let likes = liked_list(me)
+    let shared = for_hearts(me, likes) && my(likes, c"what").ok() && my_n(likes, c"from") == 0
+    keep_n(me, c"homeLikes", if shared { 1 } else { 0 })
+    if !shared { ask_home(me, k(c"/me/tracks?limit=50"), k(c"likes")) }
     ask_home(me, k(c"/me/following?type=artist&limit=50"), k(c"follows"))
     ask_home(me, k(c"/me/albums?limit=50"), k(c"albums"))
 }
@@ -163,7 +168,10 @@ fn home_part(me: Obj, what: Obj, json: Obj, code: i64) needs { Rt } {
         return
     }
     // A no is an answer: that shelf is left out.
-    take_home(me, part, if ended == Ended.Refused { dict() } else { json })
+    home_took(me, part, if ended == Ended.Refused { dict() } else { json })
+}
+fn home_took(me: Obj, part: Obj, json: Obj) needs { Rt } {
+    take_home(me, part, json)
     save_home_soon(me)
     show_home(me)
 }

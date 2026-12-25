@@ -475,6 +475,7 @@ fn store_token(me: Obj, token: Obj) needs { Rt } {
     } else {
         let _ = Rt.keychain_delete(token_place())
         forget_home(me)
+        forget_likes(me)
     }
     let unsaved: i64 = if answer == 0 { 0 } else { 1 }
     if unsaved != my_n(me, c"unsaved") {
@@ -627,6 +628,11 @@ fn token_arrived(me: Obj, json: Obj, signing: bool) needs { Rt } {
         }
         let lost = false
         for i in 0..count(waited) { if never_sent(me, at(item(waited, i), c"what")) { lost = true } }
+        if out {
+            // After the lost changes, as each of those turns its heart back.
+            let _ = keep(me, c"savedIds", dict())
+            reload(me)
+        }
         // Taking a change back can ask for a list, which fails the same way and mustn't hide that the change was lost.
         if lost { keep_n(me, c"lostChange", 1) }
         let words = if my_n(me, c"lostChange") == 1 {
@@ -659,7 +665,10 @@ fn token_arrived(me: Obj, json: Obj, signing: bool) needs { Rt } {
     if text_of(at(json, c"refresh_token")) {
         // Signing in again also counts: it may have allowed more than before.
         let first = !my(me, c"refresh").ok() || signing
-        if first { forget_home(me) }
+        if first {
+            forget_home(me)
+            forget_likes(me)
+        }
         store_token(me, at(json, c"refresh_token"))
         let _ = keep(me, c"refresh", at(json, c"refresh_token"))
         if first {
