@@ -1364,7 +1364,8 @@ fn mark_section(me: Obj, section: i64) needs { Rt } {
     let _ = mb(my(me, c"keepPage"), c"setHidden:", true)
     fill_shelf(me, my(me, c"strip"), list())
     let _ = keep(my(me, c"strip"), c"next", nil())
-    let _ = keep(me, c"wantMore", nil())
+    // An answer for the page that was open is no use to this one.
+    for name in [c"wantMore", c"wantPage"] { let _ = keep(me, name, nil()) }
     if section != 11 { let _ = keep(me, c"openNext", nil()) }
     write(my(me, c"about"), k(c""))
     let _ = mo(my(me, c"tableLarge"), c"deselectAll:", nil())
@@ -1383,7 +1384,6 @@ fn show_section(me: Obj, section: i64) needs { Rt } {
     keep_n(my(me, c"tableLarge"), c"cursor", 0)
     if section == 4 { return }
     let _ = keep(me, c"wantLarge", nil())
-    let _ = keep(me, c"wantPage", nil())
     if section == 11 {
         // Opened from a shelf, or come back to: either way its rows are at hand.
         if my(me, c"nextShelf").ok() {

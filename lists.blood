@@ -1,8 +1,9 @@
-/// Opened lists: Liked songs, playlists, albums and podcasts. Each is loaded once and kept in memory, so opening it again
-/// shows it at once while one question finds out whether it still holds. A kept list has `rows`, how far Spotify's
-/// pages were read (`reached`), Spotify's `total` and, for a playlist, the snapshot they came from (`mark`).
+/// Opened lists: Liked songs, playlists, albums, artists, podcasts and what you play most. Each is loaded once and kept in
+/// memory, so opening it again shows it at once while one question finds out whether it still holds. A kept list has `rows`,
+/// how far Spotify's pages were read (`reached`), Spotify's `total` and, for a playlist, the snapshot they came from (`mark`).
 /// Liked songs are also kept in a file, so the next launch has them at once and asks the same one question.
-/// Nothing tells whether a podcast changed, so its kept list only fills the page while all of it is read again.
+/// Nothing tells whether a podcast, your podcasts or an artist's songs changed, so their kept list only fills the page while
+/// all of it is read again.
 namespace systole
 
 /// The longest a list gets.
@@ -16,12 +17,19 @@ const HEARTS: i64 = 1000
 const LIKES_LAST: f64 = 604800.0
 /// Goes up when what the file of likes has changes shape.
 const LIKES_FORMAT: i64 = 1
+/// How far a search is read for an artist's songs. It goes on long after those run out.
+const SEARCHED: i64 = 50
 
 fn songs_path(id: Obj) -> Obj needs { Rt } { join(join(k(c"/playlists/"), id), k(c"/items?limit=50")) }
 /// What the open page asks for, which is also the name its list is kept under. Nil for a page that isn't kept.
 fn list_path(me: Obj) -> Obj needs { Rt } {
     let section = my_n(me, c"section")
-    if section == 5 { k(c"/me/tracks?limit=50") } else if section == 7 { songs_path(my(me, c"openList")) } else if section == 8 { join(join(k(c"/albums/"), my(me, c"openList")), k(c"/tracks?limit=50")) } else if section == 13 { join(join(k(c"/shows/"), my(me, c"openList")), k(c"/episodes?limit=50")) } else { nil() }
+    if section == 5 { k(c"/me/tracks?limit=50") } else if section == 7 { songs_path(my(me, c"openList")) } else if section == 8 { join(join(k(c"/albums/"), my(me, c"openList")), k(c"/tracks?limit=50")) } else if section == 13 { join(join(k(c"/shows/"), my(me, c"openList")), k(c"/episodes?limit=50")) } else if section == 9 { join(k(c"/artists/"), my(me, c"openList")) } else if section == 12 { k(c"/me/shows?limit=50") } else if section == 14 { top_path(me, c"tracks") } else { nil() }
+}
+/// What the shelf above the open list asks for. Nil for a page without one.
+fn shelf_path(me: Obj) -> Obj needs { Rt } {
+    let section = my_n(me, c"section")
+    if section == 9 { join(join(k(c"/artists/"), my(me, c"openList")), k(c"/albums?include_groups=album,single,compilation&limit=10")) } else if section == 12 { k(c"/me/episodes?limit=50") } else if section == 14 { top_path(me, c"artists") } else { nil() }
 }
 fn kept_list(me: Obj, path: Obj) -> Obj needs { Rt } {
     let all = my(me, c"lists")
@@ -167,9 +175,11 @@ fn i_am(me: Obj, id: Obj) needs { Rt } {
         load_rail(me)
         load_saved(me)
         if my_n(me, c"section") == 10 { load_home(me) }
-        if my_n(me, c"section") == 5 {
+        // The list on screen went too, with what it still waited for.
+        if list_path(me).ok() {
             show_list(me, list())
             list_open(me)
+            ask_shelf(me)
         }
     }
     let _ = keep(me, c"meId", id)
@@ -222,7 +232,8 @@ fn ask_page(me: Obj, one: Obj, from: i64) needs { Rt } {
     let n = my_n(me, c"asked") + 1
     keep_n(me, c"asked", n)
     let what = keep(one, c"what", join(k(c"list "), number_word(n)))
-    let path = my(one, c"path")
+    // An artist's songs come from a search, and two artists can have the same name, so their lists aren't named after it.
+    let path = if my_n(one, c"section") == 9 { songs_by(my(one, c"openTitle")) } else { my(one, c"path") }
     api(me, if from == 0 { path } else { join(join(path, k(c"&offset=")), number_word(from)) }, what)
 }
 fn number_word(n: i64) -> Obj needs { Rt } { m(num(n), c"stringValue") }
@@ -296,8 +307,9 @@ fn rest_after(one: Obj, page: Obj, total: i64) -> i64 needs { Rt } {
     let rows = my(one, c"rows")
     let n = count(page)
     if n == 0 || count(rows) == 0 || my_n(one, c"unsure") == 1 { return -1 }
-    // Spotify doesn't say in what order a podcast's episodes come, so the first page proves nothing about the others.
-    if my_n(one, c"section") == 13 { return -1 }
+    // Spotify doesn't say in what order podcasts, their episodes or what a search finds come, so the first page proves
+    // nothing about the others.
+    for section in [9i64, 12i64, 13i64] { if my_n(one, c"section") == section { return -1 } }
     let last = item(page, n - 1)
     if my_n(one, c"section") == 5 {
         if !newest_first(page) { return -1 }
@@ -326,7 +338,9 @@ fn list_rows(one: Obj, json: Obj, from: i64) -> Obj needs { Rt } {
         for i in 0..count(episodes) { put(item(episodes, i), c"showId", my(one, c"openList")) }
         return episodes
     }
+    if my_n(one, c"section") == 12 { return show_rows(at(json, c"items")) }
     let rows = spotify_tracks(at(json, c"items"), from)
+    if my_n(one, c"section") == 9 { return by_artist(rows, my(one, c"openTitle")) }
     if my_n(one, c"section") == 8 {
         // An album's songs come without the album they are on.
         for i in 0..count(rows) {
@@ -338,9 +352,10 @@ fn list_rows(one: Obj, json: Obj, from: i64) -> Obj needs { Rt } {
     rows
 }
 
-fn list_page(me: Obj, what: Obj, json: Obj, code: i64) needs { Rt } {
+fn list_page(me: Obj, what: Obj, answer: Obj, code: i64) needs { Rt } {
     let one = waiting_list(me, what)
     if !one.ok() { return }
+    let json = if my_n(one, c"section") == 9 && at(answer, c"tracks").ok() { at(answer, c"tracks") } else { answer }
     let open = is_open(me, one)
     let ended = how_it_ended(code, json.ok())
     if ended == Ended.Failed {
@@ -448,7 +463,9 @@ fn read_on(me: Obj, one: Obj, json: Obj) needs { Rt } {
     let n = count(if coming.ok() { coming } else { my(one, c"rows") })
     // A page with nothing on it has none after it, whatever it says.
     let whole = read == 0 || my_n(one, c"reached") >= my_n(one, c"total") || from == my_n(one, c"reached") - read && !text_of(at(json, c"next"))
-    let done = whole || n >= LONGEST
+    // Of what you play most, only the first page is shown.
+    let searched = my_n(one, c"section") == 9 && my_n(one, c"reached") >= SEARCHED
+    let done = whole || searched || my_n(one, c"section") == 14 || n >= LONGEST
     let hearts = for_hearts(me, one)
     // A list on screen that changed goes on to its end, so the old songs further down never leave a hole.
     let enough = done || hearts && n >= HEARTS && !(coming.ok() && is_open(me, one))

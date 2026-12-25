@@ -861,11 +861,22 @@ fn tick_again(me: Obj) needs { Rt } {
 }
 
 // ---- What the window opens with: the sidebar, likes and Home, and what is saved. No answer means asking again later.
+// So it does for the shelf of a page, a search and Discover, while they are open.
 
 /// Seconds between one round of asking and the next.
 const PAUSE: f64 = 15.0
 
-/// Puts a question aside for the next round, unless nobody needs it any more. False when it isn't one the window opens with.
+/// Whether this is about a shelf or a search, which only the page that asked has a use for.
+fn is_for_page(what: Obj) -> bool needs { Rt } {
+    for start in [c"strip ", c"spot ", c"large ", c"small "] { if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(start)) { return true } }
+    false
+}
+fn page_waits(me: Obj, what: Obj) -> bool needs { Rt } {
+    if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"strip ")) { return same(mi(what, c"substringFromIndex:", 6), my(me, c"wantPage")) }
+    let question = if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"spot ")) { mi(what, c"substringFromIndex:", 5) } else { what }
+    same(question, my(me, c"wantLarge")) || same(question, my(me, c"wantSmall"))
+}
+/// Puts a question aside for the next round, unless nobody needs it any more. False when it isn't one that is asked again like this.
 fn miss(me: Obj, what: Obj, path: Obj) -> bool needs { Rt } {
     // A kept list asks again by itself. Only the one on screen has something to tell.
     let one = waiting_list(me, what)
@@ -875,7 +886,11 @@ fn miss(me: Obj, what: Obj, path: Obj) -> bool needs { Rt } {
         return true
     }
     let rail = Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"rail "))
-    if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"has ")) {
+    if is_for_page(what) {
+        if !page_waits(me, what) { return true }
+        // Other results can still come, and don't make the search whole.
+        if same(what, join(k(c"spot "), my(me, c"wantLarge"))) { let _ = keep(me, c"spotNote", excuse(nil(), 0)) }
+    } else if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"has ")) {
         // Asked for a page or the playing song, it is of no use once that has gone. After a failed change it always is.
         let words = mo(what, c"componentsSeparatedByString:", k(c" "))
         let uri = item(words, 1)
@@ -921,7 +936,12 @@ fn tick_missed(me: Obj) needs { Rt } {
     let _ = keep(me, c"missed", dict())
     for i in 0..count(all) {
         let what = at(item(all, i), c"what")
-        if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"rail ")) { load_rail(me) } else { api(me, at(item(all, i), c"path"), what) }
+        let path = at(item(all, i), c"path")
+        // The open catalogue needs no sign-in.
+        let open = Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"large ")) || Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"small "))
+        if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"rail ")) { load_rail(me) } else if !is_for_page(what) || page_waits(me, what) {
+            if open { fetch(me, path, what) } else { api(me, path, what) }
+        }
     }
     keep_n(me, c"quietly", my_n(me, c"tokenAsked"))
 }
@@ -984,6 +1004,7 @@ fn spotify_section(me: Obj, section: i64) needs { Rt } {
     }
     if list_path(me).ok() {
         list_open(me)
+        ask_shelf(me)
         return
     }
     if section == 6 {
@@ -992,47 +1013,23 @@ fn spotify_section(me: Obj, section: i64) needs { Rt } {
         show_lists(me)
         return
     }
-    status(me, k(c"Loading…"))
+}
+/// Asks for the shelf above the open list.
+fn ask_shelf(me: Obj) needs { Rt } {
+    let path = shelf_path(me)
+    if !path.ok() { return }
     let n = my_n(me, c"asked") + 1
     keep_n(me, c"asked", n)
-    let what = keep(me, c"wantPage", join(k(c"page "), m(num(n), c"stringValue")))
-    let path = if section == 12 { k(c"/me/shows?limit=50") } else if section == 9 { songs_by(my(me, c"openTitle")) } else { top_path(me, c"tracks") }
-    if section == 12 { api(me, k(c"/me/episodes?limit=50"), join(k(c"strip "), what)) }
-    if section == 14 { api(me, top_path(me, c"artists"), join(k(c"strip "), what)) }
-    if section == 9 {
-        let albums = join(join(k(c"/artists/"), my(me, c"openList")), k(c"/albums?include_groups=album,single,compilation&limit=10"))
-        let _ = keep(my(me, c"strip"), c"next", pages(albums))
-        api(me, albums, join(k(c"strip "), what))
-    }
-    api(me, path, what)
+    let what = keep(me, c"wantPage", join(k(c"page "), number_word(n)))
+    // Only an artist's records go on under Show all.
+    if my_n(me, c"section") == 9 { let _ = keep(my(me, c"strip"), c"next", pages(path)) }
+    api(me, path, join(k(c"strip "), what))
 }
 
 /// What to say when Spotify didn't send what was asked for.
 fn excuse(json: Obj, code: i64) -> Obj needs { Rt } {
     let why = at(at(json, c"error"), c"message")
     if code >= 400 && code < 500 && text_of(why) { join(k(c"Spotify: "), why) } else { k(c"Spotify didn't answer. Try again in a moment.") }
-}
-
-fn spotify_page(me: Obj, what: Obj, json: Obj, code: i64) needs { Rt } {
-    if !same(what, my(me, c"wantPage")) || my_n(me, c"section") < 5 { return }
-    let rows = my(me, c"rowsAll")
-    let ended = how_it_ended(code, json.ok())
-    if ended == Ended.Failed {
-        // What came before stays. Opening the page again asks again.
-        note(me, if count(rows) > 0 { k(c"Spotify didn't answer, so the rest of this list is missing. Open it again in a moment.") } else { excuse(json, code) })
-        return
-    }
-    let section = my_n(me, c"section")
-    let part = if section == 9 { at(json, c"tracks") } else { json }
-    let more = if section == 12 { show_rows(at(part, c"items")) } else { spotify_tracks(at(part, c"items"), number(at(part, c"offset")).to_i64()) }
-    if section == 9 { more = by_artist(more, my(me, c"openTitle")) }
-    let _ = mo(rows, c"addObjectsFromArray:", more)
-    keep_n(me, c"loaded", if text_of(at(part, c"next")) || ended == Ended.Refused { 0 } else { 1 })
-    status(me, if ended == Ended.Refused { excuse(json, code) } else if count(rows) == 0 { k(c"Nothing here yet.") } else { k(c"") })
-    tidy(me)
-    // Search goes on long after an artist's own songs run out, so it stops after five pages.
-    let enough = section == 14 || section == 9 && number(at(part, c"offset")) >= 40.0
-    if text_of(at(part, c"next")) && !enough && count(rows) < 2000 { api(me, at(part, c"next"), what) }
 }
 
 /// Your playlists, always at hand in the rail. The Playlists page shows the same list.
