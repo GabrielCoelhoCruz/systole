@@ -269,7 +269,10 @@ test "after signing out nothing of the account is on this Mac, and the next laun
         assert write_home(home, home_file(me))
         save_likes_soon(me)
         assert exists(likes_path(me)) && exists(home_file(me))
+        assert hearts(me) == 120
         signed_out(me)
+        // Songs in the queue would go on showing them.
+        assert hearts(me) == 0
         assert !my(me, c"refresh").ok() && !liked_list(me).ok() && count(my(me, c"rowsLists")) == 0
         quit(me)
         assert count(moo(files(), c"contentsOfDirectoryAtPath:error:", folder, nil())) == 0
@@ -526,5 +529,31 @@ test "a refusal of the likes reaches Home too" {
         drop_others(me)
         list_page(me, at(item(my(me, c"later"), 0), c"what"), json_of(c"error", dict()), 403)
         assert count(at(home, c"oldest")) == 0
+    }
+}
+
+test "likes that wait to be written aren't the ones that make room" {
+    provide { Rt } {
+        let folder = own_folder()
+        let me = liker(folder, c"me")
+        load_saved(me)
+        drop_others(me)
+        open_at(me, 5, c"")
+        let _ = serve(me, up_to(2000), c"")
+        assert my(me, c"likesSave").ok()
+        for id in [c"a", c"b", c"c", c"d"] {
+            open_at(me, 7, id)
+            let _ = serve(me, up_to(2000), c"one")
+        }
+        assert liked_list(me).ok()
+        // Another list went instead.
+        assert kept_songs(me) <= MOST_KEPT
+        quit(me)
+        assert count(at(read_list(likes_path(me), c"likes"), c"likes")) == 2000
+        // Written, they are a list like any other.
+        open_at(me, 7, c"e")
+        let _ = serve(me, up_to(2000), c"one")
+        assert !liked_list(me).ok()
+        throw_away(folder)
     }
 }

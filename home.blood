@@ -211,7 +211,9 @@ fn home_part(me: Obj, what: Obj, json: Obj, code: i64) needs { Rt } {
     }
     // A no is an answer: that shelf is left out.
     home_took(me, part, if ended == Ended.Refused { dict() } else { json })
-    if ended == Ended.Answered { most_came(me, part) }
+    // An answer in a shape nobody expects leaves its shelf empty, which mustn't last for hours.
+    let from = if Rt.get_bo(part, Rt.sel(c"hasPrefix:"), k(c"more ")) { at(json, c"tracks") } else { json }
+    if ended == Ended.Answered && is_a(at(from, c"items"), c"NSArray") { most_came(me, part) }
 }
 fn home_took(me: Obj, part: Obj, json: Obj) needs { Rt } {
     take_home(me, part, json)
