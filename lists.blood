@@ -63,11 +63,11 @@ fn kept_songs(me: Obj) -> i64 needs { Rt } {
 }
 fn make_room(me: Obj) needs { Rt } {
     let all = copy_list(my(me, c"lists"))
-    // Likes that go before they are written would be read from Spotify once more at the next launch.
-    let unwritten = if my(me, c"likesSave").ok() { liked_list(me) } else { nil() }
+    // The likes can take 40 pages to read again, and may still have to be written. With the open list they always fit.
+    let likes = liked_list(me)
     for i in 0..count(all) {
         let one = item(all, i)
-        if kept_songs(me) > MOST_KEPT && !is_open(me, one) && !for_hearts(me, one) && one.raw != unwritten.raw { forget_list(me, one) }
+        if kept_songs(me) > MOST_KEPT && !is_open(me, one) && one.raw != likes.raw { forget_list(me, one) }
     }
 }
 /// The list kept under this path, now the last to make room, or a new one.
@@ -102,6 +102,7 @@ fn learn_shelf(me: Obj, rows: Obj, next: Obj, total: i64) needs { Rt } {
     let _ = keep(one, c"shelf", copy_list(rows))
     let _ = keep(one, c"shelfNext", next)
     keep_n(one, c"shelfTotal", total)
+    make_room(me)
     if news && my_n(one, c"section") == 9 { check_list(me, one) }
 }
 

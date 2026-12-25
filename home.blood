@@ -795,9 +795,9 @@ fn found_rows(json: Obj) -> Obj needs { Rt } {
     for kind in [albums, lists, shows, episodes, artists] { for i in 0..count(kind) { add_new(rows, item(kind, i)) } }
     rows
 }
-/// The answer for the shelf above the open list. Without one it is asked again, and what is there stays until then.
+/// The answer for the shelf above the open list. A no, or anything that isn't a shelf, tells nothing: what is there stays.
 fn shelf_came(me: Obj, what: Obj, json: Obj, code: i64) needs { Rt } {
-    if page_waits(me, what) && how_it_ended(code, is_a(at(json, c"items"), c"NSArray")) != Ended.Failed { strip_arrived(me, json) }
+    if page_waits(me, what) && how_it_ended(code, is_a(at(json, c"items"), c"NSArray")) == Ended.Answered { strip_arrived(me, json) }
 }
 /// The albums above an artist's songs, or the artists and albums above search results.
 fn strip_arrived(me: Obj, json: Obj) needs { Rt } {

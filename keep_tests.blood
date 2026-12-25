@@ -550,10 +550,10 @@ test "likes that wait to be written aren't the ones that make room" {
         assert kept_songs(me) <= MOST_KEPT
         quit(me)
         assert count(at(read_list(likes_path(me), c"likes"), c"likes")) == 2000
-        // Written, they are a list like any other.
+        // Written, they still stay: there are up to 40 pages of them.
         open_at(me, 7, c"e")
         let _ = serve(me, up_to(2000), c"one")
-        assert !liked_list(me).ok()
+        assert liked_list(me).ok() && kept_songs(me) <= MOST_KEPT
         throw_away(folder)
     }
 }

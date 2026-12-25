@@ -185,14 +185,14 @@ test "podcasts and what you play most are there at once, and follow what Spotify
     }
 }
 
-test "a kept page stays whole through an outage, a limit or an answer that makes no sense" {
+test "a kept page stays whole through an outage, a limit, a refusal or an answer that makes no sense" {
     provide { Rt } {
         let me = seen_artist(c"a")
         long_ago(kept_list(me, k(c"/artists/a")), c"wholeAt", 4000.0)
         visit_artist(me, c"a", c"A")
         let shelf = take_question(me, c"strip ")
         let what = at(shelf, c"what")
-        for code in [0i64, 503i64, 429i64, 401i64, 200i64] {
+        for code in [0i64, 503i64, 429i64, 401i64, 200i64, 400i64, 403i64, 404i64] {
             shelf_came(me, what, if code == 0 { nil() } else { json_of(c"error", dict()) }, code)
             assert shelf_ids(me) == up_to(10)
         }
@@ -354,5 +354,43 @@ test "shelves count too, and neither the open page nor likes to be written make 
         finish_saves(me)
         assert count(at(read_list(list_file(me, c"likes"), c"likes"), c"likes")) == 2000
         throw_away(folder)
+    }
+}
+
+test "Liked songs that were saved long ago outlast the artists seen since" {
+    provide { Rt } {
+        let me = visiting_app()
+        open_at(me, 5, c"")
+        let _ = serve(me, up_to(2000), c"")
+        let _ = keep(me, c"likesSave", nil())
+        for i in 0..80i64 {
+            let _ = keep(me, c"later", list())
+            open_page(me, 9, number_word(i), k(c"A"), nil())
+            let _ = serve_artist(me, up_to(50), c"A")
+            serve_shelf(me, 0, 10, 10)
+        }
+        assert kept_songs(me) <= MOST_KEPT
+        assert !kept_list(me, k(c"/artists/0")).ok()
+        let _ = keep(me, c"later", list())
+        open_at(me, 5, c"")
+        assert on_screen(me) == up_to(2000)
+        assert serve(me, up_to(2000), c"") == 1
+    }
+}
+
+test "a shelf that comes last makes room too" {
+    provide { Rt } {
+        let me = visiting_app()
+        for list_of in [(c"a", 2000i64), (c"b", 2000i64), (c"c", 1950i64)] {
+            open_at(me, 7, list_of.0)
+            let _ = serve(me, up_to(list_of.1), c"one")
+        }
+        let _ = keep(me, c"later", list())
+        visit_artist(me, c"a", c"A")
+        let _ = serve_artist(me, up_to(50), c"A")
+        assert kept_songs(me) == MOST_KEPT
+        serve_shelf(me, 0, 10, 10)
+        assert kept_songs(me) <= MOST_KEPT
+        assert kept_list(me, k(c"/artists/a")).ok()
     }
 }
