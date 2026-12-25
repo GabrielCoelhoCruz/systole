@@ -1,0 +1,39 @@
+/// The media keys and the system's Now Playing panel: play, pause and the key that does both.
+namespace systole
+
+pub extern service KeysRt {
+    fn body(c: Obj, s: Sel) -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()> = "class_getMethodImplementation"
+}
+
+/// Sends one of the system's commands the way macOS does.
+fn press(me: Obj, name: std.ffi.CStr) needs { Rt, KeysRt } {
+    // An event has its command. Here the command is its own event, so it answers `command` with itself.
+    let _ = Rt.method_o(cls(c"MPRemoteCommand"), Rt.sel(c"command"), KeysRt.body(cls(c"NSObject"), Rt.sel(c"self")), c"@@:")
+    let _ = on_key(me, Rt.sel(c"key:"), m(m(cls(c"MPRemoteCommandCenter"), c"sharedCommandCenter"), name))
+}
+
+test "pause keeps a paused song paused, and play keeps a playing one playing" {
+    provide { Rt, KeysRt } {
+        let me = line_app()
+        press(me, c"pauseCommand")
+        assert !is_playing(me)
+        press(me, c"playCommand")
+        assert is_playing(me)
+        press(me, c"playCommand")
+        assert is_playing(me)
+        press(me, c"pauseCommand")
+        assert !is_playing(me)
+        empty_player(me)
+    }
+}
+
+test "the key for both goes from one to the other" {
+    provide { Rt, KeysRt } {
+        let me = line_app()
+        press(me, c"togglePlayPauseCommand")
+        assert is_playing(me)
+        press(me, c"togglePlayPauseCommand")
+        assert !is_playing(me)
+        empty_player(me)
+    }
+}
