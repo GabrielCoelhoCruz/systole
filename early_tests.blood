@@ -397,33 +397,70 @@ test "a song that Soloist refuses doesn't go on showing Pause" {
     }
 }
 
-test "word that nothing plays doesn't make Systole forget the phone's song that you paused" {
+/// Song 3 is asked for, and before anything is heard of it there is word that song 42 plays on the phone.
+fn unheard_app() -> Obj needs { Rt, KeysRt } {
+    let me = asked_app()
+    recorded(me)
+    soloist_says(me, state_of(42, c"Theirs", c"playing", false, 1000))
+    me
+}
+
+test "the phone's song that you paused shows after the three seconds, if the one asked for never came" {
     provide { Rt, KeysRt } {
-        // Song 3 is asked for, and nothing is heard of it before the phone starts song 42.
-        let me = asked_app()
-        recorded(me)
-        soloist_says(me, state_of(42, c"Theirs", c"playing", false, 1000))
-        toggle(me)
-        assert same(said(me), k(c"pause,get_state,"))
-        soloist_says(me, state_of(-1, c"", c"idle", true, 0))
-        soloist_says(me, state_of(42, c"Theirs", c"paused", false, 2000))
+        // Between the two, Soloist can say that nothing plays, or name the song alone.
+        for between in 0..3i64 {
+            let me = unheard_app()
+            toggle(me)
+            assert same(said(me), k(c"pause,get_state,"))
+            if between == 1 { soloist_says(me, state_of(-1, c"", c"idle", true, 0)) }
+            if between == 2 { soloist_says(me, is_changed_to(42, c"Theirs")) }
+            soloist_says(me, state_of(42, c"Theirs", c"paused", false, 2000))
+            // The song asked for can still come, so the queue stays. The button is right at once.
+            assert my_n(me, c"follow") == 0
+            assert count(my(me, c"queue")) == 5
+            assert !is_playing(me)
+            some_time_later(me)
+            tick_early(me)
+            assert same(said(me), k(c"pause,get_state,get_state,"))
+            soloist_says(me, state_of(42, c"Theirs", c"paused", false, 2000))
+            assert my_n(me, c"follow") == 1
+            assert same(at(current(me), c"id"), song_uri(42))
+            assert !is_playing(me)
+            empty_player(me)
+        }
+    }
+}
+
+test "the phone's song after a seek shows after the three seconds, if the one asked for never came" {
+    provide { Rt, KeysRt } {
+        let me = unheard_app()
+        seek(me, 30.0)
+        some_time_later(me)
+        tick_early(me)
+        soloist_says(me, state_of(42, c"Theirs", c"playing", false, 33000))
         assert my_n(me, c"follow") == 1
-        assert same(at(current(me), c"id"), song_uri(42))
-        assert !is_playing(me)
+        assert is_playing(me)
         empty_player(me)
     }
 }
 
-test "a seek while old news stands and the song still loads keeps the queue" {
+test "Pause or a seek before the song asked for is heard of keeps the queue once it comes" {
     provide { Rt, KeysRt } {
-        let me = asked_app()
-        recorded(me)
-        soloist_says(me, state_of(42, c"Theirs", c"playing", false, 1000))
-        seek(me, 30.0)
-        soloist_says(me, state_of(42, c"Theirs", c"playing", false, 2000))
-        ours_plays(me)
-        assert is_ours(me)
-        empty_player(me)
+        // Bit 0: a seek, not Pause. Bit 1: the phone's song is paused by then. Bit 2: its name comes alone first.
+        for n in 0..8i64 {
+            let me = unheard_app()
+            if n % 2 == 1 { seek(me, 30.0) } else { toggle(me) }
+            if n >= 4 { soloist_says(me, is_changed_to(42, c"Theirs")) }
+            soloist_says(me, state_of(42, c"Theirs", if n % 4 >= 2 { c"paused" } else { c"playing" }, false, 2000))
+            ours_plays(me)
+            assert is_ours(me)
+            // The answer after the three seconds changes nothing.
+            some_time_later(me)
+            tick_early(me)
+            soloist_says(me, state_of(3, c"Song 3", c"playing", true, 3000))
+            assert is_ours(me)
+            empty_player(me)
+        }
     }
 }
 
