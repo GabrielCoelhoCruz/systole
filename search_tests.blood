@@ -140,22 +140,36 @@ test "songs of a page found by a search never end up in the page from before it"
     provide { Rt } {
         let me = page_app()
         open_page(me, 13, k(c"one"), k(c"One"), nil())
-        let _ = mo(my(me, c"rowsAll"), c"addObject:", tune(1))
-        keep_n(me, c"loaded", 1)
+        let _ = serve_episodes(me, up_to(60))
         look_for(me, c"moon")
         open_page(me, 13, k(c"two"), k(c"Two"), nil())
-        let late = my(me, c"wantPage")
+        let late = my(kept_list(me, list_path(me)), c"what")
+        assert late.ok()
         go_back(me)
         look_for(me, c"")
         assert same(my(me, c"openList"), k(c"one"))
-        let had = count(my(me, c"rowsAll"))
-        let episode = json_of(c"uri", k(c"spotify:episode:two"))
-        put(episode, c"id", k(c"two"))
-        put(episode, c"name", k(c"Two"))
-        let items = list()
-        let _ = mo(items, c"addObject:", episode)
-        spotify_page(me, late, json_of(c"items", items), 200)
-        assert count(my(me, c"rowsAll")) == had
+        assert on_screen(me) == up_to(60)
+        list_page(me, late, episodes([900], 0), 200)
+        assert on_screen(me) == up_to(60)
+    }
+}
+
+test "a podcast is read again after a search only when it wasn't whole before it" {
+    provide { Rt } {
+        for pages in [2i64, 4i64] {
+            let me = page_app()
+            open_page(me, 13, k(c"a"), k(c"A"), nil())
+            assert serve_episodes(me, up_to(180), pages) == pages
+            let one = kept_list(me, list_path(me))
+            look_for(me, c"moon")
+            // The page that was on its way comes while the search shows, and no other is asked for.
+            if pages == 2 { list_page(me, my(one, c"what"), episodes(up_to(180), 100), 200) }
+            assert !my(one, c"what").ok()
+            look_for(me, c"")
+            assert on_screen(me) == if pages == 2 { up_to(150) } else { up_to(180) }
+            assert serve_episodes(me, up_to(180)) == if pages == 2 { 4 } else { 0 }
+            assert on_screen(me) == up_to(180)
+        }
     }
 }
 

@@ -1,6 +1,7 @@
-/// Opened lists: Liked songs, playlists and albums. Each is loaded once and kept in memory, so opening it again
+/// Opened lists: Liked songs, playlists, albums and podcasts. Each is loaded once and kept in memory, so opening it again
 /// shows it at once while one question finds out whether it still holds. A kept list has `rows`, how far Spotify's
 /// pages were read (`reached`), Spotify's `total` and, for a playlist, the snapshot they came from (`mark`).
+/// Nothing tells whether a podcast changed, so its kept list only fills the page while all of it is read again.
 namespace systole
 
 /// The longest a list gets.
@@ -14,7 +15,7 @@ fn songs_path(id: Obj) -> Obj needs { Rt } { join(join(k(c"/playlists/"), id), k
 /// What the open page asks for, which is also the name its list is kept under. Nil for a page that isn't kept.
 fn list_path(me: Obj) -> Obj needs { Rt } {
     let section = my_n(me, c"section")
-    if section == 5 { k(c"/me/tracks?limit=50") } else if section == 7 { songs_path(my(me, c"openList")) } else if section == 8 { join(join(k(c"/albums/"), my(me, c"openList")), k(c"/tracks?limit=50")) } else { nil() }
+    if section == 5 { k(c"/me/tracks?limit=50") } else if section == 7 { songs_path(my(me, c"openList")) } else if section == 8 { join(join(k(c"/albums/"), my(me, c"openList")), k(c"/tracks?limit=50")) } else if section == 13 { join(join(k(c"/shows/"), my(me, c"openList")), k(c"/episodes?limit=50")) } else { nil() }
 }
 fn kept_list(me: Obj, path: Obj) -> Obj needs { Rt } {
     let all = my(me, c"lists")
@@ -154,6 +155,8 @@ fn rest_after(one: Obj, page: Obj, total: i64) -> i64 needs { Rt } {
     let rows = my(one, c"rows")
     let n = count(page)
     if n == 0 || count(rows) == 0 || my_n(one, c"unsure") == 1 { return -1 }
+    // Spotify doesn't say in what order a podcast's episodes come, so the first page proves nothing about the others.
+    if my_n(one, c"section") == 13 { return -1 }
     let last = item(page, n - 1)
     if my_n(one, c"section") == 5 {
         let old = place(rows, at(last, c"id"))
@@ -175,6 +178,12 @@ fn shown(one: Obj) -> Obj needs { Rt } {
     out
 }
 fn list_rows(one: Obj, json: Obj, from: i64) -> Obj needs { Rt } {
+    if my_n(one, c"section") == 13 {
+        let episodes = episode_rows(at(json, c"items"), my(one, c"openTitle"))
+        // A podcast's own episodes come without the podcast.
+        for i in 0..count(episodes) { put(item(episodes, i), c"showId", my(one, c"openList")) }
+        return episodes
+    }
     let rows = spotify_tracks(at(json, c"items"), from)
     if my_n(one, c"section") == 8 {
         // An album's songs come without the album they are on.
