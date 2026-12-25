@@ -243,6 +243,7 @@ pub fn on_ready(this: Obj, cmd: Sel, note: Obj) needs { Rt } {
 /// What was changed last is written, and Soloist must not outlive the app that started it.
 @c_fn("systole_bye")
 pub fn on_bye(this: Obj, cmd: Sel, note: Obj) needs { Rt } {
+    flush_likes(this)
     finish_saves(this)
     stop_soloist(this)
 }

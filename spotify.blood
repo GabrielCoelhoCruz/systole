@@ -477,22 +477,31 @@ fn token_place() -> Obj needs { Rt } {
     put(q, c"acct", k(c"refresh"))
     q
 }
-/// Keeps the sign-in for the next launch, or forgets it when there is none.
+/// Forgets the sign-in, here and for the next launch.
+fn drop_token(me: Obj) needs { Rt } {
+    let _ = Rt.keychain_delete(token_place())
+    signed_out(me)
+}
+/// All that signing out does apart from the keychain, so a test can do it too. Nothing of the account stays on this Mac.
+fn signed_out(me: Obj) needs { Rt } {
+    for name in [c"refresh", c"token"] { let _ = keep(me, name, nil()) }
+    forget_home(me)
+    forget_likes(me)
+    if my_n(me, c"unsaved") == 1 {
+        keep_n(me, c"unsaved", 0)
+        status(me, k(c""))
+    }
+}
+/// Keeps the sign-in for the next launch.
 fn store_token(me: Obj, token: Obj) needs { Rt } {
-    let answer: i32 = 0
-    if token.ok() {
-        // The old one is changed in place, so stopping halfway never leaves nothing.
-        let fresh = dict()
-        put(fresh, c"v_Data", mi(token, c"dataUsingEncoding:", 4))
-        answer = Rt.keychain_update(token_place(), fresh)
-        // -25300 says there was none to change.
-        if answer == -25300 {
-            let _ = mo(fresh, c"addEntriesFromDictionary:", token_place())
-            answer = Rt.keychain_add(fresh, 0)
-        }
-    } else {
-        let _ = Rt.keychain_delete(token_place())
-        forget_home(me)
+    // The old one is changed in place, so stopping halfway never leaves nothing.
+    let fresh = dict()
+    put(fresh, c"v_Data", mi(token, c"dataUsingEncoding:", 4))
+    let answer = Rt.keychain_update(token_place(), fresh)
+    // -25300 says there was none to change.
+    if answer == -25300 {
+        let _ = mo(fresh, c"addEntriesFromDictionary:", token_place())
+        answer = Rt.keychain_add(fresh, 0)
     }
     let unsaved: i64 = if answer == 0 { 0 } else { 1 }
     if unsaved != my_n(me, c"unsaved") {
@@ -639,13 +648,14 @@ fn token_arrived(me: Obj, json: Obj, signing: bool) needs { Rt } {
         let refused = same(at(json, c"error"), k(c"invalid_grant"))
         // Refusing a new sign-in doesn't end the saved one.
         let out = refused && !signing
-        if out {
-            store_token(me, nil())
-            let _ = keep(me, c"refresh", nil())
-            forget_lists(me)
-        }
+        if out { drop_token(me) }
         let lost = false
         for i in 0..count(waited) { if never_sent(me, at(item(waited, i), c"what")) { lost = true } }
+        if out {
+            // After the lost changes, as each of those turns its heart back.
+            let _ = keep(me, c"savedIds", dict())
+            reload(me)
+        }
         // Taking a change back can ask for a list, which fails the same way and mustn't hide that the change was lost.
         if lost { keep_n(me, c"lostChange", 1) }
         let words = if my_n(me, c"lostChange") == 1 {
@@ -678,7 +688,10 @@ fn token_arrived(me: Obj, json: Obj, signing: bool) needs { Rt } {
     if text_of(at(json, c"refresh_token")) {
         // Signing in again also counts: it may have allowed more than before.
         let first = !my(me, c"refresh").ok() || signing
-        if first { forget_home(me) }
+        if first {
+            forget_home(me)
+            forget_likes(me)
+        }
         store_token(me, at(json, c"refresh_token"))
         let _ = keep(me, c"refresh", at(json, c"refresh_token"))
         if first {
@@ -1055,10 +1068,7 @@ fn connect_dialog(me: Obj) needs { Rt } {
     let changed = !same(typed_client, saved(c"spotifyClient"))
     if gi(typed_client, c"length") > 0 && (changed || !my(me, c"refresh").ok()) {
         save(c"spotifyClient", typed_client)
-        store_token(me, nil())
-        let _ = keep(me, c"refresh", nil())
-        let _ = keep(me, c"token", nil())
-        forget_lists(me)
+        drop_token(me)
         sign_in(me)
     }
     show_link(me)

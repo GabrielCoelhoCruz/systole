@@ -65,7 +65,7 @@ fn kept_names() -> [std.ffi.CStr; 10] { [c"recent", c"tops", c"always", c"oldest
 const HOME_FORMAT: i64 = 1
 
 /// Home as it was last seen, on this Mac only. A copy with another identity signs in by itself, so it has a file of its own.
-fn home_file() -> Obj needs { Rt } { join(join(support(), k(c"/home")), whose_file()) }
+fn home_file(me: Obj) -> Obj needs { Rt } { list_file(me, c"home") }
 fn write_home(home: Obj, path: Obj) -> bool needs { Rt } {
     let d = json_of(c"format", num(HOME_FORMAT))
     for name in kept_names() { put(d, name, at(home, name)) }
@@ -73,6 +73,7 @@ fn write_home(home: Obj, path: Obj) -> bool needs { Rt } {
 }
 /// The kept Home, or nil when there is none that can be read.
 fn read_home(path: Obj) -> Obj needs { Rt } {
+    if !path.ok() { return nil() }
     let d = mo(cls(c"NSDictionary"), c"dictionaryWithContentsOfFile:", path)
     if number(at(d, c"format")).to_i64() != HOME_FORMAT { return nil() }
     let home = dict()
@@ -93,13 +94,14 @@ fn tick_home(me: Obj) needs { Rt } {
     if !my(me, c"homeSave").ok() || number(my(me, c"homeSave")) > Rt.now() { return }
     let _ = keep(me, c"homeSave", nil())
     // When the sign-in couldn't be stored, the next launch may still have the one before it, of someone else.
-    if my_n(me, c"unsaved") == 0 { let _ = write_home(my(me, c"home"), home_file()) }
+    if my_n(me, c"unsaved") == 0 { let _ = write_home(my(me, c"home"), home_file(me)) }
 }
 /// Signed out, or in as someone who may be another: nothing of the old Home stays, on screen or on this Mac.
 fn forget_home(me: Obj) needs { Rt } {
-    let _ = moo(files(), c"removeItemAtPath:error:", home_file(), nil())
+    drop_saved(me, c"home")
     let _ = keep(me, c"homeSave", nil())
     let _ = keep(me, c"homeAt", nil())
+    keep_n(me, c"homeLikes", 0)
     let _ = keep(me, c"home", dict())
     forget_rail(me)
     keep_n(me, c"homeRound", my_n(me, c"homeRound") + 1)
@@ -118,7 +120,7 @@ fn home_answer(me: Obj, what: Obj) -> Obj needs { Rt } {
 /// Home as the last launch left it, for this one to start with.
 fn recall_home(me: Obj) needs { Rt } {
     if my(me, c"home").ok() { return }
-    let kept = read_home(home_file())
+    let kept = read_home(home_file(me))
     let _ = keep(me, c"home", if kept.ok() { kept } else { dict() })
 }
 /// Asks for everything on Home, at most once in ten minutes. What is there stays until its own answer comes.
@@ -134,7 +136,11 @@ fn load_home(me: Obj) needs { Rt } {
     ask_home(me, k(c"/me/top/tracks?limit=50&time_range=short_term"), k(c"tops"))
     ask_home(me, k(c"/me/top/artists?limit=20&time_range=short_term"), k(c"singers"))
     ask_home(me, k(c"/me/top/tracks?limit=50&time_range=long_term"), k(c"always"))
-    ask_home(me, k(c"/me/tracks?limit=50"), k(c"likes"))
+    // At launch the hearts wait for this very page.
+    let likes = liked_list(me)
+    let shared = for_hearts(me, likes) && my(likes, c"what").ok() && my_n(likes, c"from") == 0
+    keep_n(me, c"homeLikes", if shared { 1 } else { 0 })
+    if !shared { ask_home(me, k(c"/me/tracks?limit=50"), k(c"likes")) }
     ask_home(me, k(c"/me/following?type=artist&limit=50"), k(c"follows"))
     ask_home(me, k(c"/me/albums?limit=50"), k(c"albums"))
 }
@@ -164,7 +170,10 @@ fn home_part(me: Obj, what: Obj, json: Obj, code: i64) needs { Rt } {
         return
     }
     // A no is an answer: that shelf is left out.
-    take_home(me, part, if ended == Ended.Refused { dict() } else { json })
+    home_took(me, part, if ended == Ended.Refused { dict() } else { json })
+}
+fn home_took(me: Obj, part: Obj, json: Obj) needs { Rt } {
+    take_home(me, part, json)
     save_home_soon(me)
     show_home(me)
 }
@@ -182,6 +191,7 @@ fn take_home(me: Obj, part: Obj, json: Obj) needs { Rt } {
         let all = number(at(json, c"total")).to_i64()
         if all <= 50 { put(home, c"oldest", spotify_tracks(at(json, c"items"))) } else { ask_home(me, join(k(c"/me/tracks?limit=50&offset="), m(num(all - 50), c"stringValue")), k(c"oldest")) }
     } else if same(part, k(c"oldest")) {
+        check_end(me, json)
         put(home, c"oldest", spotify_tracks(at(json, c"items")))
     } else if same(part, k(c"follows")) {
         put(home, c"follows", each_row(at(at(json, c"artists"), c"items"), c"none", true))

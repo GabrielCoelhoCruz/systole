@@ -1,5 +1,5 @@
-/// The queue with the place in it, Favourites and the songs heard. They can get long, and in the settings each change
-/// to a long list held up the app, so each has a file of its own.
+/// The queue with the place in it, Favourites, the songs heard and, from `lists.blood`, Liked songs. They can get long, and
+/// in the settings each change to a long list held up the app, so each has a file of its own.
 ///
 /// The main thread copies a list, and only `on_write` runs away from it.
 namespace systole
@@ -11,7 +11,7 @@ fn whose_file() -> Obj needs { Rt } {
 }
 fn list_file(me: Obj, name: std.ffi.CStr) -> Obj needs { Rt } { join(join(join(my(my(me, c"saver"), c"folder"), k(c"/")), k(name)), whose_file()) }
 /// What is saved under a name goes with it into the same file, so the two always fit each other.
-priv fn parts_of(name: std.ffi.CStr) -> [std.ffi.CStr; 2] needs { Rt } { [name, if same(k(name), k(c"queue")) { c"index" } else { name }] }
+priv fn parts_of(name: std.ffi.CStr) -> [std.ffi.CStr; 2] needs { Rt } { [name, if same(k(name), k(c"queue")) { c"index" } else if same(k(name), k(c"likes")) { c"likesAbout" } else { name }] }
 
 /// Without this nothing is saved or brought back, as in the demo.
 fn open_saves(me: Obj, folder: Obj) needs { Rt } {
@@ -28,10 +28,11 @@ fn open_saves(me: Obj, folder: Obj) needs { Rt } {
     let _ = mi(work, c"setQualityOfService:", 25)
 }
 
-/// Saves the list the app keeps under this name as it is now. The app changes it and its songs in place later, so both are copied.
-fn save_list(me: Obj, name: std.ffi.CStr) needs { Rt } {
+/// Saves the list the app keeps under this name as it is now.
+fn save_list(me: Obj, name: std.ffi.CStr) needs { Rt } { save_now(me, name, my(me, name)) }
+/// Saves `now` under this name. The app changes it and its songs in place later, so both are copied.
+fn save_now(me: Obj, name: std.ffi.CStr, now: Obj) needs { Rt } {
     let saver = my(me, c"saver")
-    let now = my(me, name)
     if !saver.ok() || !now.ok() { return }
     let what = dict()
     for part in parts_of(name) { put(what, part, my(me, part)) }
@@ -72,6 +73,7 @@ fn finish_saves(me: Obj) needs { Rt } {
     for name in [c"liked", c"heard"] { save_list(me, name) }
     // Another app's queue isn't Systole's to keep.
     if my_n(me, c"follow") == 0 { save_list(me, c"queue") }
+    let _ = write_likes(me)
     let _ = m(my(saver, c"work"), c"waitUntilAllOperationsAreFinished")
 }
 
@@ -83,6 +85,20 @@ fn read_list(path: Obj, name: std.ffi.CStr) -> Obj needs { Rt } {
     let all = Rt.send_plist(cls(c"NSPropertyListSerialization"), Rt.sel(c"propertyListWithData:options:format:error:"), data, 0, 0, nil())
     if is_whole_list(all, name) { all } else { nil() }
 }
+/// Moves a file out of the way that can't be read. The next save would write over it, and someone may still want to save what is in it.
+fn set_aside(path: Obj) needs { Rt } {
+    let aside = join(path, k(c".broken"))
+    let _ = moo(files(), c"removeItemAtPath:error:", aside, nil())
+    let _ = Rt.send_ooo(files(), Rt.sel(c"moveItemAtPath:toPath:error:"), path, aside, nil())
+}
+/// Takes a list off this Mac, also what of it was still to be written.
+fn drop_saved(me: Obj, name: std.ffi.CStr) needs { Rt } {
+    let saver = my(me, c"saver")
+    if !saver.ok() { return }
+    let _ = m(my(saver, c"work"), c"waitUntilAllOperationsAreFinished")
+    let path = list_file(me, name)
+    for old in [path, join(path, k(c".broken"))] { let _ = moo(files(), c"removeItemAtPath:error:", old, nil()) }
+}
 /// A list from the last launch. Older versions had it in the `settings`, from where it moves to its file once;
 /// they let go of it only when the file is known to have it.
 priv fn load_list(me: Obj, name: std.ffi.CStr, settings: Obj) -> Obj needs { Rt } {
@@ -90,12 +106,7 @@ priv fn load_list(me: Obj, name: std.ffi.CStr, settings: Obj) -> Obj needs { Rt 
     let path = list_file(me, name)
     let all = read_list(path, name)
     if !all.ok() {
-        if exists(path) {
-            // The next save would write over it, and someone may still want to save what is in it.
-            let aside = join(path, k(c".broken"))
-            let _ = moo(files(), c"removeItemAtPath:error:", aside, nil())
-            let _ = Rt.send_ooo(files(), Rt.sel(c"moveItemAtPath:toPath:error:"), path, aside, nil())
-        }
+        if exists(path) { set_aside(path) }
         all = dict()
         for part in parts_of(name) { put(all, part, mo(settings, c"objectForKey:", k(part))) }
         if !is_whole_list(all, name) || !write_list(path, all) || !same(read_list(path, name), all) { return all }

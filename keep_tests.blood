@@ -1,0 +1,530 @@
+/// Liked songs from the last launch: what is kept, when it is trusted, and when it has to go.
+namespace systole
+
+/// Signed in as `who`, with its files in `folder`.
+fn liker(folder: Obj, who: std.ffi.CStr) -> Obj needs { Rt } {
+    let me = list_app()
+    open_saves(me, folder)
+    let _ = keep(me, c"meId", k(who))
+    me
+}
+/// What the next launch starts with. Only the questions about lists are left waiting.
+fn relaunched(folder: Obj) -> Obj needs { Rt } {
+    let me = liker(folder, c"me")
+    load_saved(me)
+    drop_others(me)
+    me
+}
+fn quit(me: Obj) needs { Rt } {
+    flush_likes(me)
+    finish_saves(me)
+}
+/// A folder with the first `n` likes in it, as an app leaves it that had Liked songs open.
+fn kept_folder(n: i64) -> Obj needs { Rt } {
+    let folder = own_folder()
+    let me = liker(folder, c"me")
+    load_saved(me)
+    drop_others(me)
+    open_at(me, 5, c"")
+    let _ = serve(me, up_to(n), c"")
+    quit(me)
+    folder
+}
+fn likes_path(me: Obj) -> Obj needs { Rt } { list_file(me, c"likes") }
+fn hearts(me: Obj) -> i64 needs { Rt } { gi(my(me, c"savedIds"), c"count") }
+fn has_heart(me: Obj, n: i64) -> bool needs { Rt } { mo(my(me, c"savedIds"), c"objectForKey:", song_uri(n)).ok() }
+/// Exactly these are in the list, each in its place, and each has a heart.
+fn holds(me: Obj, ids: Vec<i64>) -> bool needs { Rt } {
+    let rows = my(liked_list(me), c"rows")
+    if count(rows) != ids.len().to_i64() { return false }
+    for i in 0..count(rows) {
+        let n = ids[i.to_u64()]
+        if !same(at(item(rows, i), c"id"), song_uri(n)) || spot_of(item(rows, i)) != i || !has_heart(me, n) { return false }
+    }
+    hearts(me) == count(rows)
+}
+
+test "the next launch has all likes at once, and one page tells that they hold" {
+    provide { Rt } {
+        let folder = kept_folder(1500)
+        let me = relaunched(folder)
+        assert holds(me, up_to(1500))
+        assert serve(me, up_to(1500), c"") == 1
+        assert my_n(me, c"heartsWanted") == 0
+        open_at(me, 5, c"")
+        assert on_screen(me) == up_to(1500)
+        // Nothing new, so nothing is written.
+        assert !my(me, c"likesSave").ok()
+        throw_away(folder)
+    }
+}
+
+test "changes made elsewhere since the last launch end as Spotify has them, in the list and the hearts" {
+    provide { Rt } {
+        let added: Vec<i64> = [900, 901]
+        for i in 0..180i64 { added.push(i) }
+        let gone = up_to(180)
+        let _ = gone.try_remove(3)
+        let far = up_to(180)
+        let _ = far.try_remove(120)
+        let both: Vec<i64> = [900]
+        for i in 0..180i64 { if i != 120 { both.push(i) } }
+        let near: Vec<i64> = [900]
+        for i in 0..180i64 { if i != 3 { near.push(i) } }
+        let few: Vec<i64> = [7]
+        for now in [added, gone, far, both, near, few, []] {
+            let folder = kept_folder(180)
+            let me = relaunched(folder)
+            let _ = serve(me, now, c"")
+            assert holds(me, now)
+            quit(me)
+            // What was read again is kept, so the launch after that needs one page.
+            let again = relaunched(folder)
+            assert now.len() == 0 || holds(again, now)
+            assert serve(again, now, c"") == 1
+            assert holds(again, now)
+            throw_away(folder)
+        }
+    }
+}
+
+test "of a long list that changed, a launch reads the newest thousand and trusts nothing further down" {
+    provide { Rt } {
+        let folder = kept_folder(1500)
+        let now = up_to(1500)
+        let _ = now.try_remove(1200)
+        let me = relaunched(folder)
+        assert serve(me, now, c"") == 20
+        assert holds(me, up_to(1000))
+        quit(me)
+        let again = relaunched(folder)
+        assert serve(again, now, c"") == 1
+        open_at(again, 5, c"")
+        let _ = serve(again, now, c"")
+        assert holds(again, now)
+        throw_away(folder)
+    }
+}
+
+test "a changed list that is opened while it is read again comes in whole" {
+    provide { Rt } {
+        let folder = kept_folder(1500)
+        let now = up_to(1500)
+        let _ = now.try_remove(1200)
+        let me = relaunched(folder)
+        open_at(me, 5, c"")
+        assert count(my(me, c"rowsAll")) == 1500
+        // Left once the hearts have enough, it ends with what was read.
+        let _ = serve(me, now, c"", 22)
+        assert count(my(me, c"rowsAll")) >= 1499
+        open_at(me, 10, c"")
+        assert serve(me, now, c"") == 1
+        assert holds(me, up_to(1150))
+        open_at(me, 5, c"")
+        let _ = serve(me, now, c"")
+        assert holds(me, now)
+        throw_away(folder)
+    }
+}
+
+test "without Liked songs ever open, the newest thousand are kept" {
+    provide { Rt } {
+        let folder = own_folder()
+        let me = liker(folder, c"me")
+        load_saved(me)
+        drop_others(me)
+        assert serve(me, up_to(1500), c"") == 20
+        quit(me)
+        let again = relaunched(folder)
+        assert holds(again, up_to(1000))
+        assert serve(again, up_to(1500), c"") == 1
+        open_at(again, 5, c"")
+        assert count(my(again, c"rowsAll")) == 1000
+        assert serve(again, up_to(1500), c"") == 11
+        assert on_screen(again) == up_to(1500)
+        throw_away(folder)
+    }
+}
+
+test "no more is kept than a list can be long" {
+    provide { Rt } {
+        let folder = kept_folder(2300)
+        let now: Vec<i64> = [5000, 5001]
+        for i in 0..2300i64 { now.push(i) }
+        let me = relaunched(folder)
+        assert serve(me, now, c"") == 1
+        quit(me)
+        let again = relaunched(folder)
+        assert count(my(liked_list(again), c"rows")) == LONGEST
+        assert my_n(liked_list(again), c"reached") == LONGEST
+        assert serve(again, now, c"") == 1
+        throw_away(folder)
+    }
+}
+
+test "a like and an unlike made here while the kept likes are checked stay, here and in the file" {
+    provide { Rt } {
+        let folder = kept_folder(180)
+        let me = relaunched(folder)
+        let late = at(item(my(me, c"later"), 0), c"what")
+        let _ = m(my(me, c"later"), c"removeAllObjects")
+        let _ = mo(my(me, c"queue"), c"addObject:", song(700))
+        like_on_spotify(me, song(700))
+        like_on_spotify(me, song(60))
+        // The answer from before the changes comes in now, and then Spotify says yes to both.
+        list_page(me, late, answer(up_to(180), 0), 200)
+        let now: Vec<i64> = [700]
+        for i in 0..180i64 { if i != 60 { now.push(i) } }
+        assert holds(me, now)
+        for n in [700i64, 60i64] { did(me, join(k(c"did like "), song_uri(n)), nil(), 200) }
+        let _ = m(my(me, c"later"), c"removeAllObjects")
+        tick_lists(me)
+        assert serve(me, now, c"") == 1
+        assert holds(me, now)
+        quit(me)
+        let again = relaunched(folder)
+        assert holds(again, now)
+        assert serve(again, now, c"") == 1
+        throw_away(folder)
+    }
+}
+
+test "a change that Spotify hasn't answered isn't kept as if it were true" {
+    provide { Rt } {
+        let folder = kept_folder(180)
+        let me = relaunched(folder)
+        let _ = serve(me, up_to(180), c"")
+        like_on_spotify(me, song(120))
+        assert my(me, c"likesSave").ok()
+        quit(me)
+        let again = relaunched(folder)
+        assert holds(again, up_to(180))
+        throw_away(folder)
+    }
+}
+
+test "a file that is cut short, of another shape or out of order is set aside, and the likes are read as before" {
+    provide { Rt } {
+        let folder = kept_folder(120)
+        let path = likes_path(liker(folder, c"me"))
+        let good = mo(cls(c"NSData"), c"dataWithContentsOfFile:", path)
+        let all = read_list(path, c"likes")
+        for kind in 0..9i64 {
+            let bad = m(m(all, c"mutableCopy"), c"autorelease")
+            let rows = list()
+            for i in 0..120i64 { let _ = mo(rows, c"addObject:", m(m(item(at(all, c"likes"), i), c"mutableCopy"), c"autorelease")) }
+            let about = m(m(at(all, c"likesAbout"), c"mutableCopy"), c"autorelease")
+            if kind == 1 { let _ = Rt.send_io(rows, Rt.sel(c"replaceObjectAtIndex:withObject:"), 4, k(c"no row")) }
+            if kind == 2 { put(item(rows, 4), c"title", num(3)) }
+            if kind == 3 { put(item(rows, 4), c"spot", num(3)) }
+            if kind == 4 { put(about, c"reached", num(100)) }
+            if kind == 5 { put(about, c"total", num(100)) }
+            if kind == 6 { put(about, c"format", num(LIKES_FORMAT + 1)) }
+            if kind == 7 { put(item(rows, 4), c"id", k(c"file:///song")) }
+            if kind == 8 { put(item(rows, 4), c"singerName", num(3)) }
+            put(bad, c"likes", rows)
+            put(bad, c"likesAbout", about)
+            let bytes = if kind == 0 { mi(mo(cls(c"NSFileHandle"), c"fileHandleForReadingAtPath:", path), c"readDataOfLength:", gi(good, c"length") / 2) } else { packed(bad) }
+            let _ = Rt.send_oi(bytes, Rt.sel(c"writeToFile:atomically:"), path, 1)
+            let me = relaunched(folder)
+            assert hearts(me) == 0
+            assert !exists(path)
+            assert same(mo(cls(c"NSData"), c"dataWithContentsOfFile:", join(path, k(c".broken"))), bytes)
+            assert serve(me, up_to(120), c"") == 3
+            assert holds(me, up_to(120))
+            let _ = Rt.send_oi(good, Rt.sel(c"writeToFile:atomically:"), path, 1)
+        }
+        throw_away(folder)
+    }
+}
+
+test "signing out, or in, leaves no file, and one being written doesn't come back" {
+    provide { Rt } {
+        let folder = kept_folder(120)
+        let me = relaunched(folder)
+        let path = likes_path(me)
+        write_text(join(path, k(c".broken")), c"old")
+        save_likes_soon(me)
+        hold(me, true)
+        assert write_likes(me)
+        save_likes_soon(me)
+        hold(me, false)
+        forget_likes(me)
+        assert !my(me, c"meId").ok()
+        quit(me)
+        assert !exists(path)
+        assert !exists(join(path, k(c".broken")))
+        throw_away(folder)
+    }
+}
+
+test "after signing out nothing of the account is on this Mac, and the next launch starts empty" {
+    provide { Rt } {
+        let folder = kept_folder(120)
+        let me = relaunched(folder)
+        for name in shelf_names() { let _ = shelf(me, name, c"") }
+        let home = keep(me, c"home", dict())
+        for name in [c"tops", c"lists"] { put(home, name, rows_with(c"list:old")) }
+        let _ = keep(me, c"rowsLists", at(home, c"lists"))
+        assert write_home(home, home_file(me))
+        save_likes_soon(me)
+        assert exists(likes_path(me)) && exists(home_file(me))
+        signed_out(me)
+        assert !my(me, c"refresh").ok() && !liked_list(me).ok() && count(my(me, c"rowsLists")) == 0
+        quit(me)
+        assert count(moo(files(), c"contentsOfDirectoryAtPath:error:", folder, nil())) == 0
+        let next = relaunched(folder)
+        assert hearts(next) == 0 && count(my(liked_list(next), c"rows")) == 0
+        throw_away(folder)
+    }
+}
+
+test "likes of another account go as soon as Spotify says who this is" {
+    provide { Rt } {
+        let folder = kept_folder(180)
+        let me = relaunched(folder)
+        for name in shelf_names() { let _ = shelf(me, name, c"") }
+        let home = keep(me, c"home", dict())
+        for name in [c"tops", c"lists"] { put(home, name, rows_with(c"list:old")) }
+        let _ = keep(me, c"rowsLists", at(home, c"lists"))
+        assert write_home(home, home_file(me))
+        open_at(me, 5, c"")
+        i_am(me, k(c"other"))
+        assert hearts(me) == 0
+        assert count(my(me, c"rowsAll")) == 0
+        assert !exists(likes_path(me)) && !exists(home_file(me))
+        assert count(at(my(me, c"home"), c"tops")) == 0 && count(my(me, c"rowsLists")) == 0
+        // The sidebar is read again, and only that answer counts.
+        assert same(at(item(my(me, c"later"), count(my(me, c"later")) - 3), c"what"), my(me, c"wantRail"))
+        drop_others(me)
+        // One is the question from before, whose answer finds no list any more.
+        assert serve(me, [501, 502], c"") == 2
+        assert holds(me, [501, 502])
+        assert on_screen(me) == [501, 502]
+        i_am(me, k(c"other"))
+        quit(me)
+        assert same(at(at(read_list(likes_path(me), c"likes"), c"likesAbout"), c"owner"), k(c"other"))
+        throw_away(folder)
+    }
+}
+
+test "nothing is kept while it isn't known whose it is, or when the sign-in couldn't be stored" {
+    provide { Rt } {
+        for kind in 0..2i64 {
+            let folder = own_folder()
+            let me = liker(folder, c"me")
+            load_saved(me)
+            drop_others(me)
+            if kind == 0 { let _ = keep(me, c"meId", nil()) } else { keep_n(me, c"unsaved", 1) }
+            let _ = serve(me, up_to(60), c"")
+            quit(me)
+            assert !exists(likes_path(me))
+            // Once it is known, it is kept after all.
+            i_am(me, k(c"me"))
+            keep_n(me, c"unsaved", 0)
+            quit(me)
+            assert exists(likes_path(me))
+            throw_away(folder)
+        }
+    }
+}
+
+test "without an answer the kept likes stay, and are checked later" {
+    provide { Rt } {
+        let folder = kept_folder(180)
+        let me = relaunched(folder)
+        for code in [0i64, 500, 429] {
+            let what = at(item(my(me, c"later"), 0), c"what")
+            let _ = m(my(me, c"later"), c"removeAllObjects")
+            list_page(me, what, nil(), code)
+            assert holds(me, up_to(180))
+            let _ = keep(liked_list(me), c"askAt", num(0))
+            tick_lists(me)
+        }
+        assert serve(me, up_to(180), c"") == 1
+        assert holds(me, up_to(180))
+        throw_away(folder)
+    }
+}
+
+test "likes that Spotify no longer lets this app read don't stay" {
+    provide { Rt } {
+        let folder = kept_folder(180)
+        let me = relaunched(folder)
+        list_page(me, at(item(my(me, c"later"), 0), c"what"), json_of(c"error", dict()), 403)
+        assert hearts(me) == 0
+        assert !exists(likes_path(me))
+        throw_away(folder)
+    }
+}
+
+test "after a week the likes are read again in full" {
+    provide { Rt } {
+        let folder = kept_folder(180)
+        let path = likes_path(liker(folder, c"me"))
+        let all = m(m(read_list(path, c"likes"), c"mutableCopy"), c"autorelease")
+        let about = m(m(at(all, c"likesAbout"), c"mutableCopy"), c"autorelease")
+        put(all, c"likesAbout", about)
+        for days in [8.0f64, -1.0f64] {
+            put(about, c"readAt", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.now() - days * 86400.0))
+            assert write_list(path, all)
+            let me = relaunched(folder)
+            assert holds(me, up_to(180))
+            assert serve(me, up_to(180), c"") == 4
+            assert holds(me, up_to(180))
+            quit(me)
+            assert serve(relaunched(folder), up_to(180), c"") == 1
+        }
+        // Checking alone doesn't make them younger.
+        put(about, c"readAt", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.now() - 500000.0))
+        assert write_list(path, all)
+        let me = relaunched(folder)
+        let now: Vec<i64> = [900]
+        for i in 0..180i64 { now.push(i) }
+        assert serve(me, now, c"") == 1
+        quit(me)
+        assert Rt.now() - number(at(at(read_list(path, c"likes"), c"likesAbout"), c"readAt")) > 499000.0
+        throw_away(folder)
+    }
+}
+
+test "a song just liked here keeps its heart when Spotify's list doesn't have it yet, but not for long" {
+    provide { Rt } {
+        let folder = kept_folder(120)
+        let me = relaunched(folder)
+        let _ = serve(me, up_to(120), c"")
+        let _ = mo(my(me, c"queue"), c"addObject:", song(700))
+        like_on_spotify(me, song(700))
+        did(me, join(k(c"did like "), song_uri(700)), nil(), 200)
+        let _ = m(my(me, c"later"), c"removeAllObjects")
+        open_at(me, 5, c"")
+        let _ = serve(me, up_to(120), c"")
+        assert has_heart(me, 700)
+        let now: Vec<i64> = [700]
+        for i in 0..120i64 { now.push(i) }
+        open_at(me, 5, c"")
+        let _ = serve(me, now, c"")
+        assert holds(me, now)
+        // Unliked elsewhere a good while later.
+        let _ = moo(my(me, c"likedAt"), c"setObject:forKey:", num(0), song_uri(700))
+        open_at(me, 5, c"")
+        let _ = serve(me, up_to(120), c"")
+        assert holds(me, up_to(120))
+        throw_away(folder)
+    }
+}
+
+/// Lets Home's question for the last page of likes be answered with these.
+fn answer_end(me: Obj, ids: Vec<i64>) needs { Rt } {
+    let from = ids.len().to_i64() - 50
+    let json = answer(ids, from)
+    put(json, c"offset", num(from))
+    take_home(me, k(c"oldest"), json)
+}
+
+test "a song swapped for another among the oldest is found at the next launch" {
+    provide { Rt } {
+        let folder = kept_folder(180)
+        // As many as before, and the same first page: only the end tells.
+        let now = up_to(180)
+        now[150] = 900
+        let me = relaunched(folder)
+        let _ = keep(me, c"home", dict())
+        assert serve(me, now, c"") == 1
+        assert has_heart(me, 150)
+        answer_end(me, now)
+        tick_lists(me)
+        assert serve(me, now, c"") == 4
+        assert holds(me, now)
+        quit(me)
+        // Once is enough.
+        let again = relaunched(folder)
+        let _ = keep(again, c"home", dict())
+        assert serve(again, now, c"") == 1
+        answer_end(again, now)
+        assert !my(liked_list(again), c"askAt").ok()
+        assert holds(again, now)
+        throw_away(folder)
+    }
+}
+
+test "the last page says nothing while a change is under way, of another total, or past what was read" {
+    provide { Rt } {
+        let folder = kept_folder(180)
+        let me = relaunched(folder)
+        let _ = keep(me, c"home", dict())
+        let other = up_to(180)
+        other[150] = 900
+        // The first page isn't in yet.
+        answer_end(me, other)
+        assert my_n(liked_list(me), c"unsure") == 0
+        let _ = serve(me, up_to(180), c"")
+        keep_n(me, c"changesOut", 1)
+        answer_end(me, other)
+        keep_n(me, c"changesOut", 0)
+        other.push(901)
+        answer_end(me, other)
+        assert my_n(liked_list(me), c"unsure") == 0
+        throw_away(folder)
+        let long = own_folder()
+        let half = liker(long, c"me")
+        load_saved(half)
+        drop_others(half)
+        let _ = serve(half, up_to(1500), c"")
+        let _ = keep(half, c"home", dict())
+        let swapped = up_to(1500)
+        swapped[1470] = 9000
+        answer_end(half, swapped)
+        assert my_n(liked_list(half), c"unsure") == 0
+        throw_away(long)
+    }
+}
+
+test "a first page that isn't newest first tells nothing about the rest" {
+    provide { Rt } {
+        let folder = kept_folder(120)
+        for good in [true, false] {
+            let me = relaunched(folder)
+            let first = answer(up_to(120), 0)
+            for i in 0..50i64 { put(item(at(first, c"items"), i), c"added_at", k(if i == 20 && !good { c"2020-01-01T00:00:00Z" } else { c"2025-01-01T00:00:00Z" })) }
+            let what = at(item(my(me, c"later"), 0), c"what")
+            let _ = m(my(me, c"later"), c"removeAllObjects")
+            list_page(me, what, first, 200)
+            assert count(my(me, c"later")) == (if good { 0i64 } else { 1i64 })
+        }
+        throw_away(folder)
+    }
+}
+
+test "Home takes its first page of likes from the check of the kept ones" {
+    provide { Rt } {
+        let me = list_app()
+        let _ = keep(me, c"home", dict())
+        load_saved(me)
+        load_home(me)
+        let asked: i64 = 0
+        for i in 0..count(my(me, c"later")) { if same(at(item(my(me, c"later"), i), c"path"), k(c"/me/tracks?limit=50")) { asked += 1 } }
+        assert asked == 1
+        drop_others(me)
+        let _ = serve(me, up_to(30), c"")
+        assert count(at(my(me, c"home"), c"oldest")) == 30
+        // Later there is no such question to share.
+        let _ = keep(me, c"homeAt", nil())
+        load_home(me)
+        assert my_n(me, c"homeLikes") == 0
+        assert gi(mo(my(me, c"later"), c"valueForKey:", k(c"path")), c"count") == 7
+    }
+}
+
+test "a refusal of the likes reaches Home too" {
+    provide { Rt } {
+        let me = list_app()
+        let home = keep(me, c"home", dict())
+        put(home, c"oldest", rows_with(c"old"))
+        load_saved(me)
+        load_home(me)
+        drop_others(me)
+        list_page(me, at(item(my(me, c"later"), 0), c"what"), json_of(c"error", dict()), 403)
+        assert count(at(home, c"oldest")) == 0
+    }
+}

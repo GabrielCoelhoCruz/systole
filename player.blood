@@ -175,7 +175,7 @@ pub fn on_done(this: Obj, cmd: Sel, session: Obj, task: Obj, problem: Obj) needs
         return
     }
     if same(what, k(c"me")) {
-        let _ = keep(this, c"meId", at(json, c"id"))
+        i_am(this, at(json, c"id"))
         fill_adders(this)
         return
     }
@@ -749,6 +749,7 @@ pub fn on_tick(this: Obj, cmd: Sel, timer: Obj) needs { Rt } {
     tick_home(this)
     tick_more(this)
     tick_lists(this)
+    tick_likes(this)
     tick_missed(this)
     tick_sleep(this)
     ask_clock(this)

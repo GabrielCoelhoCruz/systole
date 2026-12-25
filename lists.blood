@@ -1,6 +1,7 @@
 /// Opened lists: Liked songs, playlists, albums and podcasts. Each is loaded once and kept in memory, so opening it again
 /// shows it at once while one question finds out whether it still holds. A kept list has `rows`, how far Spotify's
 /// pages were read (`reached`), Spotify's `total` and, for a playlist, the snapshot they came from (`mark`).
+/// Liked songs are also kept in a file, so the next launch has them at once and asks the same one question.
 /// Nothing tells whether a podcast changed, so its kept list only fills the page while all of it is read again.
 namespace systole
 
@@ -10,6 +11,11 @@ const LONGEST: i64 = 2000
 const MOST_KEPT: i64 = 6000
 /// How many of the newest likes are read at launch, for the hearts.
 const HEARTS: i64 = 1000
+/// How long the first page is enough to trust the likes in the file. It can't tell when a song further down got another
+/// name or cover, so once a week they are read again.
+const LIKES_LAST: f64 = 604800.0
+/// Goes up when what the file of likes has changes shape.
+const LIKES_FORMAT: i64 = 1
 
 fn songs_path(id: Obj) -> Obj needs { Rt } { join(join(k(c"/playlists/"), id), k(c"/items?limit=50")) }
 /// What the open page asks for, which is also the name its list is kept under. Nil for a page that isn't kept.
@@ -59,6 +65,111 @@ fn take_list(me: Obj, path: Obj, section: i64) -> Obj needs { Rt } {
         keep_n(one, c"section", section)
     }
     one
+}
+
+// ---- Liked songs in their file. It always has the likes as Spotify had them at one moment, so the check of the first page
+// works on it as it does on a list in memory: never with a change that Spotify hasn't confirmed, nor half of a new list.
+
+/// Keeps the likes once they have stopped changing for a moment, so many pages or hearts write one file.
+fn save_likes_soon(me: Obj) needs { Rt } { let _ = keep(me, c"likesSave", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.now() + 2.0)) }
+fn tick_likes(me: Obj) needs { Rt } {
+    if !my(me, c"likesSave").ok() || number(my(me, c"likesSave")) > Rt.now() || my(liked_list(me), c"what").ok() { return }
+    flush_likes(me)
+}
+/// Before the app quits, or once it is time: writes what changed. What can't be trusted yet waits.
+fn flush_likes(me: Obj) needs { Rt } { if my(me, c"likesSave").ok() && write_likes(me) { let _ = keep(me, c"likesSave", nil()) } }
+/// Hands the likes to `saves.blood`. False when they aren't sure, or not known to be of the account the next launch has.
+fn write_likes(me: Obj) -> bool needs { Rt } {
+    let one = liked_list(me)
+    let rows = my(one, c"rows")
+    let owner = my(me, c"meId")
+    if !one.ok() || !my(one, c"readAt").ok() || my_n(one, c"unsure") == 1 || my(one, c"coming").ok() || my_n(me, c"changesOut") > 0 || !text_of(owner) || my_n(me, c"unsaved") == 1 { return false }
+    let about = dict()
+    let n = std.num.min(count(rows), LONGEST)
+    put(about, c"format", num(LIKES_FORMAT))
+    put(about, c"owner", owner)
+    put(about, c"total", num(my_n(one, c"total")))
+    put(about, c"reached", num(if n < count(rows) { spot_of(item(rows, n - 1)) + 1 } else { my_n(one, c"reached") }))
+    put(about, c"readAt", my(one, c"readAt"))
+    let _ = keep(me, c"likesAbout", about)
+    save_now(me, c"likes", some_of(rows, 0, n))
+    true
+}
+/// The songs of the file, ready to change, or nil unless each is as `spotify_tracks` makes them and further down than the
+/// one before. This runs while the app opens, so what it needs for each song is looked up once.
+fn sound_likes(old: Obj) -> Obj needs { Rt } {
+    let rows = list()
+    let words: Vec<Obj> = []
+    for name in [c"id", c"title", c"artist", c"art", c"url", c"singerName", c"singerId", c"albumId", c"albumName", c"added"] { words.push(k(name)) }
+    let numbers = [k(c"spot"), k(c"secs")]
+    let (text, amount) = (cls(c"NSString"), cls(c"NSNumber"))
+    let (get, is) = (Rt.sel(c"objectForKey:"), Rt.sel(c"isKindOfClass:"))
+    let last: i64 = -1
+    for i in 0..count(old) {
+        let row = item(old, i)
+        if !is_spotify(row) { return nil() }
+        for n in 0..words.len() {
+            let v = Rt.send_o(row, get, words[n])
+            // The first four are what a row on screen can't do without.
+            if (v.ok() || n < 4) && !Rt.get_bo(v, is, text) { return nil() }
+        }
+        let secs = Rt.send_o(row, get, numbers[1])
+        let spot = Rt.send_o(row, get, numbers[0])
+        if secs.ok() && !Rt.get_bo(secs, is, amount) || !Rt.get_bo(spot, is, amount) || gi(spot, c"integerValue") <= last { return nil() }
+        last = gi(spot, c"integerValue")
+        let _ = mo(rows, c"addObject:", m(m(row, c"mutableCopy"), c"autorelease"))
+    }
+    rows
+}
+/// Takes the likes from the last launch, with their hearts, for the first page to check.
+fn bring_likes(me: Obj) needs { Rt } {
+    let path = list_file(me, c"likes")
+    if !my(me, c"saver").ok() || !my(me, c"refresh").ok() || !exists(path) { return }
+    let all = read_list(path, c"likes")
+    let about = at(all, c"likesAbout")
+    let old = at(all, c"likes")
+    let known = number(at(about, c"format")).to_i64() == LIKES_FORMAT && text_of(at(about, c"owner")) && count(old) <= LONGEST
+    let rows = if known { sound_likes(old) } else { nil() }
+    let last = if count(rows) > 0 { spot_of(m(rows, c"lastObject")) } else { -1 }
+    let reached = number(at(about, c"reached")).to_i64()
+    let total = number(at(about, c"total")).to_i64()
+    if !rows.ok() || reached <= last || total <= last {
+        set_aside(path)
+        return
+    }
+    let one = take_list(me, k(c"/me/tracks?limit=50"), 5)
+    let _ = keep(one, c"rows", rows)
+    keep_n(one, c"total", total)
+    keep_n(one, c"reached", reached)
+    let _ = keep(one, c"owner", at(about, c"owner"))
+    let _ = keep(one, c"readAt", at(about, c"readAt"))
+    let age = Rt.now() - number(at(about, c"readAt"))
+    if age < 0.0 || age > LIKES_LAST { keep_n(one, c"unsure", 1) }
+    learn_hearts(me, one, 0)
+}
+/// Signed out, or in as someone who may be another: the likes leave this Mac, and who this is has to be asked again.
+fn forget_likes(me: Obj) needs { Rt } {
+    drop_saved(me, c"likes")
+    let _ = keep(me, c"likesSave", nil())
+    let _ = keep(me, c"meId", nil())
+    forget_lists(me)
+}
+/// Spotify said who is signed in. When the likes in the file are someone else's, they go with that account's Home and
+/// sidebar, and this account's are read.
+fn i_am(me: Obj, id: Obj) needs { Rt } {
+    let owner = my(liked_list(me), c"owner")
+    if text_of(id) && owner.ok() && !same(owner, id) {
+        forget_home(me)
+        forget_likes(me)
+        load_rail(me)
+        load_saved(me)
+        if my_n(me, c"section") == 10 { load_home(me) }
+        if my_n(me, c"section") == 5 {
+            show_list(me, list())
+            list_open(me)
+        }
+    }
+    let _ = keep(me, c"meId", id)
 }
 
 // ---- Asking.
@@ -150,6 +261,32 @@ fn shift(rows: Obj, first: i64, by: i64) needs { Rt } {
     if by == 0 { return }
     for i in first..count(rows) { put(item(rows, i), c"spot", num(spot_of(item(rows, i)) + by)) }
 }
+/// Spotify's likes come newest first, though it doesn't promise that. In another order a new one could be anywhere, and
+/// the first page would tell nothing about the rest.
+fn newest_first(page: Obj) -> bool needs { Rt } {
+    for i in 1..count(page) {
+        let (newer, older) = (at(item(page, i - 1), c"added"), at(item(page, i), c"added"))
+        // Dates like 2026-11-30T14:05:00Z sort as words.
+        if newer.ok() && older.ok() && Rt.get_io(newer, Rt.sel(c"compare:"), older) < 0 { return false }
+    }
+    true
+}
+/// Home asks for the last page of the likes at each launch. When it has other songs than the end of the kept list, though
+/// there are as many, a song was swapped for another where the first page doesn't show it, and the list is read again.
+fn check_end(me: Obj, json: Obj) needs { Rt } {
+    let one = liked_list(me)
+    let total = number(at(json, c"total")).to_i64()
+    let settled = one.ok() && my_n(one, c"unsure") == 0 && !my(one, c"what").ok() && !my(one, c"askAt").ok() && my_n(me, c"changesOut") == 0
+    if !settled || total != my_n(one, c"total") || my_n(one, c"reached") < total || !is_a(at(json, c"offset"), c"NSNumber") { return }
+    let from = number(at(json, c"offset")).to_i64()
+    let rows = my(one, c"rows")
+    let i = count(rows)
+    while i > 0 && spot_of(item(rows, i - 1)) >= from { i -= 1 }
+    if same(ids_of(some_of(rows, i, count(rows) - i)), ids_of(spotify_tracks(at(json, c"items"), from))) { return }
+    distrust(one)
+    keep_n(me, c"heartsWanted", 1)
+    ask_soon(one)
+}
 /// Where the known songs go on after this first page, or -1 when they can't be trusted.
 fn rest_after(one: Obj, page: Obj, total: i64) -> i64 needs { Rt } {
     let rows = my(one, c"rows")
@@ -159,6 +296,7 @@ fn rest_after(one: Obj, page: Obj, total: i64) -> i64 needs { Rt } {
     if my_n(one, c"section") == 13 { return -1 }
     let last = item(page, n - 1)
     if my_n(one, c"section") == 5 {
+        if !newest_first(page) { return -1 }
         let old = place(rows, at(last, c"id"))
         return if old >= 0 && rest_holds(total, spot_of(last), my_n(one, c"total"), spot_of(item(rows, old))) { old + 1 } else { -1 }
     }
@@ -214,7 +352,14 @@ fn list_page(me: Obj, what: Obj, json: Obj, code: i64) needs { Rt } {
     if ended == Ended.Refused || no_list {
         if for_hearts(me, one) { hearts_known(me) }
         // What is kept of a list that can't be read any more goes too.
-        if first { forget_list(me, one) }
+        if first {
+            if my_n(one, c"section") == 5 {
+                lose_hearts(me, my(one, c"rows"), list())
+                drop_saved(me, c"likes")
+                share_likes(me, dict())
+            }
+            forget_list(me, one)
+        }
         if open {
             if first { let _ = m(my(me, c"rowsAll"), c"removeAllObjects") }
             let closed = my_n(one, c"section") == 7 && no_list && count(my(me, c"rowsAll")) == 0
@@ -271,6 +416,12 @@ fn first_page(me: Obj, one: Obj, json: Obj) needs { Rt } {
         let by = if rest >= 0 { spot_of(m(page, c"lastObject")) - spot_of(item(rows, rest - 1)) } else { 0 }
         if rest >= 0 { for i in rest..count(rows) { let _ = mo(all, c"addObject:", item(rows, i)) } }
         shift(all, count(page), by)
+        if my_n(one, c"section") == 5 {
+            // Written only when something changed, which at most launches nothing did.
+            if by != 0 || total != my_n(one, c"total") || !same(all, rows) { save_likes_soon(me) }
+            if rest < 0 { let _ = keep(one, c"readAt", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.now())) }
+            lose_hearts(me, rows, all)
+        }
         keep_n(one, c"reached", if rest >= 0 { std.num.max(my_n(one, c"reached") + by, read) } else { read })
         let _ = keep(one, c"rows", all)
         let _ = keep(one, c"mark", my(one, c"nextMark"))
@@ -294,23 +445,32 @@ fn read_on(me: Obj, one: Obj, json: Obj) needs { Rt } {
     // A page with nothing on it has none after it, whatever it says.
     let whole = read == 0 || my_n(one, c"reached") >= my_n(one, c"total") || from == my_n(one, c"reached") - read && !text_of(at(json, c"next"))
     let done = whole || n >= LONGEST
-    if done {
+    let hearts = for_hearts(me, one)
+    // A list on screen that changed goes on to its end, so the old songs further down never leave a hole.
+    let enough = done || hearts && n >= HEARTS && !(coming.ok() && is_open(me, one))
+    if done || enough && coming.ok() {
         if coming.ok() {
+            if my_n(one, c"section") == 5 {
+                lose_hearts(me, my(one, c"rows"), coming)
+                let _ = keep(one, c"readAt", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.now()))
+            }
             let _ = keep(one, c"rows", coming)
             let _ = keep(one, c"coming", nil())
             let _ = keep(one, c"mark", my(one, c"nextMark"))
         }
         keep_n(one, c"unsure", my_n(one, c"drifted"))
     }
-    let hearts = for_hearts(me, one)
-    if my_n(one, c"section") == 5 { learn_hearts(me, one, from) }
+    if my_n(one, c"section") == 5 {
+        learn_hearts(me, one, from)
+        if from > 0 { save_likes_soon(me) } else { share_likes(me, json) }
+    }
     if is_open(me, one) {
         keep_n(me, c"loaded", if whole && my_n(one, c"unsure") == 0 { 1 } else { 0 })
         keep_n(me, c"closed", 0)
         status(me, if n == 0 && done { k(c"Nothing here yet.") } else { k(c"") })
         show_list(me, shown(one))
     }
-    if hearts && (done || n >= HEARTS) { hearts_known(me) }
+    if hearts && enough { hearts_known(me) }
     if done { make_room(me) } else if is_open(me, one) || for_hearts(me, one) { ask_page(me, one, my_n(one, c"reached")) }
 }
 /// Puts these songs on screen. Ones that only came after the others leave a pick alone.
@@ -336,10 +496,24 @@ fn show_list(me: Obj, rows: Obj) needs { Rt } {
 fn learn_hearts(me: Obj, one: Obj, from: i64) needs { Rt } {
     let rows = if my(one, c"coming").ok() { my(one, c"coming") } else { my(one, c"rows") }
     let i = count(rows) - 1
+    let (hearts, on, id) = (my(me, c"savedIds"), num(1), k(c"id"))
     while i >= 0 && spot_of(item(rows, i)) >= from {
-        let _ = moo(my(me, c"savedIds"), c"setObject:forKey:", num(1), at(item(rows, i), c"id"))
+        let _ = moo(hearts, c"setObject:forKey:", on, mo(item(rows, i), c"objectForKey:", id))
         i -= 1
     }
+}
+/// Songs that were in the likes and aren't any more have no heart. One liked here less than a minute ago keeps it, in case
+/// Spotify's answer doesn't have it yet; the next check finds out.
+fn lose_hearts(me: Obj, old: Obj, now: Obj) needs { Rt } {
+    let there = ids_of(now)
+    let liked = my(me, c"likedAt")
+    for i in 0..count(old) { if !has(there, item(old, i)) && Rt.now() - number(mo(liked, c"objectForKey:", at(item(old, i), c"id"))) > 60.0 { let _ = mo(my(me, c"savedIds"), c"removeObjectForKey:", at(item(old, i), c"id")) } }
+}
+/// Home needs the same first page at launch, and waited for this one instead of asking too.
+fn share_likes(me: Obj, json: Obj) needs { Rt } {
+    if my_n(me, c"homeLikes") == 0 { return }
+    keep_n(me, c"homeLikes", 0)
+    home_took(me, k(c"likes"), json)
 }
 fn hearts_known(me: Obj) needs { Rt } {
     keep_n(me, c"heartsWanted", 0)
@@ -366,12 +540,16 @@ fn known_song(me: Obj, uri: Obj) -> Obj needs { Rt } {
 }
 /// `uris`, which commas keep apart, were liked or unliked.
 fn list_liked(me: Obj, uris: Obj, on: bool) needs { Rt } {
+    let ids = mo(uris, c"componentsSeparatedByString:", k(c","))
+    if !my(me, c"likedAt").ok() { let _ = keep(me, c"likedAt", dict()) }
+    let now = mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.now())
+    for i in 0..count(ids) { if on { let _ = moo(my(me, c"likedAt"), c"setObject:forKey:", now, item(ids, i)) } else { let _ = mo(my(me, c"likedAt"), c"removeObjectForKey:", item(ids, i)) } }
     let one = liked_list(me)
     if !one.ok() { return }
     drop_question(one)
     let rows = copy_list(my(one, c"rows"))
-    let ids = mo(uris, c"componentsSeparatedByString:", k(c","))
     let _ = keep(one, c"rows", if on { with_liked(me, one, rows, ids) } else { without_liked(one, rows, ids) })
+    save_likes_soon(me)
 }
 /// `known_song` for many at once: a copy of each song this app has at hand, by id.
 fn known_songs(me: Obj, ids: Obj) -> Obj needs { Rt } {
