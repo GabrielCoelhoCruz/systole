@@ -113,12 +113,17 @@ fn like_all(me: Obj, songs: Obj) needs { Rt } {
         } else { let _ = mo(change_here, c"addObject:", song) }
     }
     if turn_favourites(my(me, c"liked"), change_here, on) > 0 { keep_favourites(me) }
+    if count(change_these) > 0 && my(me, c"refresh").ok() {
+        // The kept list and the hearts turn once for all of them.
+        let uris = mo(change_these, c"componentsJoinedByString:", k(c","))
+        list_liked(me, uris, on)
+        flip_saved(me, uris)
+    }
     // Spotify takes 40 at a time.
     let from: i64 = 0
     while from < count(change_these) {
         let uris = mo(some_of(change_these, from, 40), c"componentsJoinedByString:", k(c","))
         change(me, if on { c"PUT" } else { c"DELETE" }, library_path(uris), nil(), join(k(c"like "), uris))
-        if my(me, c"refresh").ok() { flip_saved(me, uris) }
         from += 40
     }
     say_briefly(me, join(if on { k(c"Liked: ") } else { k(c"No longer liked: ") }, name_of(songs)))
