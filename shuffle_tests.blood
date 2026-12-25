@@ -150,6 +150,25 @@ test "a queue read back from its file keeps its songs when shuffle is turned off
     }
 }
 
+test "a song added to a queue read back from its file doesn't bring the first order back" {
+    provide { Rt } {
+        let folder = own_folder()
+        let me = mix_app(3, true)
+        open_saves(me, folder)
+        save_list(me, c"queue")
+        assert own_queue(me)
+        play_next(me, mix_songs(20, 21))
+        queue_last(me, mix_songs(30, 31))
+        advance(me, false)
+        let before = queued(me)
+        shuffle(me)
+        assert queued(me) == before
+        assert playing_now(me) == 20
+        throw_away(folder)
+        clean_up()
+    }
+}
+
 test "a song picked in the shuffled queue keeps the first order" {
     provide { Rt } {
         let me = mix_app(3, true)
