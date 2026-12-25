@@ -607,7 +607,7 @@ fn shuffle(me: Obj) needs { Rt } {
         let _ = keep(me, c"straight", copy_list(queue))
         mix(me)
     } else {
-        // A queue read back from its file has other objects than `straight`, so it stays as it is.
+        // A queue read back from its file has no `straight`, so it stays as it is.
         let where = seat(straight, current(me))
         if where >= 0 {
             keep_n(me, c"index", where)
