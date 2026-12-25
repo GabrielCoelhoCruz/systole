@@ -1,14 +1,14 @@
 /// A song whose server goes silent. The player would wait for close to a minute, and for a song just picked for almost two, and
 /// then skip it. Here a second copy loads over a new connection once the network is back, and goes on at the same place.
-/// The first copy waits on meanwhile, so a song that only comes slowly plays as it always did.
+/// The first copy waits on meanwhile. A server that is only slow gets no second copy: it is asked for two bytes of the song first.
 namespace systole
 
 /// What is known about the second copy.
 @derive(Copy, Eq) pub enum Spare { Nobody, Loading, Ready, Broken }
-/// The small question that finds out whether the network is back.
-@derive(Copy, Eq) pub enum Check { Unasked, Asked, Answered }
-/// What to do now for a song that waits for its server. `Look`: ask the small question.
-@derive(Copy, Eq) pub enum Stuck { Wait, Look, Load, Swap }
+/// The small questions before a copy. `Back`: the network is, and `Answered`: the song's server sends songs too.
+@derive(Copy, Eq) pub enum Check { Unasked, Asked, Back, Answered }
+/// What to do now for a song that waits for its server. `Look`: ask whether the network is back. `Taste`: ask for two bytes of the song.
+@derive(Copy, Eq) pub enum Stuck { Wait, Look, Taste, Load, Swap }
 
 /// `silence` is how long nothing of the song came, and `patience` how long that may take, and
 /// `tries` how many second copies there were, the last one asked for `age` seconds ago.
@@ -23,6 +23,7 @@ pub fn stuck_step(silence: f64, patience: f64, spare: Spare, check: Check, tries
     match check {
         .Unasked => .Look
         .Asked => .Wait
+        .Back => .Taste
         .Answered => .Load
     }
 }
@@ -50,8 +51,24 @@ fn stop_looking(me: Obj) needs { Rt } {
     for name in [c"soundCheck", c"wantSound"] { let _ = keep(me, name, nil()) }
 }
 
-/// The small question ended.
-fn sound_checked(me: Obj, code: i64, now: f64) needs { Rt } { if code > 0 && keeps_up(me, now) { tick_stuck(me, now) } }
+/// A small question ended.
+fn sound_checked(me: Obj, code: i64, now: f64) needs { Rt } {
+    let check = my(me, c"soundCheck")
+    if is_taste(check) && code > 0 && code != 429 {
+        keep_n(check, c"came", 1)
+        // The song needs at least two such answers before it plays, so a slow server gets that long.
+        let _ = keep(me, c"songPatience", amount(next_patience(number(my(me, c"songPatience")), now - number(my(check, c"first")))))
+    }
+    if code > 0 && keeps_up(me, now) { tick_stuck(me, now) }
+}
+fn is_taste(check: Obj) -> bool needs { Rt } { check.ok() && has_start(my(check, c"what"), c"taste ") }
+/// A server that sends the whole song instead of two bytes is stopped at once. It answered.
+fn taste_came(me: Obj, task: Obj, now: f64) needs { Rt } {
+    if !is_taste(my(task, c"question")) || gi(my(task, c"bytes"), c"length") <= 2 { return }
+    let counts = it_counts(me, task, 200, now)
+    let _ = m(task, c"cancel")
+    if counts { sound_checked(me, 200, now) }
+}
 /// A song that got going tells how long this server can take.
 fn song_goes(me: Obj, now: f64) needs { Rt } {
     if !my(me, c"stuckSince").ok() { return }
@@ -87,13 +104,24 @@ fn tick_stuck(me: Obj, now: f64) needs { Rt } {
     let check = my(me, c"soundCheck")
     // One that ended without an answer is asked anew, but not at once: with Wi-Fi off each would fail in no time.
     let rests = now - number(my(me, c"lookedAt")) < next_try(my_n(me, c"stuckLooks"))
-    let known = if !check.ok() { Check.Unasked } else if number(my(my(check, c"server"), c"answered")) >= number(my(check, c"first")) { Check.Answered } else if my_n(check, c"over") == 1 && !rests { Check.Unasked } else { Check.Asked }
+    let known = what_is_known(me, check, rests, now)
     let step = stuck_step(now - number(my(me, c"stuckSince")), patience, spare_state(me), known, my_n(me, c"stuckTries"), now - number(my(me, c"spareAt")))
     // It said when it wants to be asked again. A copy that is ready needs nothing from it.
     let rested = now >= number(my(server_at(me, mo(cls(c"NSURL"), c"URLWithString:", my(one, c"from"))), c"restsUntil"))
     if step == Stuck.Look && rested { look_for_sound(me, my(one, c"from"), now) }
+    if step == Stuck.Taste && rested { taste_sound(me, my(one, c"from"), now) }
     if step == Stuck.Load && rested { load_spare(me, my(one, c"from"), now) }
     if step == Stuck.Swap { swap_song(me, now) }
+}
+fn what_is_known(me: Obj, check: Obj, rests: bool, now: f64) -> Check needs { Rt } {
+    if !check.ok() { return .Unasked }
+    let taste = is_taste(check)
+    if taste && my_n(check, c"came") == 1 { return .Answered }
+    // Only the first copy needs the taste. The next one is for a song that this server was quick with.
+    if !taste && number(my(my(check, c"server"), c"answered")) >= number(my(check, c"first")) { return if my_n(me, c"stuckTries") > 0 { .Answered } else { .Back } }
+    // The taste isn't repeated, so without an answer it all starts again.
+    let lost = taste && now - number(my(check, c"first")) >= MOST_PATIENCE
+    if lost || my_n(check, c"over") == 1 && !rests { .Unasked } else { .Asked }
 }
 /// Asks what the song's server knows about it, in a new session unless it answered something a moment ago.
 fn look_for_sound(me: Obj, address: Obj, now: f64) needs { Rt } {
@@ -110,6 +138,14 @@ fn look_for_sound(me: Obj, address: Obj, now: f64) needs { Rt } {
     let q = keep(me, c"soundCheck", ask_net(me, r, keep(me, c"wantSound", join(k(c"sound "), number_word(n))), now))
     // The song has waited for this server since then, so the next try comes soon. A connection that answered gets its time.
     if fresh { let _ = keep(q, c"heard", my(me, c"stuckSince")) }
+}
+/// Asks for the start of the song over the connection that just answered. It doesn't count as a play.
+fn taste_sound(me: Obj, address: Obj, now: f64) needs { Rt } {
+    stop_looking(me)
+    let r = mo(cls(c"NSMutableURLRequest"), c"requestWithURL:", mo(cls(c"NSURL"), c"URLWithString:", join(address, k(c"&skip_play_count=true"))))
+    let _ = mi(r, c"setCachePolicy:", 1)
+    let _ = moo(r, c"setValue:forHTTPHeaderField:", k(c"bytes=0-1"), k(c"Range"))
+    let _ = keep(me, c"soundCheck", ask_net(me, r, join(k(c"taste "), number_word(my_n(me, c"stuckLooks"))), now))
 }
 fn load_spare(me: Obj, address: Obj, now: f64) needs { Rt } {
     drop_spare(me)

@@ -8,6 +8,7 @@ test "a second copy loads only once the network answered, and plays only once it
     assert step(3.9, .Nobody, .Unasked, 0, 100.0) == Stuck.Wait
     assert step(4.0, .Nobody, .Unasked, 0, 100.0) == Stuck.Look
     assert step(9.0, .Nobody, .Asked, 0, 100.0) == Stuck.Wait
+    assert step(9.0, .Nobody, .Back, 0, 100.0) == Stuck.Taste
     assert step(9.0, .Nobody, .Answered, 0, 100.0) == Stuck.Load
     assert step(9.5, .Loading, .Unasked, 1, 0.5) == Stuck.Wait
     assert step(9.5, .Ready, .Unasked, 1, 0.5) == Stuck.Swap
@@ -68,6 +69,15 @@ fn pass_stuck(me: Obj, from: f64, to: f64) needs { Rt } {
 }
 /// The small question gets its answer.
 fn network_back(me: Obj, now: f64) needs { Rt } {
+    check_answered(me, now)
+    if my_n(me, c"stuckTries") > 0 { return }
+    // And so does the taste of the song that follows.
+    tick_stuck(me, now)
+    assert is_taste(my(me, c"soundCheck"))
+    check_answered(me, now)
+    keep_n(my(me, c"soundCheck"), c"came", 1)
+}
+fn check_answered(me: Obj, now: f64) needs { Rt } {
     let tasks = my(my(me, c"soundCheck"), c"tasks")
     assert it_counts(me, item(tasks, count(tasks) - 1), 200, now)
 }
@@ -320,6 +330,84 @@ test "a server that asks for a pause is left alone until it is over, for a stuck
         assert my_n(me, c"stuckTries") == 0
         pass_stuck(me, 50.0, 50.0)
         assert my_n(me, c"stuckTries") == 1
+        close_app(me)
+    }
+}
+
+test "a server that answers but takes long for a song gets no second copy and no word about it" {
+    provide { Rt } {
+        let me = stuck_app(42.0)
+        pass_stuck(me, 0.0, 4.0)
+        // The network is there at once, and the song takes six seconds.
+        check_answered(me, 4.1)
+        pass_stuck(me, 4.5, 10.0)
+        assert my_n(me, c"stuckTries") == 0
+        assert !same(m(my(me, c"status"), c"stringValue"), trying_words())
+        // Two bytes were asked for, once, and come after those six seconds. The song needs as long again.
+        let taste = my(me, c"soundCheck")
+        assert my_n(taste, c"copies") == 1
+        assert same(mo(my(taste, c"request"), c"valueForHTTPHeaderField:", k(c"Range")), k(c"bytes=0-1"))
+        assert it_counts(me, item(my(taste, c"tasks"), 0), 206, 10.5)
+        sound_checked(me, 206, 10.5)
+        pass_stuck(me, 10.5, 11.5)
+        assert my_n(me, c"stuckTries") == 0
+        // Its connection was dead as well.
+        pass_stuck(me, 12.0, 12.0)
+        assert my_n(me, c"stuckTries") == 1
+        close_app(me)
+    }
+}
+
+test "a quick taste of the song brings the second copy at once, also when the server sends the whole song" {
+    provide { Rt } {
+        for whole in [false, true] {
+            let me = stuck_app(42.0)
+            pass_stuck(me, 0.0, 4.0)
+            check_answered(me, 4.1)
+            sound_checked(me, 200, 4.1)
+            assert my_n(me, c"stuckTries") == 0
+            let task = item(my(my(me, c"soundCheck"), c"tasks"), 0)
+            if whole {
+                let _ = mi(my(task, c"bytes"), c"setLength:", 16384)
+                taste_came(me, task, 4.2)
+                assert !it_counts(me, task, 0, 4.3)
+            } else {
+                let _ = mi(my(task, c"bytes"), c"setLength:", 2)
+                taste_came(me, task, 4.2)
+                assert my_n(me, c"stuckTries") == 0
+                assert it_counts(me, task, 206, 4.2)
+                sound_checked(me, 206, 4.2)
+            }
+            assert my_n(me, c"stuckTries") == 1
+            assert number(my(me, c"songPatience")) == 4.0
+            close_app(me)
+        }
+    }
+}
+
+test "a taste that never comes, or that the server refuses for now, starts the search again" {
+    provide { Rt } {
+        let me = stuck_app(42.0)
+        pass_stuck(me, 0.0, 4.0)
+        check_answered(me, 4.1)
+        pass_stuck(me, 4.5, 24.0)
+        assert my_n(me, c"stuckLooks") == 1
+        assert my_n(my(me, c"soundCheck"), c"copies") == 1
+        pass_stuck(me, 24.5, 24.5)
+        assert my_n(me, c"stuckLooks") == 2
+        assert !is_taste(my(me, c"soundCheck"))
+        check_answered(me, 24.6)
+        sound_checked(me, 200, 24.6)
+        let taste = my(me, c"soundCheck")
+        assert is_taste(taste)
+        assert it_counts(me, item(my(taste, c"tasks"), 0), 429, 24.7)
+        let _ = keep(my(taste, c"server"), c"restsUntil", amount(40.0))
+        sound_checked(me, 429, 24.7)
+        pass_stuck(me, 25.0, 39.5)
+        assert my_n(me, c"stuckLooks") == 2
+        assert my_n(me, c"stuckTries") == 0
+        pass_stuck(me, 40.0, 40.0)
+        assert my_n(me, c"stuckLooks") == 3
         close_app(me)
     }
 }

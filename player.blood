@@ -128,6 +128,7 @@ fn catalogue_tracks(json: Obj) -> Obj needs { Rt } {
 pub fn on_data(this: Obj, cmd: Sel, session: Obj, task: Obj, data: Obj) needs { Rt } {
     let _ = mo(my(task, c"bytes"), c"appendData:", data)
     heard_some(task, Rt.media_time())
+    taste_came(this, task, Rt.media_time())
 }
 
 @c_fn("systole_done")
@@ -140,7 +141,7 @@ pub fn on_done(this: Obj, cmd: Sel, session: Obj, task: Obj, problem: Obj) needs
     // Half an answer is no answer.
     let code = if !problem.ok() && is_a(answer, c"NSHTTPURLResponse") { gi(answer, c"statusCode") } else { 0 }
     if !it_counts(this, task, code, Rt.media_time()) || same(what, k(c"check")) { return }
-    if has_start(what, c"sound ") {
+    if has_start(what, c"sound ") || has_start(what, c"taste ") {
         sound_checked(this, code, Rt.media_time())
         return
     }
