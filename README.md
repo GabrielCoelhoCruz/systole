@@ -35,7 +35,7 @@ shows, for the app and every process it started.
   sound. Launch is the middle of seven runs, taken in turns. Spotify had an animated song video on screen, which is
   part of its CPU.
 - **Drawing the screen** is work macOS does for every app, in a process of its own called WindowServer. While a song plays
-  the record turns, and with the window in sight that took 10% of one processor core on a 240 Hz screen on 24 December.
+  the record turns, and with the window in sight that took 10% of one processor core on a 240 Hz screen on 24 December, in the demo.
   Until the record was held to 30 pictures a second it took 45%. With the record still, the whole screen took about 2%.
   Spotify makes WindowServer work too, but it wasn't on this Mac any more to measure.
 - **Since then** launch shows no measurable difference. Systole's app now does a third of the work while a song plays, and
