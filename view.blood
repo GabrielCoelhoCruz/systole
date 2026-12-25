@@ -1401,7 +1401,10 @@ fn clip(me: Obj) -> Obj needs { Rt } { m(m(my(me, c"tableLarge"), c"enclosingScr
 fn leave_for_search(me: Obj) needs { Rt } {
     keep_n(me, c"before", my_n(me, c"section"))
     let _ = keep(me, c"beforeOpen", here(me))
-    let _ = keep(me, c"beforeRows", my(me, c"rowsAll"))
+    // Nothing goes on loading these behind a search. Without the rest there is nothing to keep, and they load again.
+    let section = my_n(me, c"section")
+    let cut = (section == 6 || section == 12 || section == 13) && my_n(me, c"loaded") == 0
+    let _ = keep(me, c"beforeRows", if cut { nil() } else { my(me, c"rowsAll") })
     // The value holds x, y, width and height; y is the second number.
     let _ = keep(me, c"beforeSpot", mo(clip(me), c"valueForKey:", k(c"bounds")))
 }
@@ -1417,6 +1420,7 @@ fn return_from_search(me: Obj) needs { Rt } {
         return
     }
     mark_section(me, section)
+    ask_kept(me)
     keep_n(my(me, c"tableLarge"), c"cursor", 0)
     let _ = keep(me, c"rowsAll", rows)
     status(me, k(c""))

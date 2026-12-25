@@ -507,8 +507,15 @@ fn here(me: Obj) -> Obj needs { Rt } {
     put(d, c"section", num(my_n(me, c"section")))
     for name in [c"openList", c"openTitle", c"openArt", c"openShelf", c"openNext"] { let v = my(me, name)
         if v.ok() { let _ = moo(d, c"setObject:forKey:", v, k(name)) } }
+    if my_n(me, c"section") == 4 {
+        // A later search writes over these.
+        put(d, c"words", m(my(me, c"searchLarge"), c"stringValue"))
+        for name in under_search() { put(d, name, my(me, name)) }
+    }
     d
 }
+/// What `leave_for_search` keeps of the page that a search covers.
+fn under_search() -> Vec<std.ffi.CStr> { [c"before", c"beforeOpen", c"beforeRows", c"beforeSpot"] }
 /// Takes up what `here` wrote down; showing it is left to the caller.
 fn go_to(me: Obj, spot: Obj) needs { Rt } {
     for name in [c"openList", c"openTitle", c"openArt", c"openShelf", c"openNext"] { let _ = keep(me, name, mo(spot, c"objectForKey:", k(name))) }
@@ -528,15 +535,17 @@ fn open_row(me: Obj, row: Obj) needs { Rt } {
 }
 fn go_back(me: Obj) needs { Rt } {
     let trail = my(me, c"trail")
-    let last = m(trail, c"lastObject")
+    let last = item(trail, count(trail) - 1)
     if !last.ok() { return }
     let to = gi(at(last, c"section"), c"integerValue")
     go_to(me, last)
     let _ = m(trail, c"removeLastObject")
     if to == 4 {
+        for name in under_search() { let _ = keep(me, name, at(last, name)) }
         mark_section(me, 4)
-        // The words are still in the field; asking again brings the results back.
-        typed(me, m(my(me, c"searchLarge"), c"stringValue"), false)
+        // Asking again brings the results back.
+        write(my(me, c"searchLarge"), at(last, c"words"))
+        typed(me, at(last, c"words"), false)
         return
     }
     show_section(me, to)
