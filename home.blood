@@ -101,7 +101,7 @@ fn forget_home(me: Obj) needs { Rt } {
     let _ = keep(me, c"homeSave", nil())
     let _ = keep(me, c"homeAt", nil())
     let _ = keep(me, c"home", dict())
-    keep_n(me, c"railWhole", 0)
+    forget_rail(me)
     keep_n(me, c"homeRound", my_n(me, c"homeRound") + 1)
     show_home(me)
 }

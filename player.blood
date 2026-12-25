@@ -171,7 +171,7 @@ pub fn on_done(this: Obj, cmd: Sel, session: Obj, task: Obj, problem: Obj) needs
     }
     if lost && miss(this, what, m(m(m(task, c"originalRequest"), c"URL"), c"absoluteString")) { json = nil() }
     if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"rail ")) {
-        rail_page(this, what, json)
+        rail_page(this, what, json, code)
         return
     }
     if same(what, k(c"me")) {

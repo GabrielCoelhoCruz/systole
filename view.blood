@@ -1400,9 +1400,8 @@ fn clip(me: Obj) -> Obj needs { Rt } { m(m(my(me, c"tableLarge"), c"enclosingScr
 fn leave_for_search(me: Obj) needs { Rt } {
     keep_n(me, c"before", my_n(me, c"section"))
     let _ = keep(me, c"beforeOpen", here(me))
-    // Nothing goes on loading these behind a search. Without the rest there is nothing to keep, and they load again.
-    let section = my_n(me, c"section")
-    let cut = (section == 6 || section == 13) && my_n(me, c"loaded") == 0
+    // Nothing goes on loading a podcast behind a search. Without the rest there is nothing to keep, and it loads again.
+    let cut = my_n(me, c"section") == 13 && my_n(me, c"loaded") == 0
     let _ = keep(me, c"beforeRows", if cut { nil() } else { my(me, c"rowsAll") })
     // The value holds x, y, width and height; y is the second number.
     let _ = keep(me, c"beforeSpot", mo(clip(me), c"valueForKey:", k(c"bounds")))
@@ -1426,6 +1425,8 @@ fn return_from_search(me: Obj) needs { Rt } {
     status(me, k(c""))
     // It may have been loading still, and it can have changed since.
     if list_path(me).ok() { list_open(me) }
+    // The sidebar went on without the page.
+    show_lists(me)
     tidy(me)
     let y = part(my(me, c"beforeSpot"), 1)
     let _ = m(my(me, c"tableLarge"), c"layoutSubtreeIfNeeded")
