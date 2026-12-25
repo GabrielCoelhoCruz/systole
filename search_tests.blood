@@ -1,0 +1,171 @@
+/// What a search leaves behind when it is cleared: the page from before it, whole, with its Save button and its way back.
+namespace systole
+
+/// An app that is signed in, with a search field and the large list but no window.
+fn page_app() -> Obj needs { Rt } {
+    let me = list_app()
+    // A cell has the words of a field, and needs no window.
+    let _ = keep(me, c"searchLarge", m(new(c"NSTextFieldCell"), c"autorelease"))
+    let _ = keep(me, c"trail", list())
+    // A search asks the open catalogue too. Here that goes to a port of this Mac where nobody answers.
+    let config = m(cls(c"NSURLSessionConfiguration"), c"ephemeralSessionConfiguration")
+    let nowhere = json_of(c"HTTPSProxy", k(c"127.0.0.1"))
+    put(nowhere, c"HTTPSPort", num(9))
+    put(nowhere, c"HTTPSEnable", num(1))
+    let _ = mo(config, c"setConnectionProxyDictionary:", nowhere)
+    let _ = keep(me, c"net", mo(cls(c"NSURLSession"), c"sessionWithConfiguration:", config))
+    let _ = keep(me, c"strip", m(new(c"NSView"), c"autorelease"))
+    let _ = keep(me, c"tableLarge", m(new(c"NSTableView"), c"autorelease"))
+    me
+}
+/// Types in the large search field; nothing at all clears it.
+fn look_for(me: Obj, text: std.ffi.CStr) needs { Rt } {
+    write(my(me, c"searchLarge"), k(text))
+    typed(me, k(text), false)
+}
+fn is_searching(me: Obj, text: std.ffi.CStr) -> bool needs { Rt } { my_n(me, c"section") == 4 && same(m(my(me, c"searchLarge"), c"stringValue"), k(text)) }
+/// How many questions with this start wait for a token.
+fn questions(me: Obj, start: std.ffi.CStr) -> i64 needs { Rt } {
+    let later = my(me, c"later")
+    let n: i64 = 0
+    for i in 0..count(later) { if Rt.get_bo(at(item(later, i), c"what"), Rt.sel(c"hasPrefix:"), k(start)) { n += 1 } }
+    n
+}
+/// One page of your playlists, from `from`, with more to come or not.
+fn playlists(from: i64, n: i64, more: bool) -> Obj needs { Rt } {
+    let items = list()
+    for i in from..from + n {
+        let one = json_of(c"id", number_word(i))
+        put(one, c"name", number_word(i))
+        let _ = mo(items, c"addObject:", one)
+    }
+    let d = json_of(c"items", items)
+    if more { put(d, c"next", k(c"/me/playlists?offset=50")) }
+    d
+}
+
+test "a list that was still loading when a search began loads whole after it" {
+    provide { Rt } {
+        let me = page_app()
+        show_section(me, 6)
+        spotify_page(me, my(me, c"wantPage"), playlists(0, 50, true), 200)
+        assert count(my(me, c"rowsAll")) == 50
+        look_for(me, c"moon")
+        // The second page comes while the search shows.
+        spotify_page(me, my(me, c"wantPage"), playlists(50, 10, false), 200)
+        let asked = questions(me, c"page ")
+        look_for(me, c"")
+        assert my_n(me, c"section") == 6
+        assert questions(me, c"page ") == asked + 1
+        spotify_page(me, my(me, c"wantPage"), playlists(0, 50, true), 200)
+        spotify_page(me, my(me, c"wantPage"), playlists(50, 10, false), 200)
+        assert count(my(me, c"rowsAll")) == 60
+    }
+}
+
+test "a list that was whole before a search is there at once after it" {
+    provide { Rt } {
+        let me = page_app()
+        show_section(me, 6)
+        spotify_page(me, my(me, c"wantPage"), playlists(0, 10, false), 200)
+        let asked = questions(me, c"page ")
+        look_for(me, c"moon")
+        look_for(me, c"")
+        assert count(my(me, c"rowsAll")) == 10
+        assert questions(me, c"page ") == asked
+    }
+}
+
+test "a page asks for its Save button again after a search" {
+    provide { Rt } {
+        let me = page_app()
+        open_page(me, 8, k(c"album"), k(c"Album"), nil())
+        let _ = mo(my(me, c"rowsAll"), c"addObject:", spotify_tune(1))
+        let asked = questions(me, c"has spotify:album:album")
+        assert asked == 1
+        look_for(me, c"moon")
+        look_for(me, c"")
+        assert my_n(me, c"section") == 8
+        assert questions(me, c"has spotify:album:album") == asked + 1
+    }
+}
+
+test "Back after a second search goes through the first one to the page before it" {
+    provide { Rt } {
+        let me = page_app()
+        let _ = mo(my(me, c"liked"), c"addObject:", tune(1))
+        show_section(me, 2)
+        look_for(me, c"moon")
+        open_page(me, 8, k(c"album"), k(c"Album"), nil())
+        let _ = mo(my(me, c"rowsAll"), c"addObject:", spotify_tune(1))
+        look_for(me, c"sun")
+        look_for(me, c"")
+        assert my_n(me, c"section") == 8
+        go_back(me)
+        assert is_searching(me, c"moon")
+        look_for(me, c"")
+        assert my_n(me, c"section") == 2
+        assert count(my(me, c"rowsAll")) == 1
+    }
+}
+
+test "Back from a page that a search found shows the search again" {
+    provide { Rt } {
+        let me = page_app()
+        let _ = mo(my(me, c"liked"), c"addObject:", tune(1))
+        show_section(me, 2)
+        look_for(me, c"moon")
+        open_page(me, 8, k(c"album"), k(c"Album"), nil())
+        go_back(me)
+        assert is_searching(me, c"moon")
+        look_for(me, c"")
+        assert my_n(me, c"section") == 2
+    }
+}
+
+test "Podcasts ask for the shelf of your episodes again after a search" {
+    provide { Rt } {
+        let me = page_app()
+        show_section(me, 12)
+        let _ = mo(my(me, c"rowsAll"), c"addObject:", tune(1))
+        keep_n(me, c"loaded", 1)
+        let asked = questions(me, c"strip ")
+        look_for(me, c"moon")
+        look_for(me, c"")
+        assert questions(me, c"strip ") == asked + 1
+    }
+}
+
+test "songs of a page found by a search never end up in the page from before it" {
+    provide { Rt } {
+        let me = page_app()
+        open_page(me, 13, k(c"one"), k(c"One"), nil())
+        let _ = mo(my(me, c"rowsAll"), c"addObject:", tune(1))
+        keep_n(me, c"loaded", 1)
+        look_for(me, c"moon")
+        open_page(me, 13, k(c"two"), k(c"Two"), nil())
+        let late = my(me, c"wantPage")
+        go_back(me)
+        look_for(me, c"")
+        assert same(my(me, c"openList"), k(c"one"))
+        let had = count(my(me, c"rowsAll"))
+        let episode = json_of(c"uri", k(c"spotify:episode:two"))
+        put(episode, c"id", k(c"two"))
+        put(episode, c"name", k(c"Two"))
+        let items = list()
+        let _ = mo(items, c"addObject:", episode)
+        spotify_page(me, late, json_of(c"items", items), 200)
+        assert count(my(me, c"rowsAll")) == had
+    }
+}
+
+test "the way back holds on to no songs" {
+    provide { Rt } {
+        let me = page_app()
+        let _ = mo(my(me, c"liked"), c"addObject:", tune(1))
+        show_section(me, 2)
+        look_for(me, c"moon")
+        open_page(me, 8, k(c"album"), k(c"Album"), nil())
+        assert !at(item(my(me, c"trail"), 0), c"beforeRows").ok()
+    }
+}
