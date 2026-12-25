@@ -195,13 +195,10 @@ pub fn on_ready(this: Obj, cmd: Sel, note: Obj) needs { Rt } {
     let _ = keep(this, c"asking", m(cls(c"NSMutableSet"), c"set"))
     // Reads covers inside files, as work you wait for.
     let _ = mi(keep(this, c"reader", m(new(c"NSOperationQueue"), c"autorelease")), c"setQualityOfService:", 25)
-    let _ = keep(this, c"queue", copy_list(saved(c"queue")))
-    let _ = keep(this, c"liked", copy_list(saved(c"liked")))
+    if !is_demo() { open_saves(this, support()) }
+    load_lists(this, defaults())
     learn_liked(this)
-    let _ = keep(this, c"heard", saved(c"heard"))
     let _ = keep(this, c"rowsSmall", my(this, c"queue"))
-    let old = saved(c"index")
-    if old.ok() && gi(old, c"integerValue") < count(my(this, c"queue")) { keep_n(this, c"index", gi(old, c"integerValue")) }
     let mixed = saved(c"shuffle")
     if mixed.ok() { keep_n(this, c"shuffle", gi(mixed, c"integerValue")) }
     let again = saved(c"repeat")
@@ -239,9 +236,12 @@ pub fn on_ready(this: Obj, cmd: Sel, note: Obj) needs { Rt } {
     show_track(this)
 }
 
-/// Soloist must not outlive the app that started it.
+/// What was changed last is written, and Soloist must not outlive the app that started it.
 @c_fn("systole_bye")
-pub fn on_bye(this: Obj, cmd: Sel, note: Obj) needs { Rt } { stop_soloist(this) }
+pub fn on_bye(this: Obj, cmd: Sel, note: Obj) needs { Rt } {
+    finish_saves(this)
+    stop_soloist(this)
+}
 
 @c_fn("systole_reopen")
 pub fn on_reopen(this: Obj, cmd: Sel, app: Obj, visible: bool) -> bool needs { Rt } {

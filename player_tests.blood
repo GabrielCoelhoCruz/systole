@@ -201,7 +201,7 @@ fn songs_of(n: i64) -> Obj needs { Rt } {
     out
 }
 /// The tests' own settings, so nothing they save stays behind.
-fn clean_up() needs { Rt } { for name in [c"queue", c"index", c"shuffle", c"repeat"] { let _ = mo(defaults(), c"removeObjectForKey:", k(name)) } }
+fn clean_up() needs { Rt } { for name in [c"shuffle", c"repeat"] { let _ = mo(defaults(), c"removeObjectForKey:", k(name)) } }
 /// Lets the system work until the song in the player is ready, five seconds at most.
 fn settle_down(me: Obj) needs { Rt } {
     let until = Rt.now() + 5.0

@@ -1,0 +1,319 @@
+/// The long lists in their files: moving there from the settings, the newest save winning, and nothing lost at quit.
+namespace systole
+
+/// A folder that no other test uses.
+fn own_folder() -> Obj needs { Rt } {
+    let path = a_file(c" saves")
+    let _ = Rt.send_make(files(), Rt.sel(c"createDirectoryAtPath:withIntermediateDirectories:attributes:error:"), path, true, nil(), nil())
+    path
+}
+fn saving_app(folder: Obj) -> Obj needs { Rt } {
+    let me = m(new(c"NSObject"), c"autorelease")
+    open_saves(me, folder)
+    me
+}
+fn launched(folder: Obj, settings: Obj) -> Obj needs { Rt } {
+    let me = saving_app(folder)
+    load_lists(me, settings)
+    me
+}
+fn some_songs(first: i64, n: i64) -> Obj needs { Rt } {
+    let out = list()
+    for i in first..first + n {
+        let song = dict()
+        put(song, c"id", m(num(i), c"stringValue"))
+        put(song, c"spot", num(i))
+        let _ = mo(out, c"addObject:", song)
+    }
+    out
+}
+/// A dictionary answers what this asks of the settings, so the real ones stay out of it.
+fn old_settings() -> Obj needs { Rt } {
+    let old = dict()
+    put(old, c"queue", some_songs(0, 5))
+    put(old, c"index", num(3))
+    put(old, c"liked", some_songs(10, 2))
+    put(old, c"heard", json_of(c"spotify:track:1", mf(cls(c"NSNumber"), c"numberWithDouble:", 700000000.123456)))
+    old
+}
+fn has_old_lists(me: Obj) -> bool needs { Rt } {
+    let old = old_settings()
+    same(my(me, c"queue"), at(old, c"queue")) && my_n(me, c"index") == 3 && same(my(me, c"liked"), at(old, c"liked")) && same(my(me, c"heard"), at(old, c"heard"))
+}
+fn hold(me: Obj, on: bool) needs { Rt } { let _ = mb(my(my(me, c"saver"), c"work"), c"setSuspended:", on) }
+fn waiting_saves(me: Obj) -> i64 needs { Rt } { count(m(my(my(me, c"saver"), c"work"), c"operations")) }
+fn write_text(path: Obj, text: std.ffi.CStr) needs { Rt } { let _ = Rt.send_oi(mi(k(text), c"dataUsingEncoding:", 4), Rt.sel(c"writeToFile:atomically:"), path, 1) }
+
+test "lists from the settings move to their files, and the settings let go of them" {
+    provide { Rt } {
+        let folder = own_folder()
+        let settings = old_settings()
+        put(settings, c"volume", num(1))
+        assert has_old_lists(launched(folder, settings))
+        assert gi(settings, c"count") == 1
+        assert at(settings, c"volume").ok()
+        // The next launch has only the files.
+        assert has_old_lists(launched(folder, dict()))
+        throw_away(folder)
+    }
+}
+
+test "a first launch has empty lists and writes nothing" {
+    provide { Rt } {
+        let folder = own_folder()
+        let me = launched(folder, dict())
+        assert is_a(my(me, c"queue"), c"NSMutableArray") && count(my(me, c"queue")) == 0
+        assert is_a(my(me, c"liked"), c"NSMutableArray") && count(my(me, c"liked")) == 0
+        assert !my(me, c"heard").ok()
+        assert count(moo(files(), c"contentsOfDirectoryAtPath:error:", folder, nil())) == 0
+        throw_away(folder)
+    }
+}
+
+test "a file wins over what the settings still have" {
+    provide { Rt } {
+        let folder = own_folder()
+        let _ = launched(folder, old_settings())
+        let stale = dict()
+        put(stale, c"queue", some_songs(90, 1))
+        put(stale, c"index", num(0))
+        put(stale, c"liked", list())
+        put(stale, c"heard", dict())
+        assert has_old_lists(launched(folder, stale))
+        assert gi(stale, c"count") == 0
+        throw_away(folder)
+    }
+}
+
+test "a broken file gives way to the settings, and is set aside" {
+    provide { Rt } {
+        let folder = own_folder()
+        for text in [c"", c"bplist00 cut sho", c"<plist version=\"1.0\"><array/></plist>", c"<plist version=\"1.0\"><dict><key>queue</key><string>x</string><key>liked</key><dict/><key>heard</key><array/></dict></plist>"] {
+            let me = saving_app(folder)
+            for name in [c"queue", c"liked", c"heard"] { write_text(list_file(me, name), text) }
+            assert has_old_lists(launched(folder, old_settings()))
+            assert same(mo(cls(c"NSData"), c"dataWithContentsOfFile:", join(list_file(me, c"liked"), k(c".broken"))), mi(k(text), c"dataUsingEncoding:", 4))
+            assert has_old_lists(launched(folder, dict()))
+        }
+        // With nothing in the settings either, the app still starts.
+        let me = saving_app(folder)
+        write_text(list_file(me, c"queue"), c"no list")
+        assert count(my(launched(folder, dict()), c"queue")) == 0
+        throw_away(folder)
+    }
+}
+
+test "the settings keep the lists while no file can be written" {
+    provide { Rt } {
+        let settings = old_settings()
+        assert has_old_lists(launched(k(c"/nowhere/at all"), settings))
+        assert same(settings, old_settings())
+    }
+}
+
+test "a place outside the queue, or one that is no number, isn't used" {
+    provide { Rt } {
+        let folder = own_folder()
+        for spot in [num(5), k(c"2")] {
+            let settings = old_settings()
+            put(settings, c"index", spot)
+            let me = launched(folder, settings)
+            assert count(my(me, c"queue")) == 5
+            assert my_n(me, c"index") == 0
+            throw_away(list_file(me, c"queue"))
+        }
+        throw_away(folder)
+    }
+}
+
+test "what changes after a save isn't in it, in the list or in a song" {
+    provide { Rt } {
+        let folder = own_folder()
+        let me = launched(folder, old_settings())
+        hold(me, true)
+        for name in [c"queue", c"liked", c"heard"] { save_list(me, name) }
+        put(item(my(me, c"queue"), 0), c"title", k(c"changed"))
+        let mine = some_songs(0, 5)
+        let _ = keep(me, c"queue", mine)
+        save_list(me, c"queue")
+        put(item(mine, 0), c"id", k(c"changed"))
+        let _ = m(mine, c"removeLastObject")
+        keep_n(me, c"index", 0)
+        let _ = m(my(me, c"liked"), c"removeAllObjects")
+        hold(me, false)
+        finish_saves(me)
+        assert has_old_lists(launched(folder, dict()))
+        throw_away(folder)
+    }
+}
+
+test "of many saves only the newest is written, and each list has its own" {
+    provide { Rt } {
+        let folder = own_folder()
+        let me = saving_app(folder)
+        hold(me, true)
+        let _ = keep(me, c"liked", some_songs(0, 7))
+        save_list(me, c"liked")
+        for n in 1i64..=50 {
+            let _ = keep(me, c"queue", some_songs(n, n))
+            keep_n(me, c"index", n - 1)
+            save_list(me, c"queue")
+        }
+        let work = m(my(my(me, c"saver"), c"work"), c"operations")
+        let left: i64 = 0
+        for i in 0..count(work) { if !gb(item(work, i), c"isCancelled") { left += 1 } }
+        assert left == 2
+        hold(me, false)
+        finish_saves(me)
+        assert waiting_saves(me) == 0
+        let back = launched(folder, dict())
+        assert count(my(back, c"queue")) == 50
+        assert my_n(back, c"index") == 49
+        assert count(my(back, c"liked")) == 7
+        throw_away(folder)
+    }
+}
+
+test "a save never lands after a newer one, also while the first is being written" {
+    provide { Rt } {
+        let folder = own_folder()
+        let me = saving_app(folder)
+        for round in 1i64..=60 {
+            // A long one first, so the short one comes while it is under way.
+            let _ = keep(me, c"queue", some_songs(0, 1500))
+            keep_n(me, c"index", 1499)
+            save_list(me, c"queue")
+            if round % 2 == 0 { let _ = mf(cls(c"NSThread"), c"sleepForTimeInterval:", 0.002) }
+            let _ = keep(me, c"queue", some_songs(0, round))
+            keep_n(me, c"index", round - 1)
+            save_list(me, c"queue")
+            finish_saves(me)
+            let all = read_list(list_file(me, c"queue"), c"queue")
+            assert count(at(all, c"queue")) == round
+            assert number(at(all, c"index")).to_i64() == round - 1
+        }
+        throw_away(folder)
+    }
+}
+
+test "whenever the app stops, the file has a queue and the place that belongs to it" {
+    provide { Rt } {
+        let folder = own_folder()
+        let me = saving_app(folder)
+        let path = list_file(me, c"queue")
+        let seen: i64 = 0
+        for n in 1i64..=300 {
+            let _ = keep(me, c"queue", some_songs(0, n))
+            keep_n(me, c"index", n - 1)
+            save_list(me, c"queue")
+            // Another launch would find just this now.
+            let all = read_list(path, c"queue")
+            if all.ok() {
+                seen += 1
+                assert number(at(all, c"index")).to_i64() == count(at(all, c"queue")) - 1
+            } else { assert !exists(path) }
+        }
+        finish_saves(me)
+        assert seen > 0
+        throw_away(folder)
+    }
+}
+
+test "quitting writes what still waits, and tries again what couldn't be written" {
+    provide { Rt } {
+        let folder = own_folder()
+        let me = launched(folder, old_settings())
+        // Gone, as a full disk or a folder without permission would have it.
+        throw_away(folder)
+        let _ = mi(my(me, c"liked"), c"removeObjectAtIndex:", 0)
+        save_list(me, c"liked")
+        let _ = m(my(my(me, c"saver"), c"work"), c"waitUntilAllOperationsAreFinished")
+        assert my_n(my(me, c"saver"), c"failed") == 1
+        let _ = Rt.send_make(files(), Rt.sel(c"createDirectoryAtPath:withIntermediateDirectories:attributes:error:"), folder, true, nil(), nil())
+        on_bye(me, Rt.sel(c"applicationWillTerminate:"), nil())
+        let back = launched(folder, dict())
+        assert count(my(back, c"liked")) == 1
+        assert count(my(back, c"queue")) == 5
+        assert my(back, c"heard").ok()
+        throw_away(folder)
+    }
+}
+
+test "trying again at quit leaves another app's queue out" {
+    provide { Rt } {
+        let folder = own_folder()
+        let me = launched(folder, old_settings())
+        keep_n(me, c"follow", 1)
+        let _ = keep(me, c"queue", some_songs(90, 1))
+        keep_n(my(me, c"saver"), c"failed", 1)
+        finish_saves(me)
+        assert has_old_lists(launched(folder, dict()))
+        throw_away(folder)
+    }
+}
+
+test "every way to change a list saves it" {
+    provide { Rt } {
+        let folder = own_folder()
+        let me = lined_app()
+        open_saves(me, folder)
+        start(me)
+        finish_saves(me)
+        let path = list_file(me, c"queue")
+        assert same(at(read_list(path, c"queue"), c"queue"), my(me, c"queue"))
+        reorder(me, 2, 0)
+        finish_saves(me)
+        assert same(at(read_list(path, c"queue"), c"queue"), my(me, c"queue"))
+        advance(me, false)
+        finish_saves(me)
+        assert number(at(read_list(path, c"queue"), c"index")).to_i64() == my_n(me, c"index")
+        play_next(me, songs_of(8))
+        finish_saves(me)
+        assert same(at(read_list(path, c"queue"), c"queue"), my(me, c"queue"))
+        queue_last(me, songs_of(9))
+        finish_saves(me)
+        assert same(at(read_list(path, c"queue"), c"queue"), my(me, c"queue"))
+        let _ = keep(me, c"liked", list())
+        like(me, tune(3))
+        finish_saves(me)
+        assert count(at(read_list(list_file(me, c"liked"), c"liked"), c"liked")) == 1
+        empty_player(me)
+        throw_away(folder)
+    }
+}
+
+test "a song that waited for the sign-in plays from the queue it was picked in, not from another app's" {
+    provide { Rt } {
+        let folder = own_folder()
+        let me = lined_app()
+        keep_n(me, c"awaits", 1)
+        open_saves(me, folder)
+        let mine = some_songs(0, 5)
+        for i in 0i64..5 { put(item(mine, i), c"id", join(k(c"spotify:track:"), m(num(i), c"stringValue"))) }
+        let _ = keep(me, c"queue", mine)
+        keep_n(me, c"index", 3)
+        start_or_wait(me)
+        // Soloist signs in and first tells what another device plays.
+        keep_n(me, c"linked", 1)
+        keep_n(me, c"follow", 1)
+        let _ = keep(me, c"queue", some_songs(90, 1))
+        keep_n(me, c"index", 0)
+        tick_early(me)
+        tick_early(me)
+        assert count(my(me, c"queue")) == 5
+        assert my_n(me, c"index") == 3
+        finish_saves(me)
+        assert count(at(read_list(list_file(me, c"queue"), c"queue"), c"queue")) == 5
+        throw_away(folder)
+    }
+}
+
+test "without files of its own, as in the demo, nothing is saved" {
+    provide { Rt } {
+        let me = m(new(c"NSObject"), c"autorelease")
+        load_lists(me, old_settings())
+        assert count(my(me, c"queue")) == 0
+        save_list(me, c"queue")
+        finish_saves(me)
+    }
+}

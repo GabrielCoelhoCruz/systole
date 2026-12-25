@@ -343,7 +343,7 @@ fn spotify_item(me: Obj, entity: Obj) needs { Rt } {
         if same(at(item(my(me, c"queue"), next), c"id"), uri) && my_n(me, c"spQueued") == 1 {
             keep_n(me, c"spQueued", 0)
             keep_n(me, c"index", next)
-            save(c"index", num(next))
+            save_list(me, c"queue")
             show_track(me)
             reload(me)
         } else {

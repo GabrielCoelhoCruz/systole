@@ -16,7 +16,7 @@ fn note_heard(me: Obj) needs { Rt } {
     }
     let _ = moo(all, c"setObject:forKey:", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.now()), id)
     let _ = keep(me, c"heard", all)
-    save(c"heard", all)
+    save_list(me, c"heard")
 }
 /// Heard in the last two weeks.
 fn heard_lately(me: Obj, track: Obj) -> bool needs { Rt } {
