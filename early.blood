@@ -1,0 +1,41 @@
+/// A Spotify song picked after launch, before Soloist has signed in for the first time.
+namespace systole
+
+fn early_words() -> Obj needs { Rt } { k(c"Spotify's player is starting. Your song starts when it's ready.") }
+/// Starts a song that was picked. Before the first sign-in it waits, for a minute at most: `pickBy` is when that ends.
+/// `awaits` is 1 until then, if Soloist has signed in on this Mac before.
+fn start_or_wait(me: Obj) needs { Rt } {
+    start(me)
+    if my_n(me, c"awaits") == 0 || !is_spotify(current(me)) { return }
+    let _ = keep(me, c"pickBy", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.now() + 60.0))
+    status(me, early_words())
+    refresh(me)
+}
+/// Whatever is asked for next takes the place of the song that waits.
+fn drop_early(me: Obj) needs { Rt } {
+    if my(me, c"pickBy").ok() && same(m(my(me, c"status"), c"stringValue"), early_words()) { status(me, k(c"")) }
+    let _ = keep(me, c"pickBy", nil())
+    keep_n(me, c"pickLooks", 0)
+}
+fn stop_awaiting(me: Obj) needs { Rt } {
+    keep_n(me, c"awaits", 0)
+    drop_early(me)
+}
+/// Twice a second: once Soloist has signed in, starts the song that waits as if it was picked now.
+fn tick_early(me: Obj) needs { Rt } {
+    if !my(me, c"pickBy").ok() { return }
+    // At a sign-in Soloist first tells what other devices play. That has to be over, or it is taken for this song.
+    keep_n(me, c"pickLooks", if my_n(me, c"linked") == 1 { my_n(me, c"pickLooks") + 1 } else { 0 })
+    if my_n(me, c"linked") == 1 {
+        if my_n(me, c"pickLooks") < 2 { return }
+        if my_n(me, c"follow") == 1 {
+            own_options(me)
+            let _ = keep(me, c"queue", copy_list(saved(c"queue")))
+            keep_n(me, c"index", gi(saved(c"index"), c"integerValue"))
+        }
+        start(me)
+    } else if Rt.now() > number(my(me, c"pickBy")) {
+        stop_awaiting(me)
+        note(me, k(c"Open Spotify on this network, play a song and pick Systole as the device."))
+    }
+}

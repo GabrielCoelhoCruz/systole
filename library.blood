@@ -289,6 +289,7 @@ fn drop_list(me: Obj, row: Obj) needs { Rt } {
 
 /// Spotify keeps some playlists' songs from other apps, its own above all. Its player can still play all of them.
 fn play_whole(me: Obj, uri: Obj, mixed: bool) needs { Rt } {
+    drop_early(me)
     if my_n(me, c"linked") == 0 || !my(me, c"wire").ok() {
         status(me, k(c"Spotify's player isn't ready yet. Try again in a moment."))
         return
