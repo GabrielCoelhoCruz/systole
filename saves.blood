@@ -105,6 +105,8 @@ priv fn load_list(me: Obj, name: std.ffi.CStr, settings: Obj) -> Obj needs { Rt 
 }
 priv fn take_queue(me: Obj, line: Obj) needs { Rt } {
     let _ = keep(me, c"queue", copy_list(at(line, c"queue")))
+    // The order from before shuffle isn't in the file, and one from before this doesn't fit these songs.
+    let _ = keep(me, c"straight", nil())
     let spot = at(line, c"index")
     keep_n(me, c"index", if is_a(spot, c"NSNumber") && gi(spot, c"integerValue") < count(my(me, c"queue")) { gi(spot, c"integerValue") } else { 0 })
 }
