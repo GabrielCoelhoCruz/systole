@@ -189,6 +189,7 @@ fn take_home(me: Obj, part: Obj, json: Obj) needs { Rt } {
         let all = number(at(json, c"total")).to_i64()
         if all <= 50 { put(home, c"oldest", spotify_tracks(at(json, c"items"))) } else { ask_home(me, join(k(c"/me/tracks?limit=50&offset="), m(num(all - 50), c"stringValue")), k(c"oldest")) }
     } else if same(part, k(c"oldest")) {
+        check_end(me, json)
         put(home, c"oldest", spotify_tracks(at(json, c"items")))
     } else if same(part, k(c"follows")) {
         put(home, c"follows", each_row(at(at(json, c"artists"), c"items"), c"none", true))

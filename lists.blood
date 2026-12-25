@@ -10,8 +10,8 @@ const LONGEST: i64 = 2000
 const MOST_KEPT: i64 = 6000
 /// How many of the newest likes are read at launch, for the hearts.
 const HEARTS: i64 = 1000
-/// How long the first page is enough to trust the likes in the file. It can't tell when a song further down was
-/// swapped for another, or got another name or cover, so once a week they are read again.
+/// How long the first page is enough to trust the likes in the file. It can't tell when a song further down got another
+/// name or cover, so once a week they are read again.
 const LIKES_LAST: f64 = 604800.0
 /// Goes up when what the file of likes has changes shape.
 const LIKES_FORMAT: i64 = 1
@@ -256,6 +256,32 @@ fn shift(rows: Obj, first: i64, by: i64) needs { Rt } {
     if by == 0 { return }
     for i in first..count(rows) { put(item(rows, i), c"spot", num(spot_of(item(rows, i)) + by)) }
 }
+/// Spotify's likes come newest first, though it doesn't promise that. In another order a new one could be anywhere, and
+/// the first page would tell nothing about the rest.
+fn newest_first(page: Obj) -> bool needs { Rt } {
+    for i in 1..count(page) {
+        let (newer, older) = (at(item(page, i - 1), c"added"), at(item(page, i), c"added"))
+        // Dates like 2026-11-30T14:05:00Z sort as words.
+        if newer.ok() && older.ok() && Rt.get_io(newer, Rt.sel(c"compare:"), older) < 0 { return false }
+    }
+    true
+}
+/// Home asks for the last page of the likes at each launch. When it has other songs than the end of the kept list, though
+/// there are as many, a song was swapped for another where the first page doesn't show it, and the list is read again.
+fn check_end(me: Obj, json: Obj) needs { Rt } {
+    let one = liked_list(me)
+    let total = number(at(json, c"total")).to_i64()
+    let settled = one.ok() && my_n(one, c"unsure") == 0 && !my(one, c"what").ok() && !my(one, c"askAt").ok() && my_n(me, c"changesOut") == 0
+    if !settled || total != my_n(one, c"total") || my_n(one, c"reached") < total || !is_a(at(json, c"offset"), c"NSNumber") { return }
+    let from = number(at(json, c"offset")).to_i64()
+    let rows = my(one, c"rows")
+    let i = count(rows)
+    while i > 0 && spot_of(item(rows, i - 1)) >= from { i -= 1 }
+    if same(ids_of(some_of(rows, i, count(rows) - i)), ids_of(spotify_tracks(at(json, c"items"), from))) { return }
+    distrust(one)
+    keep_n(me, c"heartsWanted", 1)
+    ask_soon(one)
+}
 /// Where the known songs go on after this first page, or -1 when they can't be trusted.
 fn rest_after(one: Obj, page: Obj, total: i64) -> i64 needs { Rt } {
     let rows = my(one, c"rows")
@@ -263,6 +289,7 @@ fn rest_after(one: Obj, page: Obj, total: i64) -> i64 needs { Rt } {
     if n == 0 || count(rows) == 0 || my_n(one, c"unsure") == 1 { return -1 }
     let last = item(page, n - 1)
     if my_n(one, c"section") == 5 {
+        if !newest_first(page) { return -1 }
         let old = place(rows, at(last, c"id"))
         return if old >= 0 && rest_holds(total, spot_of(last), my_n(one, c"total"), spot_of(item(rows, old))) { old + 1 } else { -1 }
     }

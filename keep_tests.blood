@@ -379,6 +379,88 @@ test "after a week the likes are read again in full" {
     }
 }
 
+/// Lets Home's question for the last page of likes be answered with these.
+fn answer_end(me: Obj, ids: Vec<i64>) needs { Rt } {
+    let from = ids.len().to_i64() - 50
+    let json = answer(ids, from)
+    put(json, c"offset", num(from))
+    take_home(me, k(c"oldest"), json)
+}
+
+test "a song swapped for another among the oldest is found at the next launch" {
+    provide { Rt } {
+        let folder = kept_folder(180)
+        // As many as before, and the same first page: only the end tells.
+        let now = up_to(180)
+        now[150] = 900
+        let me = next_launch(folder)
+        let _ = keep(me, c"home", dict())
+        assert serve(me, now, c"") == 1
+        assert has_heart(me, 150)
+        answer_end(me, now)
+        tick_lists(me)
+        assert serve(me, now, c"") == 4
+        assert holds(me, now)
+        quit(me)
+        // Once is enough.
+        let again = next_launch(folder)
+        let _ = keep(again, c"home", dict())
+        assert serve(again, now, c"") == 1
+        answer_end(again, now)
+        assert !my(liked_list(again), c"askAt").ok()
+        assert holds(again, now)
+        throw_away(folder)
+    }
+}
+
+test "the last page says nothing while a change is under way, of another total, or past what was read" {
+    provide { Rt } {
+        let folder = kept_folder(180)
+        let me = next_launch(folder)
+        let _ = keep(me, c"home", dict())
+        let other = up_to(180)
+        other[150] = 900
+        // The first page isn't in yet.
+        answer_end(me, other)
+        assert my_n(liked_list(me), c"unsure") == 0
+        let _ = serve(me, up_to(180), c"")
+        keep_n(me, c"changesOut", 1)
+        answer_end(me, other)
+        keep_n(me, c"changesOut", 0)
+        other.push(901)
+        answer_end(me, other)
+        assert my_n(liked_list(me), c"unsure") == 0
+        throw_away(folder)
+        let long = own_folder()
+        let half = liker(long, c"me")
+        load_saved(half)
+        drop_others(half)
+        let _ = serve(half, up_to(1500), c"")
+        let _ = keep(half, c"home", dict())
+        let swapped = up_to(1500)
+        swapped[1470] = 9000
+        answer_end(half, swapped)
+        assert my_n(liked_list(half), c"unsure") == 0
+        throw_away(long)
+    }
+}
+
+test "a first page that isn't newest first tells nothing about the rest" {
+    provide { Rt } {
+        let folder = kept_folder(120)
+        for good in [true, false] {
+            let me = next_launch(folder)
+            let first = answer(up_to(120), 0)
+            for i in 0..50i64 { put(item(at(first, c"items"), i), c"added_at", k(if i == 20 && !good { c"2020-01-01T00:00:00Z" } else { c"2025-01-01T00:00:00Z" })) }
+            let what = at(item(my(me, c"later"), 0), c"what")
+            let _ = m(my(me, c"later"), c"removeAllObjects")
+            list_page(me, what, first, 200)
+            assert count(my(me, c"later")) == (if good { 0i64 } else { 1i64 })
+        }
+        throw_away(folder)
+    }
+}
+
 test "Home takes its first page of likes from the check of the kept ones" {
     provide { Rt } {
         let me = list_app()
