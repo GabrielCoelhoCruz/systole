@@ -275,6 +275,78 @@ fn set_volume(me: Obj, v: f64) needs { Rt } {
     for i in 0..count(sliders) { let _ = mf(item(sliders, i), c"setDoubleValue:", v) }
 }
 
+fn player_item(address: Obj) -> Obj needs { Rt } {
+    let remote = Rt.get_bo(address, Rt.sel(c"hasPrefix:"), k(c"https:"))
+    let one = mo(cls(c"AVPlayerItem"), c"playerItemWithURL:", if remote { mo(cls(c"NSURL"), c"URLWithString:", address) } else { mo(cls(c"NSURL"), c"fileURLWithPath:", address) })
+    let _ = keep(one, c"from", address)
+    one
+}
+
+/// Gives the player a song: the one that waits when it is that one, or else a new one.
+fn put_on(me: Obj, address: Obj) needs { Rt } {
+    let player = my(me, c"player")
+    let ready = my(me, c"upNext")
+    let early = ready.ok() && same(my(ready, c"from"), address) && !is_broken(ready)
+    let one = if early { ready } else { player_item(address) }
+    // After a song in line the player is there already.
+    if m(player, c"currentItem").raw != one.raw {
+        empty_player(me)
+        let _ = moo(player, c"insertItem:afterItem:", one, nil())
+    }
+    let _ = mi(player, c"setActionAtItemEnd:", 1)
+    let _ = keep(me, c"upNext", nil())
+    let _ = keep(me, c"playing", one)
+    keep_n(me, c"early", if early { 1 } else { 0 })
+}
+fn empty_player(me: Obj) needs { Rt } {
+    let player = my(me, c"player")
+    let _ = mi(player, c"setActionAtItemEnd:", 1)
+    let _ = m(player, c"removeAllItems")
+    for name in [c"upNext", c"playing", c"early"] { let _ = keep(me, name, nil()) }
+}
+
+// ---- The song that comes next waits, loaded, so it starts without a gap. The player holds it only near the end of this one.
+
+/// Whether the song that waits can't be used: its file is gone, or the server didn't answer.
+fn is_broken(one: Obj) -> bool needs { Rt } { gi(one, c"status") == 2 || moo(m(one, c"asset"), c"statusOfValueForKey:error:", k(c"playable"), nil()).raw == 3 }
+/// Where to find the song that this player plays after this one, if there is any.
+fn next_here(me: Obj) -> Obj needs { Rt } {
+    if my_n(me, c"follow") == 1 || is_spotify(current(me)) || !m(my(me, c"player"), c"currentItem").ok() { return nil() }
+    let queue = my(me, c"queue")
+    let next = item(queue, next_index(my_n(me, c"index"), count(queue), Repeat.from_i64(my_n(me, c"repeat")), true))
+    if is_spotify(next) { nil() } else { at(next, c"url") }
+}
+fn line_up(me: Obj, close: bool) needs { Rt } {
+    let player = my(me, c"player")
+    let now = m(player, c"currentItem")
+    let ready = my(me, c"upNext")
+    // The player has just moved on by itself; the word of the end is on its way.
+    if ready.ok() && ready.raw == now.raw { return }
+    let wanted = next_here(me)
+    // The player goes on by itself only with a song in line, so that is also how to tell.
+    let lined = gi(player, c"actionAtItemEnd") == 0
+    let step = line_step(if !ready.ok() { Waits.Nobody } else if !same(my(ready, c"from"), wanted) { Waits.Stale } else if lined { Waits.Lined } else { Waits.Ready }, close && !is_broken(ready))
+    if step == Line.Join {
+        let _ = moo(player, c"insertItem:afterItem:", ready, now)
+        let _ = mi(player, c"setActionAtItemEnd:", 0)
+    }
+    if lined && (step == Line.Part || step == Line.Drop) {
+        let _ = mi(player, c"setActionAtItemEnd:", 1)
+        let _ = mo(player, c"removeItem:", ready)
+    }
+    if step == Line.Drop { let _ = keep(me, c"upNext", nil()) }
+    if wanted.ok() && (step == Line.Load || step == Line.Drop) {
+        let one = keep(me, c"upNext", player_item(wanted))
+        let _ = moo(m(one, c"asset"), c"loadValuesAsynchronouslyForKeys:completionHandler:", mo(k(c"playable,tracks,duration"), c"componentsSeparatedByString:", k(c",")), nil())
+    }
+}
+/// Every change to the queue or to repeat comes here, so the player never moves on to a song that isn't next any more.
+fn recheck_line(me: Obj) needs { Rt } {
+    let player = my(me, c"player")
+    let long = Rt.seconds(Rt.get_time(m(player, c"currentItem"), Rt.sel(c"duration")))
+    line_up(me, near_end(long - Rt.seconds(Rt.get_time(player, Rt.sel(c"currentTime")))))
+}
+
 fn start(me: Obj) needs { Rt } {
     let track = current(me)
     if !track.ok() { return }
@@ -294,12 +366,8 @@ fn start(me: Obj) needs { Rt } {
     }
     if my_n(me, c"spPlaying") == 1 { say(me, c"pause") }
     keep_n(me, c"follow", 0)
-    let address = at(track, c"url")
-    let remote = Rt.get_bo(address, Rt.sel(c"hasPrefix:"), k(c"https:"))
-    let url = if remote { mo(cls(c"NSURL"), c"URLWithString:", address) } else { mo(cls(c"NSURL"), c"fileURLWithPath:", address) }
-    let player = my(me, c"player")
-    let _ = mo(player, c"replaceCurrentItemWithPlayerItem:", mo(cls(c"AVPlayerItem"), c"playerItemWithURL:", url))
-    let _ = m(player, c"play")
+    put_on(me, at(track, c"url"))
+    let _ = m(my(me, c"player"), c"play")
     show_track(me)
     reload(me)
 }
@@ -351,6 +419,7 @@ fn reorder(me: Obj, from: i64, to: i64) needs { Rt } {
     let _ = mi(queue, c"removeObjectAtIndex:", base + from)
     let _ = Rt.send_oi(queue, Rt.sel(c"insertObject:atIndex:"), track, base + landing(from, to))
     save(c"queue", queue)
+    recheck_line(me)
     reload(me)
 }
 
@@ -384,6 +453,7 @@ fn shuffle(me: Obj) needs { Rt } {
         let where = place(my(me, c"queue"), id)
         keep_n(me, c"index", if where < 0 { 0 } else { where })
     }
+    recheck_line(me)
     if my_n(me, c"section") == 3 { show_section(me, 3) } else { reload(me) }
     refresh(me)
 }
@@ -454,12 +524,21 @@ fn play_next(me: Obj, songs: Obj) needs { Rt } {
     let spot = if count(queue) == 0 { 0 } else { my_n(me, c"index") + 1 }
     for i in 0..count(songs) { let _ = Rt.send_oi(queue, Rt.sel(c"insertObject:atIndex:"), started_from(item(songs, i), nil()), spot + i) }
     save(c"queue", queue)
+    recheck_line(me)
     if my_n(me, c"section") == 3 { show_section(me, 3) } else { reload(me) }
     say_briefly(me, join(k(c"Plays next: "), name_of(songs)))
 }
 
 @c_fn("systole_ended")
-pub fn on_ended(this: Obj, cmd: Sel, note: Obj) needs { Rt } { advance(this, true) }
+pub fn on_ended(this: Obj, cmd: Sel, note: Obj) needs { Rt } {
+    // Only the song that plays counts, and only once.
+    let one = my(this, c"playing")
+    if !one.ok() || m(note, c"object").raw != one.raw { return }
+    let player = my(this, c"player")
+    // The word can come just before the player moves on.
+    if gi(player, c"actionAtItemEnd") == 0 && m(player, c"currentItem").raw == one.raw { let _ = m(player, c"advanceToNextItem") }
+    advance(this, true)
+}
 
 /// Media keys and the system's Now Playing panel.
 @c_fn("systole_key")
@@ -503,15 +582,27 @@ pub fn on_tick(this: Obj, cmd: Sel, timer: Obj) needs { Rt } {
     let brief = my_n(this, c"brief")
     if brief == 1 { status(this, my(this, c"nextNote")) } else if brief > 1 { keep_n(this, c"brief", brief - 1) }
     let playing = m(my(this, c"player"), c"currentItem")
+    let early = my_n(this, c"early") == 1
+    if early && (!playing.ok() || gi(playing, c"status") == 2) {
+        // What was loaded ahead can be out of date, so the song gets a fresh start before it counts as one that can't play.
+        empty_player(this)
+        start(this)
+        return
+    }
     if playing.ok() && gi(playing, c"status") == 2 {
         // A song that can't play gives way to the next one, three times at most.
         let skips = my_n(this, c"skips") + 1
         keep_n(this, c"skips", skips)
-        let _ = mo(my(this, c"player"), c"replaceCurrentItemWithPlayerItem:", nil())
+        empty_player(this)
         status(this, k(c"That song can't be played."))
         if skips <= 3 { advance(this, false) }
         return
     }
-    if playing.ok() && gi(playing, c"status") == 1 { keep_n(this, c"skips", 0) }
+    if playing.ok() && gi(playing, c"status") == 1 {
+        keep_n(this, c"skips", 0)
+        keep_n(this, c"early", 0)
+        // A song that broke off has no word of its end, but the player still moves on.
+        if playing.raw == my(this, c"upNext").raw { advance(this, true) } else { recheck_line(this) }
+    }
     refresh(this)
 }

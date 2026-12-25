@@ -293,9 +293,8 @@ fn play_whole(me: Obj, uri: Obj, mixed: bool) needs { Rt } {
         status(me, k(c"Spotify's player isn't ready yet. Try again in a moment."))
         return
     }
-    let player = my(me, c"player")
-    let _ = m(player, c"pause")
-    let _ = mo(player, c"replaceCurrentItemWithPlayerItem:", nil())
+    let _ = m(my(me, c"player"), c"pause")
+    empty_player(me)
     keep_n(me, c"follow", 1)
     keep_n(me, c"spAsked", 0)
     keep_n(me, c"spNear", 0)
@@ -576,6 +575,7 @@ fn queue_last(me: Obj, songs: Obj) needs { Rt } {
     }
     for i in 0..count(songs) { let _ = mo(my(me, c"queue"), c"addObject:", started_from(item(songs, i), nil())) }
     save(c"queue", my(me, c"queue"))
+    recheck_line(me)
     reload(me)
     say_briefly(me, join(k(c"Added to the queue: "), name_of(songs)))
 }

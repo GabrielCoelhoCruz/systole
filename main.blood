@@ -18,6 +18,7 @@ pub fn on_act(this: Obj, cmd: Sel, sender: Obj) needs { Rt } {
             tell(this, if next == 2 { c"set_repeat_context" } else { c"set_repeat_track" }, c"enabled", flag(false))
             tell(this, if next == 2 { c"set_repeat_track" } else { c"set_repeat_context" }, c"enabled", flag(next > 0))
         } else { save(c"repeat", num(next)) }
+        recheck_line(this)
         refresh(this)
     }
     if tag == 6 { like(this, current(this)) }
@@ -184,7 +185,8 @@ fn build_menu(me: Obj) needs { Rt } {
 
 @c_fn("systole_ready")
 pub fn on_ready(this: Obj, cmd: Sel, note: Obj) needs { Rt } {
-    let player = keep(this, c"player", m(new(c"AVPlayer"), c"autorelease"))
+    let player = keep(this, c"player", m(new(c"AVQueuePlayer"), c"autorelease"))
+    let _ = mi(player, c"setActionAtItemEnd:", 1)
     let config = m(cls(c"NSURLSessionConfiguration"), c"defaultSessionConfiguration")
     let _ = keep(this, c"net", Rt.send_ooo(cls(c"NSURLSession"), Rt.sel(c"sessionWithConfiguration:delegate:delegateQueue:"), config, this, m(cls(c"NSOperationQueue"), c"mainQueue")))
     // Lets go of old covers by itself; one that is needed again is fetched again.

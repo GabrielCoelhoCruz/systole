@@ -110,3 +110,24 @@ pub fn side_by_side(spots: Vec<i64>) -> bool {
 /// How often Soloist has stopped in a row, now that it did again `apart` seconds after the last time.
 /// One that stops less than a minute later belongs to the same trouble.
 pub fn stops_in_a_row(before: i64, apart: f64) -> i64 { if apart < 60.0 { before + 1 } else { 1 } }
+
+/// The song that waits to play after this one: there is none, it isn't the next one any more, it is ready, or
+/// it stands in line right behind the one that plays.
+@derive(Copy, Eq) pub enum Waits { Nobody, Stale, Ready, Lined }
+
+/// What to do about it: nothing, get the next one ready if there is one, let go of it, put it in line, or take it out and keep it ready.
+@derive(Copy, Eq) pub enum Line { Leave, Load, Drop, Join, Part }
+
+/// `close` is whether the next song should stand in line by now.
+pub fn line_step(who: Waits, close: bool) -> Line {
+    match who {
+        .Nobody => .Load
+        .Stale => .Drop
+        .Ready => if close { .Join } else { .Leave }
+        .Lined => if close { .Leave } else { .Part }
+    }
+}
+
+/// Whether the next song should stand behind this one, with this many seconds left. The player then gets it ready to
+/// follow, which makes going on after a pause slower, so not earlier than a slow server needs.
+pub fn near_end(left: f64) -> bool { left < 4.0 }

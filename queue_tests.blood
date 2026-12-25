@@ -139,3 +139,25 @@ test "a question is only asked again when nobody could answer it" {
     // Too many questions has a wait of its own.
     assert !unanswered(429)
 }
+
+test "the next song loads early but only stands behind this one near the end" {
+    assert line_step(Waits.Nobody, false) == Line.Load
+    assert line_step(Waits.Ready, false) == Line.Leave
+    assert line_step(Waits.Ready, true) == Line.Join
+    assert line_step(Waits.Lined, true) == Line.Leave
+}
+
+test "a song that waits but is no longer next goes" {
+    for close in [false, true] { assert line_step(Waits.Stale, close) == Line.Drop }
+}
+
+test "a seek away from the end takes the next song out of the line but keeps it" {
+    assert line_step(Waits.Lined, false) == Line.Part
+}
+
+test "the end is near in the last four seconds" {
+    assert near_end(3.9)
+    assert !near_end(4.0)
+    // A stream can have no known length.
+    assert !near_end(0.0 / 0.0)
+}

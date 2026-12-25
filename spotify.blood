@@ -357,9 +357,8 @@ fn spotify_item(me: Obj, entity: Obj) needs { Rt } {
 }
 
 fn play_spotify(me: Obj, track: Obj) needs { Rt } {
-    let player = my(me, c"player")
-    let _ = m(player, c"pause")
-    let _ = mo(player, c"replaceCurrentItemWithPlayerItem:", nil())
+    let _ = m(my(me, c"player"), c"pause")
+    empty_player(me)
     if my_n(me, c"linked") == 0 || !my(me, c"wire").ok() {
         // While Soloist restarts, a song that waits in `goOnAt` starts by itself.
         status(me, if my(me, c"soloist").ok() && my(me, c"goOnAt").ok() { k(c"Spotify's player is restarting. Your song starts when it's back.") } else if saved(c"soloistKey").ok() { k(c"Open Spotify on this network, play a song and pick Systole as the device.") } else { k(c"Choose Connect Spotify to play this song.") })

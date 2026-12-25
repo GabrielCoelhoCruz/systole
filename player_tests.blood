@@ -1,0 +1,185 @@
+/// The song that waits to play next: which one it is, and that a changed queue never leaves a wrong one in the player.
+namespace systole
+
+/// Short sounds that every Mac has.
+fn sounds() -> Obj needs { Rt } { mo(k(c"Basso,Blow,Bottle,Frog,Funk"), c"componentsSeparatedByString:", k(c",")) }
+fn sound_at(n: i64) -> Obj needs { Rt } { join(join(k(c"/System/Library/Sounds/"), item(sounds(), n)), k(c".aiff")) }
+fn tune(n: i64) -> Obj needs { Rt } {
+    let t = dict()
+    put(t, c"id", join(k(c"tune "), number_word(n)))
+    put(t, c"url", sound_at(n))
+    t
+}
+fn spotify_tune(n: i64) -> Obj needs { Rt } {
+    let t = dict()
+    put(t, c"id", song_uri(n))
+    put(t, c"url", song_uri(n))
+    t
+}
+/// An app that plays song 0 of five on this Mac.
+fn line_app() -> Obj needs { Rt } {
+    let me = list_app()
+    for i in 0..5i64 { let _ = mo(my(me, c"queue"), c"addObject:", tune(i)) }
+    let _ = keep(me, c"player", m(new(c"AVQueuePlayer"), c"autorelease"))
+    put_on(me, at(current(me), c"url"))
+    me
+}
+/// The next song's number as the player has it: behind the one that plays, or -1.
+fn behind(me: Obj) -> i64 needs { Rt } {
+    let one = item(m(my(me, c"player"), c"items"), 1)
+    if one.ok() { number_at(my(one, c"from")) } else { -1 }
+}
+fn number_at(address: Obj) -> i64 needs { Rt } {
+    for i in 0..5i64 { if same(address, sound_at(i)) { return i } }
+    -1
+}
+/// The number of the song that waits, in line or not, or -1.
+fn next_up(me: Obj) -> i64 needs { Rt } { if my(me, c"upNext").ok() { number_at(my(my(me, c"upNext"), c"from")) } else { -1 } }
+
+test "the next song waits first and joins the line near the end" {
+    provide { Rt } {
+        let me = line_app()
+        line_up(me, false)
+        assert next_up(me) == 1
+        assert behind(me) == -1
+        line_up(me, true)
+        assert behind(me) == 1
+        // A seek back: out of the line, still ready.
+        let ready = my(me, c"upNext")
+        line_up(me, false)
+        assert behind(me) == -1
+        assert my(me, c"upNext").raw == ready.raw
+        line_up(me, true)
+        assert behind(me) == 1
+    }
+}
+
+test "a queue changed after the next song joined the line puts the right one there" {
+    provide { Rt } {
+        let me = line_app()
+        line_up(me, true)
+        line_up(me, true)
+        assert behind(me) == 1
+        // 3 goes to the front of "Up next".
+        let queue = my(me, c"queue")
+        let moved_one = item(queue, 3)
+        let _ = mi(queue, c"removeObjectAtIndex:", 3)
+        let _ = Rt.send_oi(queue, Rt.sel(c"insertObject:atIndex:"), moved_one, 1)
+        recheck_line(me)
+        assert behind(me) == -1
+        assert next_up(me) == 3
+        line_up(me, true)
+        assert behind(me) == 3
+        // The song that waits is taken out.
+        let _ = mi(queue, c"removeObjectAtIndex:", 1)
+        recheck_line(me)
+        assert behind(me) == -1
+        assert next_up(me) == 1
+        // Nothing follows any more.
+        let _ = m(queue, c"removeAllObjects")
+        let _ = mo(queue, c"addObject:", tune(0))
+        recheck_line(me)
+        assert next_up(me) == -1
+        assert count(m(my(me, c"player"), c"items")) == 1
+    }
+}
+
+test "repeat one waits with the same song, and leaving it brings back the next" {
+    provide { Rt } {
+        let me = line_app()
+        line_up(me, true)
+        line_up(me, true)
+        keep_n(me, c"repeat", 2)
+        recheck_line(me)
+        assert behind(me) == -1
+        assert next_up(me) == 0
+        keep_n(me, c"repeat", 0)
+        recheck_line(me)
+        assert next_up(me) == 1
+        // At the end of the queue only repeat all has a next song.
+        keep_n(me, c"index", 4)
+        recheck_line(me)
+        assert next_up(me) == -1
+        keep_n(me, c"repeat", 1)
+        recheck_line(me)
+        assert next_up(me) == 0
+    }
+}
+
+test "a Spotify song never waits in this player, and nothing waits behind one" {
+    provide { Rt } {
+        let me = line_app()
+        line_up(me, true)
+        line_up(me, true)
+        let queue = my(me, c"queue")
+        let _ = Rt.send_oi(queue, Rt.sel(c"insertObject:atIndex:"), spotify_tune(9), 1)
+        recheck_line(me)
+        assert next_up(me) == -1
+        assert behind(me) == -1
+        // On to the Spotify song: a local one follows it, but Soloist plays now.
+        keep_n(me, c"index", 1)
+        recheck_line(me)
+        assert next_up(me) == -1
+        // Another app's queue has no song of ours to come.
+        keep_n(me, c"index", 2)
+        keep_n(me, c"follow", 1)
+        recheck_line(me)
+        assert next_up(me) == -1
+    }
+}
+
+test "a song that waited is the one that plays, and any other starts anew" {
+    provide { Rt } {
+        let me = line_app()
+        line_up(me, true)
+        let ready = my(me, c"upNext")
+        put_on(me, sound_at(1))
+        assert m(my(me, c"player"), c"currentItem").raw == ready.raw
+        assert my_n(me, c"early") == 1
+        assert !my(me, c"upNext").ok()
+        line_up(me, true)
+        // Previous, or a click elsewhere.
+        put_on(me, sound_at(4))
+        assert number_at(my(m(my(me, c"player"), c"currentItem"), c"from")) == 4
+        assert my_n(me, c"early") == 0
+        assert count(m(my(me, c"player"), c"items")) == 1
+        assert !my(me, c"upNext").ok()
+    }
+}
+
+test "the player only moves on by itself with the next song in line" {
+    provide { Rt } {
+        let me = line_app()
+        let player = my(me, c"player")
+        // 0 moves on, 1 stops at the end of the song.
+        assert gi(player, c"actionAtItemEnd") == 1
+        line_up(me, false)
+        assert gi(player, c"actionAtItemEnd") == 1
+        line_up(me, true)
+        assert gi(player, c"actionAtItemEnd") == 0
+        line_up(me, false)
+        assert gi(player, c"actionAtItemEnd") == 1
+        line_up(me, true)
+        empty_player(me)
+        assert count(m(player, c"items")) == 0
+        assert !my(me, c"upNext").ok()
+        assert gi(player, c"actionAtItemEnd") == 1
+    }
+}
+
+test "a song whose file is gone never joins the line and isn't used when its turn comes" {
+    provide { Rt } {
+        let me = line_app()
+        put(item(my(me, c"queue"), 1), c"url", k(c"/nowhere/gone.m4a"))
+        line_up(me, false)
+        let ready = my(me, c"upNext")
+        let until = Rt.now() + 10.0
+        while !is_broken(ready) && Rt.now() < until { let _ = mf(cls(c"NSThread"), c"sleepForTimeInterval:", 0.01) }
+        assert is_broken(ready)
+        line_up(me, true)
+        assert count(m(my(me, c"player"), c"items")) == 1
+        put_on(me, k(c"/nowhere/gone.m4a"))
+        assert m(my(me, c"player"), c"currentItem").raw != ready.raw
+        assert my_n(me, c"early") == 0
+    }
+}
