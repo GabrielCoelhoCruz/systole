@@ -310,6 +310,8 @@ fn cover(me: Obj, view: Obj, track: Obj) needs { Rt } {
     if others.ok() {
         // A row is drawn many times while its cover is on the way.
         if !Rt.get_bo(others, Rt.sel(c"containsObject:"), view) { let _ = mo(others, c"addObject:", view) }
+        // A card or a header doesn't wait for the turn of a song with the same cover.
+        if my_n(view, c"song") == 0 && is_unasked(others) { ask_cover(me, address) }
         return
     }
     let _ = moo(waiting, c"setObject:forKey:", mo(cls(c"NSMutableArray"), c"arrayWithObject:", view), address)
@@ -318,26 +320,74 @@ fn cover(me: Obj, view: Obj, track: Obj) needs { Rt } {
 
 /// A cover inside a file on this Mac has the file's path for an address.
 fn in_file(address: Obj) -> bool needs { Rt } { Rt.get_bo(address, Rt.sel(c"hasPrefix:"), k(c"/")) }
-fn ask_cover(me: Obj, address: Obj) needs { Rt } { if in_file(address) { read_covers(me) } else { fetch(me, address, join(k(c"art "), address)) } }
+fn ask_cover(me: Obj, address: Obj) needs { Rt } {
+    let views = mo(my(me, c"waiting"), c"objectForKey:", address)
+    if in_file(address) { read_covers(me) } else if is_for_songs(views, address) { ask_song_covers(me) } else {
+        keep_n(views, c"asked", 1)
+        fetch(me, address, join(k(c"art "), address))
+    }
+}
+/// Whether only rows of songs show this cover.
+fn is_for_songs(views: Obj, address: Obj) -> bool needs { Rt } {
+    for i in 0..count(views) { if my_n(item(views, i), c"song") == 0 && same(my(item(views, i), c"shows"), address) { return false } }
+    true
+}
+/// Whether nobody has asked for this cover yet, nor is it put off after a failure.
+fn is_unasked(views: Obj) -> bool needs { Rt } { my_n(views, c"asked") == 0 && !my(views, c"askAt").ok() }
+/// The next cover to read from a file, or to ask Spotify for. Those scrolled past by now are forgotten instead.
+fn next_cover(me: Obj, from_file: bool) -> Obj needs { Rt } {
+    let waiting = my(me, c"waiting")
+    let all = m(waiting, c"allKeys")
+    for i in 0..count(all) {
+        let address = item(all, i)
+        let views = mo(waiting, c"objectForKey:", address)
+        if in_file(address) == from_file && is_unasked(views) {
+            if is_shown(views, address, false) {
+                keep_n(views, c"asked", 1)
+                return address
+            }
+            let _ = mo(waiting, c"removeObjectForKey:", address)
+        }
+    }
+    nil()
+}
+
+/// How many covers of songs are on their way at once, at least. A list never asks for fewer than fit in its window.
+const ROWS_ASKED: i64 = 12
+fn rows_asked(me: Obj) -> i64 needs { Rt } {
+    let page = m(my(me, c"tableLarge"), c"enclosingScrollView")
+    if !page.ok() { return ROWS_ASKED }
+    std.num.max(ROWS_ASKED, (part(mo(page, c"valueForKey:", k(c"frame")), 3) / ROW).to_i64() + 2)
+}
+/// Without turns, the covers in sight would come after those of every song scrolled past.
+fn ask_song_covers(me: Obj) needs { Rt } {
+    let asking = my(me, c"asking")
+    let most = rows_asked(me)
+    while gi(asking, c"count") < most {
+        let address = next_cover(me, false)
+        if !address.ok() { return }
+        // No request, no answer that would end the turn.
+        if mo(cls(c"NSURL"), c"URLWithString:", address).ok() {
+            let _ = mo(asking, c"addObject:", address)
+            fetch(me, address, join(k(c"art "), address))
+        }
+    }
+}
+/// An answer came, whatever it says, so another song has its turn.
+fn end_turn(me: Obj, address: Obj) needs { Rt } {
+    let _ = mo(my(me, c"asking"), c"removeObject:", address)
+    ask_song_covers(me)
+}
 
 /// How many files are read at once. The rest wait their turn, and those scrolled past by then are not read at all.
 const READERS: i64 = 3
 fn read_covers(me: Obj) needs { Rt } {
     // Every row drawn comes by here, so nothing is listed while all are busy.
-    if my_n(me, c"reading") >= READERS { return }
-    let waiting = my(me, c"waiting")
-    let all = m(waiting, c"allKeys")
-    for i in 0..count(all) {
-        if my_n(me, c"reading") >= READERS { return }
-        let path = item(all, i)
-        let views = mo(waiting, c"objectForKey:", path)
-        if in_file(path) && my_n(views, c"asked") == 0 && !my(views, c"askAt").ok() {
-            if is_shown(views, path, false) {
-                keep_n(views, c"asked", 1)
-                keep_n(me, c"reading", my_n(me, c"reading") + 1)
-                let _ = mo(my(me, c"reader"), c"addOperation:", m(Rt.send_oso(m(cls(c"NSInvocationOperation"), c"alloc"), Rt.sel(c"initWithTarget:selector:object:"), me, Rt.sel(c"read:"), path), c"autorelease"))
-            } else { let _ = mo(waiting, c"removeObjectForKey:", path) }
-        }
+    while my_n(me, c"reading") < READERS {
+        let path = next_cover(me, true)
+        if !path.ok() { return }
+        keep_n(me, c"reading", my_n(me, c"reading") + 1)
+        let _ = mo(my(me, c"reader"), c"addOperation:", m(Rt.send_oso(m(cls(c"NSInvocationOperation"), c"alloc"), Rt.sel(c"initWithTarget:selector:object:"), me, Rt.sel(c"read:"), path), c"autorelease"))
     }
 }
 fn picture_in(tag: Obj) -> Obj needs { Rt } { m(mo(m(cls(c"NSImage"), c"alloc"), c"initWithData:", m(tag, c"dataValue")), c"autorelease") }
@@ -422,6 +472,7 @@ pub fn on_cell(this: Obj, cmd: Sel, table: Obj, column: Obj, row: i64) -> Obj ne
         let _ = mo(cell, c"setIdentifier:", k(c"song"))
         let art = keep(cell, c"art", picture(if slim { 24.0 } else { 36.0 }, if slim { 5.0 } else { 6.0 }))
         keep_n(art, c"little", 1)
+        keep_n(art, c"song", if slim { 0 } else { 1 })
         // Shown over the cover: play under the pointer, a sound mark on the song that plays.
         let veil = keep(cell, c"veil", m(new(c"NSImageView"), c"autorelease"))
         paint(veil, mf(ink(), c"colorWithAlphaComponent:", 0.62), if slim { 5.0 } else { 6.0 })
