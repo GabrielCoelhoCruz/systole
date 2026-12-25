@@ -218,6 +218,8 @@ pub fn on_ready(this: Obj, cmd: Sel, note: Obj) needs { Rt } {
     for i in 0..count(volumes) { let _ = mf(item(volumes, i), c"setDoubleValue:", volume) }
 
     let _ = Rt.send_osoo(m(cls(c"NSNotificationCenter"), c"defaultCenter"), Rt.sel(c"addObserver:selector:name:object:"), this, Rt.sel(c"ended:"), k(c"AVPlayerItemDidPlayToEndTimeNotification"), nil())
+    // Any window: the popover has one of its own.
+    let _ = Rt.send_osoo(m(cls(c"NSNotificationCenter"), c"defaultCenter"), Rt.sel(c"addObserver:selector:name:object:"), this, Rt.sel(c"seen:"), k(c"NSWindowDidChangeOcclusionStateNotification"), nil())
     let _ = Rt.send_osoo(m(cls(c"NSNotificationCenter"), c"defaultCenter"), Rt.sel(c"addObserver:selector:name:object:"), this, Rt.sel(c"scrolled:"), k(c"NSViewBoundsDidChangeNotification"), m(my(this, c"homePage"), c"contentView"))
     let _ = Rt.send_timer(cls(c"NSTimer"), Rt.sel(c"scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:"), 0.5, this, Rt.sel(c"tick:"), nil(), true)
     let keys = m(cls(c"MPRemoteCommandCenter"), c"sharedCommandCenter")
@@ -252,7 +254,7 @@ fn delegate() -> Obj needs { Rt } {
     let _ = Rt.method_o(c, Rt.sel(c"applicationDidFinishLaunching:"), Rt.ready_cb(), c"v@:@")
     let _ = Rt.method_o(c, Rt.sel(c"act:"), Rt.act_cb(), c"v@:@")
     let _ = Rt.method_o(c, Rt.sel(c"tick:"), Rt.tick_cb(), c"v@:@")
-    for name in [c"applicationDidBecomeActive:", c"applicationDidResignActive:"] { let _ = Rt.method_o(c, Rt.sel(name), Rt.came_or_went_cb(), c"v@:@") }
+    let _ = Rt.method_o(c, Rt.sel(c"seen:"), Rt.seen_cb(), c"v@:@")
     let _ = Rt.method_o(c, Rt.sel(c"windowDidResize:"), Rt.resized_cb(), c"v@:@")
     let _ = Rt.method_o(c, Rt.sel(c"scrolled:"), Rt.scrolled_cb(), c"v@:@")
     let _ = Rt.method_o(c, Rt.sel(c"scan:"), Rt.scan_cb(), c"v@:@")

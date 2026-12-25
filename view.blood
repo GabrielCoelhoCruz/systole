@@ -271,11 +271,12 @@ fn turning(side: f64) -> Obj needs { Rt } {
     let _ = keep(v, c"disc", disc)
     v
 }
-/// Stops the record where it is, and later lets it go on from there.
-fn spin(me: Obj, on: bool) needs { Rt } {
+/// Stops the record where it is, and later lets it go on from there. One that nobody can see rests too, as macOS works on it all the same.
+fn spin(me: Obj, playing: bool) needs { Rt } {
     let arts = my(me, c"arts")
     for i in 0..count(arts) {
         let disc = my(item(arts, i), c"disc")
+        let on = playing && can_be_seen(item(arts, i))
         if disc.ok() && (Rt.get_f32(disc, Rt.sel(c"speed")) > 0.0) != on {
             let here = Rt.layer_time(disc, Rt.sel(c"convertTime:fromLayer:"), Rt.media_time(), nil())
             if on {
@@ -291,13 +292,11 @@ fn spin(me: Obj, on: bool) needs { Rt } {
         }
     }
 }
-/// The records turn while music plays and Systole is in use. Behind another app they rest, as each turn makes macOS redraw the window.
-fn turn_records(me: Obj) needs { Rt } { spin(me, is_playing(me) && in_use(me)) }
-/// The menu bar player counts as well: it can be open before Systole is the active app.
-fn in_use(me: Obj) -> bool needs { Rt } { gb(m(cls(c"NSApplication"), c"sharedApplication"), c"isActive") || gb(my(me, c"popover"), c"isShown") }
-/// Systole became the active app, or another one did.
-@c_fn("systole_came_or_went")
-pub fn on_came_or_went(this: Obj, cmd: Sel, note: Obj) needs { Rt } { turn_records(this) }
+/// Whether any of a view can be seen. Not when its window is closed, minimised, on another space or wholly behind others.
+fn can_be_seen(view: Obj) -> bool needs { Rt } { gi(m(view, c"window"), c"occlusionState") & 2 != 0 }
+/// A window came into sight or went out of it.
+@c_fn("systole_seen")
+pub fn on_seen(this: Obj, cmd: Sel, note: Obj) needs { Rt } { spin(this, is_playing(this)) }
 
 fn cover(me: Obj, view: Obj, track: Obj) needs { Rt } {
     // Titles show in more places than covers and backdrops do.
@@ -1269,7 +1268,7 @@ fn refresh(me: Obj) needs { Rt } {
         show_in_bar(me)
         announce(me)
     }
-    turn_records(me)
+    spin(me, playing == 1)
     let tier = my(me, c"tier")
     let grade = if !is_spotify(current(me)) { k(c"") } else if same(tier, k(c"lossless")) { k(c"Lossless") } else if same(tier, k(c"very_high")) { k(c"Very high quality") } else if same(tier, k(c"high")) { k(c"High quality") } else { k(c"") }
     // Said when asked: the pointer over the song's name shows it.
