@@ -345,3 +345,40 @@ test "a song from a server isn't asked for until the end is near" {
         assert state == 4 || state == 3
     }
 }
+
+/// Soloist says that a song picked in another Spotify app plays now.
+fn taken_over(me: Obj) needs { Rt } {
+    keep_n(me, c"spPlaying", 1)
+    spotify_item(me, json_of(c"uri", song_uri(42)))
+    assert my_n(me, c"follow") == 1
+}
+fn is_at_rest(me: Obj) needs { Rt } {
+    assert count(m(my(me, c"player"), c"items")) == 0
+    assert !my(me, c"upNext").ok()
+    assert gi(my(me, c"player"), c"actionAtItemEnd") == 1
+}
+
+test "another Spotify app that takes over leaves nothing in line here" {
+    provide { Rt } {
+        let me = lined_app()
+        let first = m(my(me, c"player"), c"currentItem")
+        taken_over(me)
+        is_at_rest(me)
+        // The word of the end can still come after that.
+        on_ended(me, Rt.sel(c"ended:"), word_of_end(first))
+        is_at_rest(me)
+        clean_up()
+    }
+}
+
+test "another Spotify app that takes over just after the player moved on isn't told to skip" {
+    provide { Rt } {
+        let me = lined_app()
+        let _ = m(my(me, c"player"), c"advanceToNextItem")
+        settle_down(me)
+        taken_over(me)
+        assert m(my(me, c"player"), c"currentItem").raw == 0
+        is_at_rest(me)
+        clean_up()
+    }
+}

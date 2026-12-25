@@ -293,9 +293,7 @@ fn play_whole(me: Obj, uri: Obj, mixed: bool) needs { Rt } {
         status(me, k(c"Spotify's player isn't ready yet. Try again in a moment."))
         return
     }
-    let _ = m(my(me, c"player"), c"pause")
-    empty_player(me)
-    keep_n(me, c"follow", 1)
+    follow_spotify(me)
     keep_n(me, c"spAsked", 0)
     keep_n(me, c"spNear", 0)
     keep_n(me, c"spQueued", 0)

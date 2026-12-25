@@ -345,8 +345,7 @@ fn spotify_item(me: Obj, entity: Obj) needs { Rt } {
         }
         return
     }
-    let _ = m(my(me, c"player"), c"pause")
-    keep_n(me, c"follow", 1)
+    follow_spotify(me)
     let queue = list()
     let _ = mo(queue, c"addObject:", entity_track(entity))
     let _ = keep(me, c"queue", queue)
@@ -354,6 +353,13 @@ fn spotify_item(me: Obj, entity: Obj) needs { Rt } {
     show_track(me)
     reload(me)
     say(me, c"get_queue")
+}
+
+/// From here on Spotify's own queue plays. The player here has to be empty: with a song in it, its end would skip Spotify's.
+fn follow_spotify(me: Obj) needs { Rt } {
+    let _ = m(my(me, c"player"), c"pause")
+    empty_player(me)
+    keep_n(me, c"follow", 1)
 }
 
 fn play_spotify(me: Obj, track: Obj) needs { Rt } {
