@@ -1403,7 +1403,7 @@ fn leave_for_search(me: Obj) needs { Rt } {
     let _ = keep(me, c"beforeOpen", here(me))
     // Nothing goes on loading these behind a search. Without the rest there is nothing to keep, and they load again.
     let section = my_n(me, c"section")
-    let cut = (section == 6 || section == 12 || section == 13) && my_n(me, c"loaded") == 0
+    let cut = (section == 6 || section == 13) && my_n(me, c"loaded") == 0
     let _ = keep(me, c"beforeRows", if cut { nil() } else { my(me, c"rowsAll") })
     // The value holds x, y, width and height; y is the second number.
     let _ = keep(me, c"beforeSpot", mo(clip(me), c"valueForKey:", k(c"bounds")))
@@ -1415,7 +1415,8 @@ fn return_from_search(me: Obj) needs { Rt } {
     go_to(me, my(me, c"beforeOpen"))
     // Signed out meanwhile, a Spotify page has only that to say.
     let out = section >= 5 && !my(me, c"refresh").ok()
-    if count(rows) == 0 || section == 9 || section == 10 || section == 14 || out {
+    // These have a shelf as well, which a search empties.
+    if count(rows) == 0 || section == 9 || section == 10 || section == 12 || section == 14 || out {
         show_section(me, section)
         return
     }

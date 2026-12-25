@@ -122,3 +122,50 @@ test "Back from a page that a search found shows the search again" {
         assert my_n(me, c"section") == 2
     }
 }
+
+test "Podcasts ask for the shelf of your episodes again after a search" {
+    provide { Rt } {
+        let me = page_app()
+        show_section(me, 12)
+        let _ = mo(my(me, c"rowsAll"), c"addObject:", tune(1))
+        keep_n(me, c"loaded", 1)
+        let asked = questions(me, c"strip ")
+        look_for(me, c"moon")
+        look_for(me, c"")
+        assert questions(me, c"strip ") == asked + 1
+    }
+}
+
+test "songs of a page found by a search never end up in the page from before it" {
+    provide { Rt } {
+        let me = page_app()
+        open_page(me, 13, k(c"one"), k(c"One"), nil())
+        let _ = mo(my(me, c"rowsAll"), c"addObject:", tune(1))
+        keep_n(me, c"loaded", 1)
+        look_for(me, c"moon")
+        open_page(me, 13, k(c"two"), k(c"Two"), nil())
+        let late = my(me, c"wantPage")
+        go_back(me)
+        look_for(me, c"")
+        assert same(my(me, c"openList"), k(c"one"))
+        let had = count(my(me, c"rowsAll"))
+        let episode = json_of(c"uri", k(c"spotify:episode:two"))
+        put(episode, c"id", k(c"two"))
+        put(episode, c"name", k(c"Two"))
+        let items = list()
+        let _ = mo(items, c"addObject:", episode)
+        spotify_page(me, late, json_of(c"items", items), 200)
+        assert count(my(me, c"rowsAll")) == had
+    }
+}
+
+test "the way back holds on to no songs" {
+    provide { Rt } {
+        let me = page_app()
+        let _ = mo(my(me, c"liked"), c"addObject:", tune(1))
+        show_section(me, 2)
+        look_for(me, c"moon")
+        open_page(me, 8, k(c"album"), k(c"Album"), nil())
+        assert !at(item(my(me, c"trail"), 0), c"beforeRows").ok()
+    }
+}

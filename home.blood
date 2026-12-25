@@ -508,14 +508,12 @@ fn here(me: Obj) -> Obj needs { Rt } {
     for name in [c"openList", c"openTitle", c"openArt", c"openShelf", c"openNext"] { let v = my(me, name)
         if v.ok() { let _ = moo(d, c"setObject:forKey:", v, k(name)) } }
     if my_n(me, c"section") == 4 {
-        // A later search writes over these.
+        // A later search writes over these. The songs aren't kept, as the way back can be long; that page loads again.
         put(d, c"words", m(my(me, c"searchLarge"), c"stringValue"))
-        for name in under_search() { put(d, name, my(me, name)) }
+        for name in [c"before", c"beforeOpen"] { put(d, name, my(me, name)) }
     }
     d
 }
-/// What `leave_for_search` keeps of the page that a search covers.
-fn under_search() -> Vec<std.ffi.CStr> { [c"before", c"beforeOpen", c"beforeRows", c"beforeSpot"] }
 /// Takes up what `here` wrote down; showing it is left to the caller.
 fn go_to(me: Obj, spot: Obj) needs { Rt } {
     for name in [c"openList", c"openTitle", c"openArt", c"openShelf", c"openNext"] { let _ = keep(me, name, mo(spot, c"objectForKey:", k(name))) }
@@ -541,7 +539,7 @@ fn go_back(me: Obj) needs { Rt } {
     go_to(me, last)
     let _ = m(trail, c"removeLastObject")
     if to == 4 {
-        for name in under_search() { let _ = keep(me, name, at(last, name)) }
+        for name in [c"before", c"beforeOpen", c"beforeRows"] { let _ = keep(me, name, at(last, name)) }
         mark_section(me, 4)
         // Asking again brings the results back.
         write(my(me, c"searchLarge"), at(last, c"words"))
