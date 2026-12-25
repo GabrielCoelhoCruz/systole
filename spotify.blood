@@ -283,7 +283,7 @@ fn entity_track(e: Obj) -> Obj needs { Rt } {
 fn soloist_says(me: Obj, json: Obj) needs { Rt } {
     let kind = at(json, c"type")
     if is_old_news(me, json) {
-        set_aside(me, json)
+        put_in_doubt(me, json)
         return
     }
     if same(kind, k(c"auth_state")) {
@@ -444,7 +444,7 @@ fn is_old_news(me: Obj, json: Obj) -> bool needs { Rt } {
     !same(uri, my(me, c"spUri")) && my_n(me, c"spNear") == 0
 }
 /// Remembers the song that didn't count, and whether it played.
-fn set_aside(me: Obj, json: Obj) needs { Rt } {
+fn put_in_doubt(me: Obj, json: Obj) needs { Rt } {
     keep_n(me, c"doubt", 1)
     let uri = at(at(json, c"item"), c"uri")
     if !same(uri, my(me, c"doubted")) {
