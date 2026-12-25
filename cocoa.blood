@@ -6,6 +6,7 @@ namespace systole
 @repr(transparent) @derive(Copy) pub struct Sel { pub raw: u64 }
 @repr(C) @derive(Copy) pub struct Time { pub value: i64, pub scale: i32, pub flags: u32, pub epoch: i64 }
 
+@repr(C) @derive(Copy) pub struct Span { pub start: Time, pub long: Time }
 @repr(C) @derive(Copy) pub struct Rect { pub x: f64, pub y: f64, pub w: f64, pub h: f64 }
 
 pub extern service Rt {
@@ -46,6 +47,7 @@ pub extern service Rt {
     fn send_time(o: Obj, s: Sel, t: Time) -> Obj = "objc_msgSend"
     fn send_seek(o: Obj, s: Sel, t: Time, done: Obj) = "objc_msgSend"
     fn get_time(o: Obj, s: Sel) -> Time = "objc_msgSend"
+    fn get_span(o: Obj, s: Sel) -> Span = "objc_msgSend"
     fn get_i(o: Obj, s: Sel) -> i64 = "objc_msgSend"
     fn get_f(o: Obj, s: Sel) -> f64 = "objc_msgSend"
     fn get_b(o: Obj, s: Sel) -> bool = "objc_msgSend"

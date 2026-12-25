@@ -105,6 +105,7 @@ fn can_repeat(me: Obj, q: Obj, now: f64) -> bool needs { Rt } {
 /// Whether an answer would still be used. The player is a large download, and lyrics come from a small free server.
 fn is_wanted(me: Obj, what: Obj) -> bool needs { Rt } {
     if same(what, k(c"soloist")) || same(what, k(c"check")) || starts(what, c"words ") { return false }
+    if starts(what, c"sound ") { return same(what, my(me, c"wantSound")) }
     if starts(what, c"list ") { return waiting_list(me, what).ok() }
     if starts(what, c"rail ") { return same(what, my(me, c"wantRail")) }
     if starts(what, c"more ") { return same(what, my(me, c"wantMore")) }
@@ -221,7 +222,7 @@ fn heard_from(me: Obj, task: Obj, now: f64) needs { Rt } {
 fn trying_words() -> Obj needs { Rt } { k(c"No answer yet. Still trying…") }
 /// Says so while something you wait for is asked again, and puts back what was there before.
 fn say_trying(me: Obj, now: f64) needs { Rt } {
-    let trying = false
+    let trying = my_n(me, c"stuckLooks") > 0
     let all = my(me, c"flying")
     for i in 0..count(all) {
         let q = item(all, i)
