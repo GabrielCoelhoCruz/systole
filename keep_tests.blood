@@ -258,6 +258,26 @@ test "signing out, or in, leaves no file, and one being written doesn't come bac
     }
 }
 
+test "after signing out nothing of the account is on this Mac, and the next launch starts empty" {
+    provide { Rt } {
+        let folder = kept_folder(120)
+        let me = next_launch(folder)
+        for name in shelf_names() { let _ = shelf(me, name, c"") }
+        let home = keep(me, c"home", dict())
+        put(home, c"tops", rows_with(c"old"))
+        assert write_home(home, home_file(me))
+        save_likes_soon(me)
+        assert exists(likes_path(me)) && exists(home_file(me))
+        signed_out(me)
+        assert !my(me, c"refresh").ok() && !liked_list(me).ok()
+        quit(me)
+        assert count(moo(files(), c"contentsOfDirectoryAtPath:error:", folder, nil())) == 0
+        let next = next_launch(folder)
+        assert hearts(next) == 0 && count(my(liked_list(next), c"rows")) == 0
+        throw_away(folder)
+    }
+}
+
 test "likes of another account go as soon as Spotify says who this is" {
     provide { Rt } {
         let folder = kept_folder(180)

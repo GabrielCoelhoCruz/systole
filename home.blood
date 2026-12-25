@@ -66,7 +66,7 @@ fn kept_names() -> [std.ffi.CStr; 9] { [c"recent", c"tops", c"always", c"oldest"
 const HOME_FORMAT: i64 = 1
 
 /// Home as it was last seen, on this Mac only. A copy with another identity signs in by itself, so it has a file of its own.
-fn home_file() -> Obj needs { Rt } { join(join(support(), k(c"/home")), whose_file()) }
+fn home_file(me: Obj) -> Obj needs { Rt } { list_file(me, c"home") }
 fn write_home(home: Obj, path: Obj) -> bool needs { Rt } {
     let d = json_of(c"format", num(HOME_FORMAT))
     for name in kept_names() { put(d, name, at(home, name)) }
@@ -94,11 +94,11 @@ fn tick_home(me: Obj) needs { Rt } {
     if !my(me, c"homeSave").ok() || number(my(me, c"homeSave")) > Rt.now() { return }
     let _ = keep(me, c"homeSave", nil())
     // When the sign-in couldn't be stored, the next launch may still have the one before it, of someone else.
-    if my_n(me, c"unsaved") == 0 { let _ = write_home(my(me, c"home"), home_file()) }
+    if my_n(me, c"unsaved") == 0 { let _ = write_home(my(me, c"home"), home_file(me)) }
 }
 /// Signed out, or in as someone who may be another: nothing of the old Home stays, on screen or on this Mac.
 fn forget_home(me: Obj) needs { Rt } {
-    let _ = moo(files(), c"removeItemAtPath:error:", home_file(), nil())
+    drop_saved(me, c"home")
     let _ = keep(me, c"homeSave", nil())
     let _ = keep(me, c"homeAt", nil())
     keep_n(me, c"homeLikes", 0)
@@ -124,7 +124,7 @@ fn load_home(me: Obj) needs { Rt } {
     if last.ok() && Rt.now() - number(last) < 600.0 { return }
     let _ = keep(me, c"homeAt", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.now()))
     if !my(me, c"home").ok() {
-        let kept = read_home(home_file())
+        let kept = read_home(home_file(me))
         let _ = keep(me, c"home", if kept.ok() { kept } else { dict() })
     }
     forget_missed(me, c"home ")
