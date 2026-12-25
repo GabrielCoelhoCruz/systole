@@ -379,6 +379,32 @@ test "after a week the likes are read again in full" {
     }
 }
 
+test "a song just liked here keeps its heart when Spotify's list doesn't have it yet, but not for long" {
+    provide { Rt } {
+        let folder = kept_folder(120)
+        let me = next_launch(folder)
+        let _ = serve(me, up_to(120), c"")
+        let _ = mo(my(me, c"queue"), c"addObject:", song(700))
+        like_on_spotify(me, song(700))
+        did(me, join(k(c"did like "), song_uri(700)), nil(), 200)
+        let _ = m(my(me, c"later"), c"removeAllObjects")
+        open_at(me, 5, c"")
+        let _ = serve(me, up_to(120), c"")
+        assert has_heart(me, 700)
+        let now: Vec<i64> = [700]
+        for i in 0..120i64 { now.push(i) }
+        open_at(me, 5, c"")
+        let _ = serve(me, now, c"")
+        assert holds(me, now)
+        // Unliked elsewhere a good while later.
+        let _ = moo(my(me, c"likedAt"), c"setObject:forKey:", num(0), song_uri(700))
+        open_at(me, 5, c"")
+        let _ = serve(me, up_to(120), c"")
+        assert holds(me, up_to(120))
+        throw_away(folder)
+    }
+}
+
 /// Lets Home's question for the last page of likes be answered with these.
 fn answer_end(me: Obj, ids: Vec<i64>) needs { Rt } {
     let from = ids.len().to_i64() - 50

@@ -489,10 +489,12 @@ fn learn_hearts(me: Obj, one: Obj, from: i64) needs { Rt } {
         i -= 1
     }
 }
-/// Songs that were in the likes and aren't any more have no heart.
+/// Songs that were in the likes and aren't any more have no heart. One liked here less than a minute ago keeps it, in case
+/// Spotify's answer doesn't have it yet; the next check finds out.
 fn lose_hearts(me: Obj, old: Obj, now: Obj) needs { Rt } {
     let there = ids_of(now)
-    for i in 0..count(old) { if !has(there, item(old, i)) { let _ = mo(my(me, c"savedIds"), c"removeObjectForKey:", at(item(old, i), c"id")) } }
+    let liked = my(me, c"likedAt")
+    for i in 0..count(old) { if !has(there, item(old, i)) && Rt.now() - number(mo(liked, c"objectForKey:", at(item(old, i), c"id"))) > 60.0 { let _ = mo(my(me, c"savedIds"), c"removeObjectForKey:", at(item(old, i), c"id")) } }
 }
 /// Home needs the same first page at launch, and waited for this one instead of asking too.
 fn share_likes(me: Obj, json: Obj) needs { Rt } {
@@ -525,11 +527,14 @@ fn known_song(me: Obj, uri: Obj) -> Obj needs { Rt } {
 }
 /// `uris`, which commas keep apart, were liked or unliked.
 fn list_liked(me: Obj, uris: Obj, on: bool) needs { Rt } {
+    let ids = mo(uris, c"componentsSeparatedByString:", k(c","))
+    if !my(me, c"likedAt").ok() { let _ = keep(me, c"likedAt", dict()) }
+    let now = mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.now())
+    for i in 0..count(ids) { if on { let _ = moo(my(me, c"likedAt"), c"setObject:forKey:", now, item(ids, i)) } else { let _ = mo(my(me, c"likedAt"), c"removeObjectForKey:", item(ids, i)) } }
     let one = liked_list(me)
     if !one.ok() { return }
     drop_question(one)
     let rows = copy_list(my(one, c"rows"))
-    let ids = mo(uris, c"componentsSeparatedByString:", k(c","))
     let _ = keep(one, c"rows", if on { with_liked(me, one, rows, ids) } else { without_liked(one, rows, ids) })
     save_likes_soon(me)
 }
