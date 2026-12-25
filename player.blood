@@ -208,7 +208,8 @@ pub fn on_done(this: Obj, cmd: Sel, session: Obj, task: Obj, problem: Obj) needs
         return
     }
     if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"strip ")) {
-        if same(mi(what, c"substringFromIndex:", 6), my(this, c"wantPage")) { strip_arrived(this, json) }
+        // Without an answer it is asked again, and the page stays as it is until then.
+        if page_waits(this, what) && !lost { strip_arrived(this, json) }
         return
     }
     if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"more ")) {
@@ -223,10 +224,6 @@ pub fn on_done(this: Obj, cmd: Sel, session: Obj, task: Obj, problem: Obj) needs
         edit_list(this, mi(what, c"substringFromIndex:", 7), json)
         return
     }
-    if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"page ")) {
-        spotify_page(this, what, json, code)
-        return
-    }
     let from_spotify = Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"spot "))
     let question = if from_spotify { mi(what, c"substringFromIndex:", 5) } else { what }
     let small = same(question, my(this, c"wantSmall"))
@@ -235,8 +232,10 @@ pub fn on_done(this: Obj, cmd: Sel, session: Obj, task: Obj, problem: Obj) needs
         let _ = keep(this, if small { c"spotSmall" } else { c"spotLarge" }, spotify_tracks(at(at(json, c"tracks"), c"items")))
         if !small && my_n(this, c"section") == 4 {
             let _ = keep(this, c"spotNote", if how_it_ended(code, json.ok()) == Ended.Answered { nil() } else { excuse(json, code) })
-            turn_page(this, at(json, c"tracks"))
-            strip_arrived(this, json)
+            if !lost {
+                turn_page(this, at(json, c"tracks"))
+                strip_arrived(this, json)
+            }
         }
         show_found(this, small)
         return

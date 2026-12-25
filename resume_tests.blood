@@ -1,0 +1,231 @@
+/// Pages that an outage stopped fill in by themselves: an artist, your podcasts, what you play most, a search and Discover.
+namespace systole
+
+fn starts(what: Obj, with: std.ffi.CStr) -> bool needs { Rt } { Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(with)) }
+/// The question that starts with this and waits for a token, taken out of the line. Nil when there is none.
+fn take_question(me: Obj, start: std.ffi.CStr) -> Obj needs { Rt } {
+    let later = my(me, c"later")
+    for i in 0..count(later) {
+        let one = item(later, i)
+        if starts(at(one, c"what"), start) {
+            let _ = mi(later, c"removeObjectAtIndex:", i)
+            return one
+        }
+    }
+    nil()
+}
+/// As if the time to ask again had come.
+fn ask_again_now(me: Obj) needs { Rt } {
+    let all = my(me, c"lists")
+    for i in 0..count(all) { if my(item(all, i), c"askAt").ok() { let _ = keep(item(all, i), c"askAt", num(0)) } }
+    let _ = keep(me, c"missedAt", num(0))
+    tick_lists(me)
+    tick_missed(me)
+}
+/// Songs `ids[from..from + 10]` as a search finds them, each by `who`.
+fn found(ids: Vec<i64>, from: i64, who: std.ffi.CStr) -> Obj needs { Rt } {
+    let items = list()
+    let total = ids.len().to_i64()
+    for i in from..std.num.min(from + 10, total) {
+        let song = json_of(c"uri", song_uri(ids[i.to_u64()]))
+        put(song, c"name", number_word(ids[i.to_u64()]))
+        let _ = mo(items, c"addObject:", song)
+        put(song, c"artists", mo(cls(c"NSArray"), c"arrayWithObject:", json_of(c"name", k(who))))
+    }
+    let d = json_of(c"items", items)
+    put(d, c"total", num(total))
+    if from + 10 < total { put(d, c"next", k(c"more")) }
+    json_of(c"tracks", d)
+}
+/// Answers the open artist's questions about songs, and gives how many there were.
+fn serve_artist(me: Obj, ids: Vec<i64>, who: std.ffi.CStr, most: i64 = 1000) -> i64 needs { Rt } {
+    let n: i64 = 0
+    while n < most {
+        let one = take_question(me, c"list ")
+        if !one.ok() { return n }
+        let parts = mo(at(one, c"path"), c"componentsSeparatedByString:", k(c"&offset="))
+        list_page(me, at(one, c"what"), found(ids, gi(item(parts, 1), c"integerValue"), who), 200)
+        n += 1
+    }
+    n
+}
+/// `n` podcasts, or artists, from `from`.
+fn things(from: i64, n: i64, total: i64) -> Obj needs { Rt } {
+    let items = list()
+    for i in from..from + n {
+        let one = json_of(c"id", number_word(i))
+        put(one, c"name", number_word(i))
+        let _ = mo(items, c"addObject:", one)
+    }
+    let d = json_of(c"items", items)
+    put(d, c"total", num(total))
+    if from + n < total { put(d, c"next", k(c"more")) }
+    d
+}
+
+test "an artist's songs go on after an outage where they stopped, up to five pages" {
+    provide { Rt } {
+        let me = page_app()
+        open_page(me, 9, k(c"a"), k(c"A"), nil())
+        assert serve_artist(me, up_to(200), c"A", 2) == 2
+        for _ in 0..3 {
+            let lost = take_question(me, c"list ")
+            assert lost.ok()
+            list_page(me, at(lost, c"what"), nil(), 0)
+            assert on_screen(me) == up_to(20)
+            // Not before its time.
+            tick_lists(me)
+            assert questions(me, c"list ") == 0
+            ask_again_now(me)
+        }
+        assert serve_artist(me, up_to(200), c"A") == 3
+        assert on_screen(me) == up_to(50)
+    }
+}
+
+test "an artist opened during an outage comes in with songs and records" {
+    provide { Rt } {
+        let me = page_app()
+        open_page(me, 9, k(c"a"), k(c"A"), nil())
+        list_page(me, at(take_question(me, c"list "), c"what"), nil(), 0)
+        let shelf = take_question(me, c"strip ")
+        assert miss(me, at(shelf, c"what"), at(shelf, c"path"))
+        assert questions(me, c"strip ") == 0
+        ask_again_now(me)
+        assert questions(me, c"strip ") == 1
+        assert same(at(take_question(me, c"strip "), c"path"), at(shelf, c"path"))
+        assert serve_artist(me, up_to(30), c"A") == 3
+        assert on_screen(me) == up_to(30)
+    }
+}
+
+test "only songs led by the artist are on the page, also when a page has none" {
+    provide { Rt } {
+        let me = page_app()
+        open_page(me, 9, k(c"a"), k(c"A"), nil())
+        let first = take_question(me, c"list ")
+        list_page(me, at(first, c"what"), found(up_to(30), 0, c"Somebody else"), 200)
+        assert count(my(me, c"rowsAll")) == 0
+        assert serve_artist(me, up_to(30), c"A") == 2
+        assert count(my(me, c"rowsAll")) == 20
+    }
+}
+
+test "podcasts and the songs you play most come in after an outage" {
+    provide { Rt } {
+        let me = page_app()
+        show_section(me, 12)
+        list_page(me, at(take_question(me, c"list "), c"what"), things(0, 50, 60), 200)
+        assert count(my(me, c"rowsAll")) == 50
+        list_page(me, at(take_question(me, c"list "), c"what"), nil(), 0)
+        ask_again_now(me)
+        list_page(me, at(take_question(me, c"list "), c"what"), things(50, 10, 60), 200)
+        assert on_screen(me) == up_to(60)
+        show_section(me, 14)
+        list_page(me, at(take_question(me, c"list "), c"what"), nil(), 0)
+        assert count(my(me, c"rowsAll")) == 0
+        ask_again_now(me)
+        // One page is all that this page shows, even when Spotify has more.
+        list_page(me, at(take_question(me, c"list "), c"what"), answer(up_to(300), 0), 200)
+        assert on_screen(me) == up_to(50)
+        assert questions(me, c"list ") == 0
+    }
+}
+
+test "podcasts are read whole each time, as nothing tells whether one far down changed" {
+    provide { Rt } {
+        let me = page_app()
+        for _ in 0..2 {
+            show_section(me, 12)
+            list_page(me, at(take_question(me, c"list "), c"what"), things(0, 50, 60), 200)
+            list_page(me, at(take_question(me, c"list "), c"what"), things(50, 10, 60), 200)
+            assert on_screen(me) == up_to(60)
+            show_section(me, 10)
+        }
+    }
+}
+
+test "a page that was left asks no more, and its late shelf stays off the next page" {
+    provide { Rt } {
+        let me = page_app()
+        open_page(me, 9, k(c"a"), k(c"A"), nil())
+        list_page(me, at(take_question(me, c"list "), c"what"), nil(), 0)
+        let shelf = take_question(me, c"strip ")
+        assert miss(me, at(shelf, c"what"), at(shelf, c"path"))
+        open_page(me, 8, k(c"album"), k(c"Album"), nil())
+        let _ = keep(me, c"later", list())
+        ask_again_now(me)
+        assert count(my(me, c"later")) == 0
+        // Also when the answer is lost only now.
+        assert miss(me, at(shelf, c"what"), at(shelf, c"path"))
+        assert gi(my(me, c"missed"), c"count") == 0
+        // A search is a page like the others.
+        show_section(me, 12)
+        assert my(me, c"wantPage").ok()
+        look_for(me, c"moon")
+        assert !my(me, c"wantPage").ok()
+    }
+}
+
+test "both halves of a search are asked again, but only for the last search" {
+    provide { Rt } {
+        let me = page_app()
+        look_for(me, c"moon")
+        let old = my(me, c"wantLarge")
+        let spot = take_question(me, c"spot ")
+        assert miss(me, at(spot, c"what"), at(spot, c"path"))
+        assert miss(me, old, k(c"http://127.0.0.1:9/moon"))
+        assert gi(my(me, c"missed"), c"count") == 2
+        // Until it comes the results aren't whole, and the page says so.
+        assert my(me, c"spotNote").ok()
+        ask_again_now(me)
+        assert same(at(take_question(me, c"spot "), c"path"), at(spot, c"path"))
+        look_for(me, c"sun")
+        assert miss(me, at(spot, c"what"), at(spot, c"path"))
+        assert miss(me, old, k(c"http://127.0.0.1:9/moon"))
+        assert gi(my(me, c"missed"), c"count") == 0
+        assert !my(me, c"spotNote").ok()
+        // Cleared, it waits for nothing.
+        let last = take_question(me, c"spot ")
+        assert same(at(last, c"what"), join(k(c"spot "), my(me, c"wantLarge")))
+        assert miss(me, at(last, c"what"), at(last, c"path"))
+        look_for(me, c"")
+        let _ = keep(me, c"later", list())
+        ask_again_now(me)
+        assert questions(me, c"spot ") == 0
+    }
+}
+
+test "Discover is asked again without a sign-in, until it is left" {
+    provide { Rt } {
+        let me = page_app()
+        let _ = keep(me, c"refresh", nil())
+        show_section(me, 0)
+        let what = my(me, c"wantLarge")
+        assert what.ok()
+        assert miss(me, what, k(c"http://127.0.0.1:9/trending"))
+        assert gi(my(me, c"missed"), c"count") == 1
+        show_section(me, 2)
+        assert miss(me, what, k(c"http://127.0.0.1:9/trending"))
+        ask_again_now(me)
+        assert gi(my(me, c"missed"), c"count") == 0
+    }
+}
+
+test "an open page starts over when the kept lists turn out to be another account's" {
+    provide { Rt } {
+        for section in [9i64, 12i64, 14i64] {
+            let me = page_app()
+            put(my(me, c"home"), c"owner", k(c"someone"))
+            let _ = keep(me, c"openList", k(c"a"))
+            let _ = keep(me, c"openTitle", k(c"A"))
+            show_section(me, section)
+            let _ = keep(me, c"later", list())
+            i_am(me, k(c"me"))
+            assert my_n(me, c"section") == section
+            assert questions(me, c"strip ") == 1
+            // One for the likes, one for this page.
+            assert questions(me, c"list ") == 2
+        }
+    }
+}
