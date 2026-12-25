@@ -11,7 +11,6 @@ fn change(me: Obj, how: std.ffi.CStr, path: Obj, body: Obj, what: Obj) needs { R
     }
     keep_n(me, c"changesMade", my_n(me, c"changesMade") + 1)
     keep_n(me, c"changesOut", my_n(me, c"changesOut") + 1)
-    if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"like ")) { list_liked(me, mi(what, c"substringFromIndex:", 5), same(k(how), k(c"PUT"))) }
     ask_spotify(me, k(how), path, body, join(k(c"did "), what))
 }
 /// Ends a request that never left this Mac. True when it was a change, which has to be taken back on screen.
@@ -100,6 +99,7 @@ fn flip_saved(me: Obj, uris: Obj) needs { Rt } {
 fn like_on_spotify(me: Obj, track: Obj) needs { Rt } {
     let uri = at(track, c"id")
     let on = !mo(my(me, c"savedIds"), c"objectForKey:", uri).ok()
+    if my(me, c"refresh").ok() { list_liked(me, uri, on) }
     change(me, if on { c"PUT" } else { c"DELETE" }, library_path(uri), nil(), join(k(c"like "), uri))
     if my(me, c"refresh").ok() {
         flip_saved(me, uri)
