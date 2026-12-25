@@ -501,3 +501,171 @@ test "an episode that can't be shown doesn't shift a podcast's pages" {
         assert my_n(one, c"from") == 50
     }
 }
+
+/// Any song this app has at hand, by its id, looked for in each list from the start.
+fn known_song(me: Obj, uri: Obj) -> Obj needs { Rt } {
+    for name in [c"rowsLarge", c"rowsAll", c"queue", c"rowsSmall"] {
+        let where = place(my(me, name), uri)
+        if where >= 0 { return started_from(item(my(me, name), where), nil()) }
+    }
+    nil()
+}
+/// `list_grew` as it first was, with each song looked up by itself. Kept to compare with.
+fn grew_one_by_one(me: Obj, id: Obj, uris: Obj) needs { Rt } {
+    let one = kept_list(me, songs_path(id))
+    if !one.ok() { return }
+    let whole = my_n(one, c"reached") >= my_n(one, c"total") && !my(one, c"coming").ok()
+    distrust(one)
+    let all = mo(uris, c"componentsSeparatedByString:", k(c","))
+    let rows = copy_list(my(one, c"rows"))
+    for i in 0..count(all) {
+        let fresh = known_song(me, item(all, i))
+        if !whole || !fresh.ok() || count(rows) >= LONGEST { return }
+        put(fresh, c"spot", num(my_n(one, c"total") + i))
+        let _ = mo(fresh, c"removeObjectForKey:", k(c"added"))
+        let _ = mo(rows, c"addObject:", fresh)
+    }
+    let _ = keep(one, c"rows", rows)
+    if is_open(me, one) {
+        show_list(me, rows)
+        ask_soon(one)
+    }
+}
+/// An app whose playlist "a" has the first `read` of `total` songs, open or not, with 500 to 599 in the queue.
+fn growing_app(read: i64, total: i64, open: bool) -> Obj needs { Rt } {
+    let me = list_app()
+    let one = take_list(me, songs_path(k(c"a")), 7)
+    let _ = mo(my(one, c"rows"), c"addObjectsFromArray:", rows_for(from_to(0, read)))
+    keep_n(one, c"reached", read)
+    keep_n(one, c"total", total)
+    keep_n(me, c"section", if open { 7 } else { 10 })
+    let _ = keep(me, c"openList", k(c"a"))
+    if open { for name in [c"rowsAll", c"rowsLarge"] { let _ = keep(me, name, copy_list(my(one, c"rows"))) } }
+    let queue = keep(me, c"queue", rows_for(from_to(500, 600)))
+    for i in 0..count(queue) { put(item(queue, i), c"added", k(c"long ago")) }
+    me
+}
+fn grown(me: Obj) -> Obj needs { Rt } { kept_list(me, songs_path(k(c"a"))) }
+fn uris_for(picks: Vec<i64>) -> Obj needs { Rt } {
+    let out = list()
+    for n in picks { let _ = mo(out, c"addObject:", song_uri(n)) }
+    mo(out, c"componentsJoinedByString:", k(c","))
+}
+/// All that adding songs to a playlist can change, to compare.
+fn after_growing(me: Obj) -> Obj needs { Rt } {
+    let one = grown(me)
+    let out = list()
+    for name in [c"total", c"reached", c"unsure", c"from"] { let _ = mo(out, c"addObject:", num(my_n(one, name))) }
+    for name in [c"what", c"held", c"coming", c"askAt"] { let _ = mo(out, c"addObject:", flag(my(one, name).ok())) }
+    for part in [my(one, c"rows"), my(me, c"rowsAll"), my(me, c"rowsLarge"), my(me, c"queue"), my(me, c"later")] { let _ = mo(out, c"addObject:", copy_list(part)) }
+    out
+}
+fn same_growth(read: i64, total: i64, open: bool, picks: Vec<i64>) -> bool needs { Rt } {
+    let old = growing_app(read, total, open)
+    let new = growing_app(read, total, open)
+    grew_one_by_one(old, k(c"a"), uris_for(picks))
+    list_grew(new, k(c"a"), uris_for(picks))
+    same(after_growing(old), after_growing(new))
+}
+
+test "songs added to a playlist come last, in order, without their old date and source" {
+    provide { Rt } {
+        for open in [true, false] {
+            let me = growing_app(5, 5, open)
+            list_grew(me, k(c"a"), uris_for([502, 500, 501]))
+            let rows = my(grown(me), c"rows")
+            assert numbers(rows) == [0, 1, 2, 3, 4, 502, 500, 501]
+            for i in 5..8i64 {
+                assert spot_of(item(rows, i)) == i
+                assert !at(item(rows, i), c"added").ok()
+                assert !at(item(rows, i), c"from").ok()
+            }
+            assert my_n(grown(me), c"unsure") == 1
+            assert my(grown(me), c"askAt").ok() == open
+            assert on_screen(me) == if open { numbers(rows) } else { [] }
+            // The songs in the queue stay as they were.
+            let source = item(my(me, c"queue"), 0)
+            assert at(source, c"added").ok() && at(source, c"from").ok() && spot_of(source) == 0
+        }
+    }
+}
+
+test "a song added twice has a place of its own each time" {
+    provide { Rt } {
+        let me = growing_app(5, 5, true)
+        // 3 is in the playlist already.
+        list_grew(me, k(c"a"), uris_for([500, 3, 500, 3]))
+        let rows = my(grown(me), c"rows")
+        assert numbers(rows) == [0, 1, 2, 3, 4, 500, 3, 500, 3]
+        for i in 0..count(rows) {
+            assert spot_of(item(rows, i)) == i
+            for j in 0..i { assert item(rows, i).raw != item(rows, j).raw }
+        }
+    }
+}
+
+test "a playlist grows to the longest a list gets, and not past it" {
+    provide { Rt } {
+        for start in [LONGEST - 3, LONGEST - 2, LONGEST - 1, LONGEST] {
+            let me = growing_app(start, start, true)
+            list_grew(me, k(c"a"), uris_for([500, 501]))
+            // All of them or none.
+            assert count(my(grown(me), c"rows")) == if start + 2 <= LONGEST { start + 2 } else { start }
+            assert count(my(me, c"rowsAll")) == count(my(grown(me), c"rows"))
+            assert my_n(grown(me), c"unsure") == 1
+            assert same_growth(start, start, true, [500, 501])
+        }
+    }
+}
+
+test "a playlist that isn't loaded, or a song this app doesn't have, adds nothing but is checked again" {
+    provide { Rt } {
+        let half = growing_app(50, 80, true)
+        list_grew(half, k(c"a"), uris_for([500]))
+        let loading = growing_app(50, 50, true)
+        let _ = keep(grown(loading), c"coming", list())
+        list_grew(loading, k(c"a"), uris_for([500]))
+        let strange = growing_app(50, 50, true)
+        list_grew(strange, k(c"a"), uris_for([500, 900, 501]))
+        for me in [half, loading, strange] {
+            assert numbers(my(grown(me), c"rows")) == from_to(0, 50)
+            assert on_screen(me) == from_to(0, 50)
+            assert my_n(grown(me), c"unsure") == 1
+        }
+        // One that was never opened stays unknown.
+        list_grew(half, k(c"b"), uris_for([500]))
+        assert count(my(half, c"lists")) == 1
+    }
+}
+
+test "any songs added to a playlist leave what one at a time did" {
+    provide { Rt } {
+        let seed: i64 = 99
+        for round in 0..150i64 {
+            let pool = new(c"NSAutoreleasePool")
+            let picks: Vec<i64> = []
+            seed = next_random(seed)
+            for _ in 0..1 + seed / 256 % 100 {
+                seed = next_random(seed)
+                // Some rounds also have songs that no list has.
+                let n = seed / 256 % (if round % 5 == 0 { 103 } else { 100 })
+                picks.push(if n < 20 { n } else { if n >= 100 { 800 + n } else { 480 + n } })
+            }
+            assert same_growth(30, 30 + (if round % 7 == 0 { 10 } else { 0 }), round % 2 == 0, picks)
+            let _ = m(pool, c"drain")
+        }
+        // Which copy counts when two lists have the song under other names.
+        let old = growing_app(5, 5, true)
+        let new = growing_app(5, 5, true)
+        for me in [old, new] {
+            put(item(my(me, c"queue"), 0), c"title", k(c"from the queue"))
+            let small = keep(me, c"rowsSmall", rows_for([500, 700]))
+            put(item(small, 0), c"title", k(c"from the small list"))
+        }
+        grew_one_by_one(old, k(c"a"), uris_for([500, 700]))
+        list_grew(new, k(c"a"), uris_for([500, 700]))
+        assert same(after_growing(old), after_growing(new))
+        assert same(at(item(my(grown(new), c"rows"), 5), c"title"), k(c"from the queue"))
+        assert count(my(grown(new), c"rows")) == 7
+    }
+}
