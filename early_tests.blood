@@ -1,0 +1,97 @@
+namespace systole
+
+/// An app with a song that waits until `seconds` from now, as `start_or_wait` leaves it.
+fn early_app(seconds: f64) -> Obj needs { Rt } {
+    let me = m(new(c"NSObject"), c"autorelease")
+    let _ = keep(me, c"status", m(new(c"NSTextField"), c"autorelease"))
+    keep_n(me, c"awaits", 1)
+    let _ = keep(me, c"pickBy", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.now() + seconds))
+    status(me, early_words())
+    me
+}
+fn early_status(me: Obj) -> Obj needs { Rt } { m(my(me, c"status"), c"stringValue") }
+
+test "a song that waits is dropped with its message, and other messages stay" {
+    provide { Rt } {
+        let me = early_app(60.0)
+        drop_early(me)
+        assert !my(me, c"pickBy").ok()
+        assert gi(early_status(me), c"length") == 0
+        let other = early_app(60.0)
+        status(other, k(c"Something else."))
+        drop_early(other)
+        assert !my(other, c"pickBy").ok()
+        assert same(early_status(other), k(c"Something else."))
+    }
+}
+
+test "a song waits until its minute is over, then the pairing help shows and later picks don't wait" {
+    provide { Rt } {
+        let me = early_app(1.0)
+        tick_early(me)
+        assert my(me, c"pickBy").ok()
+        let late = early_app(-1.0)
+        // Another page can have cleared the message.
+        status(late, k(c""))
+        tick_early(late)
+        assert !my(late, c"pickBy").ok()
+        assert my_n(late, c"awaits") == 0
+        assert Rt.get_bo(early_status(late), Rt.sel(c"hasPrefix:"), k(c"Open Spotify on this network"))
+    }
+}
+
+test "at the sign-in the song waits for one more look, so Soloist can first tell what other devices play" {
+    provide { Rt } {
+        let me = early_app(60.0)
+        keep_n(me, c"linked", 1)
+        tick_early(me)
+        assert my(me, c"pickBy").ok()
+        assert my_n(me, c"pickLooks") == 1
+    }
+}
+
+test "when Soloist restarts right after the sign-in, the wait for its first words starts over" {
+    provide { Rt } {
+        let me = early_app(60.0)
+        keep_n(me, c"linked", 1)
+        tick_early(me)
+        keep_n(me, c"linked", 0)
+        tick_early(me)
+        keep_n(me, c"linked", 1)
+        tick_early(me)
+        // Still waiting: the second look, which starts the song, is yet to come.
+        assert my(me, c"pickBy").ok()
+        assert my_n(me, c"pickLooks") == 1
+        drop_early(me)
+        assert my_n(me, c"pickLooks") == 0
+    }
+}
+
+test "the button shows Pause as soon as a song waits" {
+    provide { Rt } {
+        let me = line_app()
+        let button = m(new(c"NSButton"), c"autorelease")
+        let _ = keep(me, c"plays", list())
+        let _ = mo(my(me, c"plays"), c"addObject:", button)
+        put(current(me), c"id", k(c"spotify:track:1"))
+        keep_n(me, c"awaits", 1)
+        start_or_wait(me)
+        assert my(me, c"pickBy").ok()
+        assert same(m(button, c"accessibilityLabel"), k(c"Pause"))
+        empty_player(me)
+        clean_up()
+    }
+}
+
+test "the system's play command leaves a song that waits alone, and its pause command drops it" {
+    provide { Rt, KeysRt } {
+        let me = line_app()
+        let _ = keep(me, c"pickBy", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.now() + 60.0))
+        press(me, c"playCommand")
+        assert my(me, c"pickBy").ok()
+        press(me, c"pauseCommand")
+        assert !my(me, c"pickBy").ok()
+        assert !is_playing(me)
+        empty_player(me)
+    }
+}

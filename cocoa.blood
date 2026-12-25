@@ -47,6 +47,7 @@ pub extern service Rt {
     fn send_bytes(o: Obj, s: Sel, b: [u8], enc: u64) -> Obj = "objc_msgSend"
     fn send_c(o: Obj, s: Sel, a: std.ffi.CStr) -> Obj = "objc_msgSend"
     fn send_time(o: Obj, s: Sel, t: Time) -> Obj = "objc_msgSend"
+    fn send_seek(o: Obj, s: Sel, t: Time, done: Obj) = "objc_msgSend"
     fn get_time(o: Obj, s: Sel) -> Time = "objc_msgSend"
     fn get_i(o: Obj, s: Sel) -> i64 = "objc_msgSend"
     fn get_f(o: Obj, s: Sel) -> f64 = "objc_msgSend"
@@ -54,6 +55,7 @@ pub extern service Rt {
     fn get_bo(o: Obj, s: Sel, a: Obj) -> bool = "objc_msgSend"
     fn get_io(o: Obj, s: Sel, a: Obj) -> i64 = "objc_msgSend"
     fn time_make(sec: f64, scale: i32) -> Time = "CMTimeMakeWithSeconds"
+    fn clock_speed(timebase: Obj) -> f64 = "CMTimebaseGetRate"
     fn seconds(t: Time) -> f64 = "CMTimeGetSeconds"
     fn random(below: u32) -> u32 = "arc4random_uniform"
     fn send_area(o: Obj, s: Sel, x: f64, y: f64, w: f64, h: f64, options: u64, owner: Obj, info: Obj) -> Obj = "objc_msgSend"
@@ -129,8 +131,13 @@ pub extern service Rt {
     @c_symbol("systole_scrolled") fn scrolled_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>
     @c_symbol("systole_scan") fn scan_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>
     @c_symbol("systole_scanned") fn scanned_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>
+    @c_symbol("systole_write") fn write_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>
     @c_symbol("systole_read") fn read_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>
     @c_symbol("systole_was_read") fn was_read_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>
+    @c_symbol("systole_clock") fn clock_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>
+    @c_symbol("systole_clocked") fn clocked_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>
+    @c_symbol("systole_seeked") fn seeked_cb() -> std.ffi.CFn<fn(Obj, bool) -> ()>
+    @c_symbol("systole_landed") fn landed_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>
     @c_symbol("systole_ended") fn ended_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>
     @c_symbol("systole_count") fn count_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> i64>
     @c_symbol("systole_key") fn key_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> i64>

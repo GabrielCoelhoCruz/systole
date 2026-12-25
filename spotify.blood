@@ -84,6 +84,7 @@ fn soloist_arrived(me: Obj, bytes: Obj, problem: Obj) needs { Rt } {
 fn use_key(me: Obj) needs { Rt } {
     let key = my(me, c"key")
     if key.ok() {
+        stop_awaiting(me)
         stop_soloist(me)
         let args = words_of(c"setup-api-key --data-dir")
         let _ = mo(args, c"addObject:", soloist_data())
@@ -145,13 +146,28 @@ fn loudness() -> f64 needs { Rt } {
 /// A block with no captured state, laid out as the Objective-C runtime expects one.
 /// The app makes each one once, and never frees them.
 fn make_block(call: u64) -> Obj needs { Rt } {
-    let about = Rt.calloc(1, 16)
-    poke(about + 8, 32, 8)
     let b = Rt.calloc(1, 32)
     poke(b, Rt.dlsym(18446744073709551614, c"_NSConcreteGlobalBlock"), 8)
     poke(b + 8, 268435456, 8)
     poke(b + 16, call, 8)
-    poke(b + 24, about, 8)
+    poke(b + 24, block_about(32).raw, 8)
+    Obj { raw: b }
+}
+/// What a block says about itself: how many bytes it has. Blocks of one kind share it, and it is never freed.
+fn block_about(size: u64) -> Obj needs { Rt } {
+    let about = Rt.calloc(1, 16)
+    poke(about + 8, size, 8)
+    Obj { raw: about }
+}
+/// A block that carries an object, which it doesn't keep alive, at byte 32 and a number at byte 40. It is laid out as one on
+/// the stack, so whoever keeps it copies it, and the caller frees this one. `about` is a `block_about(48)`.
+fn carrying_block(call: u64, about: Obj, o: Obj, n: i64) -> Obj needs { Rt } {
+    let b = Rt.calloc(1, 48)
+    poke(b, Rt.dlsym(18446744073709551614, c"_NSConcreteStackBlock"), 8)
+    poke(b + 16, call, 8)
+    poke(b + 24, about.raw, 8)
+    poke(b + 32, o.raw, 8)
+    poke(b + 40, n.to_u64(), 8)
     Obj { raw: b }
 }
 
@@ -241,8 +257,14 @@ fn entity_track(e: Obj) -> Obj needs { Rt } {
 fn soloist_says(me: Obj, json: Obj) needs { Rt } {
     let kind = at(json, c"type")
     if same(kind, k(c"auth_state")) {
+        if my_n(me, c"linked") == 1 && number(at(json, c"logged_in")) == 0.0 {
+            save(c"soloistPaired", nil())
+            drop_early(me)
+        }
         keep_n(me, c"linked", if number(at(json, c"logged_in")) > 0.0 { 1 } else { 0 })
         if my_n(me, c"linked") == 1 {
+            if !saved(c"soloistPaired").ok() { save(c"soloistPaired", num(1)) }
+            keep_n(me, c"awaits", 0)
             say(me, c"get_state")
             go_on(me)
         }
@@ -336,7 +358,7 @@ fn spotify_item(me: Obj, entity: Obj) needs { Rt } {
         if same(at(item(my(me, c"queue"), next), c"id"), uri) && my_n(me, c"spQueued") == 1 {
             keep_n(me, c"spQueued", 0)
             keep_n(me, c"index", next)
-            save(c"index", num(next))
+            save_list(me, c"queue")
             show_track(me)
             reload(me)
         } else {
@@ -386,6 +408,7 @@ fn play_spotify(me: Obj, track: Obj) needs { Rt } {
 /// Twice a second: finds Soloist's port, brings it back if it stopped, and hands it the next song in time.
 fn tick_spotify(me: Obj) needs { Rt } {
     tick_login(me)
+    tick_early(me)
     let task = my(me, c"soloist")
     if !task.ok() { return }
     if !gb(task, c"isRunning") {
@@ -394,6 +417,7 @@ fn tick_spotify(me: Obj) needs { Rt } {
         keep_n(me, c"spTries", tries)
         let _ = keep(me, c"spStopAt", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.now()))
         if tries <= 3 { start_soloist(me) }
+        if tries > 3 { stop_awaiting(me) }
         if !my(me, c"soloist").ok() { status(me, k(c"Spotify's player keeps stopping. Choose Connect Spotify to try again.")) }
         show_link(me)
         return
@@ -995,6 +1019,7 @@ fn start_spotify(me: Obj) needs { Rt } {
     if text_of(saved(c"spotifyClient")) { let _ = keep(me, c"refresh", stored_token()) }
     // Soloist builds stop working after 90 days, so an old one is replaced early.
     let old = saved(c"soloistAge").ok() && Rt.now() - number(saved(c"soloistAge")) > 5184000.0
+    keep_n(me, c"awaits", if exists(soloist()) && saved(c"soloistPaired").ok() { 1 } else { 0 })
     if exists(soloist()) { start_soloist(me) }
     load_rail(me)
     load_saved(me)

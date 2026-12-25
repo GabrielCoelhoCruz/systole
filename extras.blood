@@ -16,7 +16,7 @@ fn note_heard(me: Obj) needs { Rt } {
     }
     let _ = moo(all, c"setObject:forKey:", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.now()), id)
     let _ = keep(me, c"heard", all)
-    save(c"heard", all)
+    save_list(me, c"heard")
 }
 /// Heard in the last two weeks.
 fn heard_lately(me: Obj, track: Obj) -> bool needs { Rt } {
@@ -228,7 +228,7 @@ fn wake(me: Obj) needs { Rt } {
 }
 fn hush(me: Obj) needs { Rt } {
     let _ = keep(me, c"goOnAt", nil())
-    if is_playing(me) { if is_spotify(current(me)) { say(me, c"pause") } else { let _ = m(my(me, c"player"), c"pause") } }
+    if is_playing(me) { if is_spotify(current(me)) { say(me, c"pause") } else { set_going(me, false) } }
 }
 
 fn tick_sleep(me: Obj) needs { Rt } {
