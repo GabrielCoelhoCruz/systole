@@ -42,7 +42,7 @@ fn drop_spare(me: Obj) needs { Rt } {
 fn not_stuck(me: Obj, now: f64) needs { Rt } {
     drop_spare(me)
     stop_looking(me)
-    for name in [c"stuckLooks", c"stuckTries"] { let _ = keep(me, name, nil()) }
+    for name in [c"stuckLooks", c"stuckPauses", c"stuckTries"] { let _ = keep(me, name, nil()) }
     let _ = keep(me, c"stuckSince", amount(now))
 }
 fn stop_looking(me: Obj) needs { Rt } {
@@ -59,6 +59,7 @@ fn sound_checked(me: Obj, code: i64, now: f64) needs { Rt } {
         // The song needs at least two such answers before it plays, so a slow server gets that long.
         let _ = keep(me, c"songPatience", amount(next_patience(number(my(me, c"songPatience")), now - number(my(check, c"first")))))
     }
+    if code == 429 { keep_n(me, c"stuckPauses", my_n(me, c"stuckPauses") + 1) }
     if code > 0 && keeps_up(me, now) { tick_stuck(me, now) }
 }
 fn is_taste(check: Obj) -> bool needs { Rt } { check.ok() && has_start(my(check, c"what"), c"taste ") }

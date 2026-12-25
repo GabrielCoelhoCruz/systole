@@ -225,8 +225,8 @@ fn heard_from(me: Obj, task: Obj, code: i64, now: f64) needs { Rt } {
 fn trying_words() -> Obj needs { Rt } { k(c"No answer yet. Still trying…") }
 /// Says so while something you wait for is asked again, and puts back what was there before.
 fn say_trying(me: Obj, now: f64) needs { Rt } {
-    // The first look for a song says nothing yet: its server may only be slow.
-    let trying = my_n(me, c"stuckTries") > 0 || my_n(me, c"stuckLooks") > 1
+    // The first look for a song says nothing yet: its server may only be slow. One that ended in a pause had an answer.
+    let trying = my_n(me, c"stuckTries") > 0 || my_n(me, c"stuckLooks") - my_n(me, c"stuckPauses") > 1
     let all = my(me, c"flying")
     for i in 0..count(all) {
         let q = item(all, i)

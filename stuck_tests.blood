@@ -313,6 +313,7 @@ test "a small question over the connection that just answered gets its time" {
 test "a server that asks for a pause is left alone until it is over, for a stuck song too" {
     provide { Rt } {
         let me = stuck_app(42.0)
+        let _ = keep(me, c"status", m(new(c"NSTextField"), c"autorelease"))
         pass_stuck(me, 0.0, 4.0)
         let check = my(me, c"soundCheck")
         assert it_counts(me, item(my(check, c"tasks"), 0), 429, 4.2)
@@ -323,6 +324,8 @@ test "a server that asks for a pause is left alone until it is over, for a stuck
         assert my_n(me, c"stuckLooks") == 1
         pass_stuck(me, 40.0, 40.0)
         assert my_n(me, c"stuckLooks") == 2
+        // It did answer.
+        assert !same(m(my(me, c"status"), c"stringValue"), trying_words())
         // The same when the pause is asked for just before a second copy would load.
         network_back(me, 40.1)
         let _ = keep(my(check, c"server"), c"restsUntil", amount(50.0))
@@ -365,16 +368,16 @@ test "a quick taste of the song brings the second copy at once, also when the se
     provide { Rt } {
         for whole in [false, true] {
             let me = stuck_app(42.0)
-            // `on_data` looks at the clock.
-            let now = Rt.media_time()
-            pass_stuck(me, now - 4.0, now)
+            let now: f64 = 4.0
+            pass_stuck(me, 0.0, now)
             check_answered(me, now)
             sound_checked(me, 200, now)
             assert my_n(me, c"stuckTries") == 0
             let task = item(my(my(me, c"soundCheck"), c"tasks"), 0)
             if whole {
                 answers(task, 200)
-                on_data(me, Rt.sel(c"x"), nil(), task, mi(cls(c"NSMutableData"), c"dataWithLength:", 16384))
+                let _ = mi(my(task, c"bytes"), c"setLength:", 16384)
+                taste_came(me, task, now)
                 assert !it_counts(me, task, 0, now)
             } else {
                 let _ = mi(my(task, c"bytes"), c"setLength:", 2)
@@ -424,20 +427,32 @@ fn answers(task: Obj, code: i64) needs { Rt } {
     assert gi(m(task, c"response"), c"statusCode") == code
 }
 
-test "a refusal with words in it is no taste of the song" {
+test "a whole song is stopped once it starts to come, and a refusal is read to its end" {
     provide { Rt } {
-        for code in [429i64, 503i64] {
+        for code in [200i64, 429i64, 503i64] {
             let me = stuck_app(42.0)
+            // `on_data` and `on_done` look at the clock. However long this Mac takes, the timer counts as on time.
             let now = Rt.media_time()
             pass_stuck(me, now - 4.0, now)
             check_answered(me, now)
             tick_stuck(me, now)
+            let _ = keep(me, c"netTick", nil())
             let task = item(my(my(me, c"soundCheck"), c"tasks"), 0)
             answers(task, code)
             on_data(me, Rt.sel(c"x"), nil(), task, mi(cls(c"NSMutableData"), c"dataWithLength:", 300))
+            // Only a song is stopped halfway.
+            assert (my_n(my(task, c"question"), c"over") == 1) == (code == 200)
+            if code == 200 {
+                close_app(me)
+                continue
+            }
             assert my_n(me, c"stuckTries") == 0
             on_done(me, Rt.sel(c"x"), nil(), task, nil())
-            if code == 429 {
+            // Later than any patience.
+            if code == 503 {
+                tick_stuck(me, now + 1000.0)
+                assert my_n(me, c"stuckTries") == 1
+            } else {
                 assert my_n(me, c"stuckTries") == 0
                 assert number(my(server_at(me, m(m(task, c"originalRequest"), c"URL")), c"restsUntil")) > now
             }
