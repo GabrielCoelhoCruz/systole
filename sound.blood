@@ -153,5 +153,5 @@ fn go_there(me: Obj) needs { Rt } {
     if !spot.ok() || my_n(me, c"spPlaying") == 0 || my_n(me, c"spAsked") == 1 { return }
     let _ = keep(me, c"goOnAt", nil())
     // Another app's list goes on where Spotify left it.
-    if my_n(me, c"follow") == 0 { seek(me, number(spot)) }
+    if my_n(me, c"follow") == 0 { seek_there(me, number(spot)) }
 }

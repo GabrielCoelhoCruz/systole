@@ -281,8 +281,8 @@ fn entity_track(e: Obj) -> Obj needs { Rt } {
 
 fn soloist_says(me: Obj, json: Obj) needs { Rt } {
     let kind = at(json, c"type")
-    if is_old_news(me, at(json, c"item")) {
-        keep_n(me, c"doubt", 1)
+    if is_old_news(me, json) {
+        set_aside(me, json)
         return
     }
     if same(kind, k(c"auth_state")) {
@@ -335,8 +335,17 @@ fn soloist_says(me: Obj, json: Obj) needs { Rt } {
     }
     if same(kind, k(c"command_result")) && same(at(json, c"command"), k(c"add_to_queue")) { added_one(me) }
     // The message below says why a song wasn't added.
-    if same(kind, k(c"error")) { keep_n(me, c"adding", 0) }
+    if same(kind, k(c"error")) {
+        keep_n(me, c"adding", 0)
+        // It can be the song asked for that won't play, so what does play is asked, once.
+        if my_n(me, c"spAsked") == 1 && my_n(me, c"refused") == 0 {
+            keep_n(me, c"refused", 1)
+            say(me, c"get_state")
+        }
+    }
     if same(kind, k(c"error")) && text_of(at(json, c"message")) { status(me, join(k(c"Spotify: "), at(json, c"message"))) }
+    // Whatever was in doubt, this is what plays.
+    if same(kind, k(c"playback_state")) { let _ = keep(me, c"doubted", nil()) }
     // The first word of what plays, after the sign-in.
     if same(kind, k(c"playback_state")) && my_n(me, c"linked") == 1 && my(me, c"pickBy").ok() { start_early(me) }
 }
@@ -381,8 +390,9 @@ fn spotify_item(me: Obj, entity: Obj) needs { Rt } {
         keep_n(me, c"spAsked", 0)
         return
     }
-    // A paused song says nothing about what to show; it counts once it plays.
-    if my_n(me, c"spAsked") == 0 && my_n(me, c"spPlaying") == 0 && my_n(me, c"follow") == 0 { return }
+    // A paused song says nothing about what to show; it counts once it plays. One that was in doubt did play.
+    let played = same(uri, my(me, c"doubted")) && my_n(me, c"doubtedPlays") == 1
+    if !played && my_n(me, c"spAsked") == 0 && my_n(me, c"spPlaying") == 0 && my_n(me, c"follow") == 0 { return }
     let _ = keep(me, c"spUri", uri)
     if my_n(me, c"spAsked") == 1 {
         // Spotify may answer with another release of the song, so any first answer counts.
@@ -418,16 +428,42 @@ fn spotify_item(me: Obj, entity: Obj) needs { Rt } {
 fn plays_asked(me: Obj) -> bool needs { Rt } { my_n(me, c"follow") == 0 && my(me, c"askedFor").ok() && same(my(me, c"askedFor"), at(current(me), c"id")) }
 /// Whether word of a song can be from before Systole asked for its own. What another device plays can be told that late,
 /// so for three seconds only the song asked for counts. `tick_early` then asks Soloist again.
-fn is_old_news(me: Obj, entity: Obj) -> bool needs { Rt } {
+fn is_old_news(me: Obj, json: Obj) -> bool needs { Rt } {
+    let entity = at(json, c"item")
     if !entity.ok() || !plays_asked(me) || !is_just_asked(me) { return false }
     let uri = at(entity, c"uri")
     let waits = my_n(me, c"spAsked") == 1
-    if !text_of(uri) || gi(uri, c"length") == 0 { return waits }
-    if same(uri, my(me, c"askedFor")) { return false }
+    // That nothing plays is true once Soloist has refused the song.
+    if !text_of(uri) || gi(uri, c"length") == 0 { return waits && my_n(me, c"refused") == 0 }
+    if same(uri, my(me, c"askedFor")) || is_answer(me, json) { return false }
     // Spotify may answer with another release of the song.
     if waits { return !same(at(at(at(entity, c"decorations"), c"identity"), c"name"), at(current(me), c"title")) }
     // Near its end, the next one is due.
     !same(uri, my(me, c"spUri")) && my_n(me, c"spNear") == 0
+}
+/// Remembers the song that didn't count, and whether it played.
+fn set_aside(me: Obj, json: Obj) needs { Rt } {
+    keep_n(me, c"doubt", 1)
+    let uri = at(at(json, c"item"), c"uri")
+    if !same(uri, my(me, c"doubted")) {
+        keep_n(me, c"doubtedPlays", 0)
+        // What you did before this word came wasn't about this song.
+        if my_n(me, c"touched") == 2 { keep_n(me, c"touched", 1) }
+    }
+    let _ = keep(me, c"doubted", uri)
+    let state = at(json, c"status")
+    if same(state, k(c"playing")) || same(state, k(c"buffering")) { keep_n(me, c"doubtedPlays", 1) }
+}
+/// Pause, Play or a seek reaches whatever Soloist has, which may be the song in doubt. So that is asked at once.
+fn by_hand(me: Obj) needs { Rt } {
+    if !plays_asked(me) || !is_just_asked(me) { return }
+    keep_n(me, c"touched", if my_n(me, c"doubt") == 1 { 2 } else { 1 })
+    if my_n(me, c"doubt") == 1 { say(me, c"get_state") }
+}
+/// Whether Soloist answers what you just did with the song in doubt: it was in doubt already, or it played and now is paused.
+fn is_answer(me: Obj, json: Obj) -> bool needs { Rt } {
+    if !same(at(at(json, c"item"), c"uri"), my(me, c"doubted")) { return false }
+    my_n(me, c"touched") == 2 || (my_n(me, c"touched") == 1 && my_n(me, c"doubtedPlays") == 1 && same(at(json, c"status"), k(c"paused")))
 }
 fn is_just_asked(me: Obj) -> bool needs { Rt } { Rt.media_time() - number(my(me, c"askedAt")) < 3.0 }
 
@@ -458,7 +494,8 @@ fn play_spotify(me: Obj, track: Obj) needs { Rt } {
     keep_n(me, c"spPlaying", 1)
     let _ = keep(me, c"askedFor", at(track, c"id"))
     let _ = keep(me, c"askedAt", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.media_time()))
-    keep_n(me, c"doubt", 0)
+    for name in [c"doubt", c"touched", c"refused"] { keep_n(me, name, 0) }
+    let _ = keep(me, c"doubted", nil())
     tell(me, c"play", c"uri", at(track, c"id"))
 }
 

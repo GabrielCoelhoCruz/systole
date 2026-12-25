@@ -285,3 +285,114 @@ test "a song that waits starts with Soloist's first word of what plays after the
         empty_player(me)
     }
 }
+
+/// Song 3 plays here, then the phone starts song 42.
+fn doubted_app() -> Obj needs { Rt } {
+    let me = asked_app()
+    ours_plays(me)
+    soloist_says(me, is_changed_to(42, c"Theirs"))
+    soloist_says(me, state_of(42, c"Theirs", c"playing", false, 1000))
+    assert is_ours(me)
+    me
+}
+
+test "Pause just after the phone took over shows the phone's song, which is what got paused" {
+    provide { Rt, KeysRt } {
+        let me = doubted_app()
+        recorded(me)
+        toggle(me)
+        // What plays is asked at once, not after the three seconds.
+        assert same(said(me), k(c"pause,get_state,"))
+        soloist_says(me, state_of(42, c"Theirs", c"paused", false, 2000))
+        assert my_n(me, c"follow") == 1
+        assert same(at(current(me), c"id"), song_uri(42))
+        assert !is_playing(me)
+        // Play goes on with what is shown.
+        toggle(me)
+        assert Rt.get_bo(said(me), Rt.sel(c"hasSuffix:"), k(c",play,"))
+        empty_player(me)
+    }
+}
+
+test "Pause just before word of the phone's song shows that song too" {
+    provide { Rt, KeysRt } {
+        let me = asked_app()
+        ours_plays(me)
+        recorded(me)
+        toggle(me)
+        assert same(said(me), k(c"pause,"))
+        soloist_says(me, state_of(42, c"Theirs", c"playing", false, 1000))
+        assert my_n(me, c"follow") == 0
+        soloist_says(me, state_of(42, c"Theirs", c"paused", false, 2000))
+        assert my_n(me, c"follow") == 1
+        assert !is_playing(me)
+        empty_player(me)
+    }
+}
+
+test "a seek just after the phone took over shows the phone's song" {
+    provide { Rt, KeysRt } {
+        let me = doubted_app()
+        recorded(me)
+        seek(me, 30.0)
+        assert same(said(me), k(c"seek,get_state,"))
+        soloist_says(me, state_of(42, c"Theirs", c"playing", false, 30000))
+        assert my_n(me, c"follow") == 1
+        empty_player(me)
+    }
+}
+
+test "Pause after old news from the phone pauses the song here and keeps the queue" {
+    provide { Rt, KeysRt } {
+        let me = doubted_app()
+        recorded(me)
+        toggle(me)
+        soloist_says(me, state_of(3, c"Song 3", c"paused", true, 1000))
+        // Late word of yet another song is still in doubt.
+        soloist_says(me, is_changed_to(43, c"Another"))
+        soloist_says(me, state_of(43, c"Another", c"playing", false, 1000))
+        assert my_n(me, c"follow") == 0
+        assert count(my(me, c"queue")) == 5
+        assert !is_playing(me)
+        // Long after that, a paused song on the phone says nothing.
+        some_time_later(me)
+        soloist_says(me, state_of(3, c"Song 3", c"paused", true, 1000))
+        soloist_says(me, state_of(43, c"Another", c"paused", false, 1000))
+        assert my_n(me, c"follow") == 0
+        empty_player(me)
+    }
+}
+
+test "the phone's song is shown after the three seconds, even if it was paused there by then" {
+    provide { Rt } {
+        let me = doubted_app()
+        some_time_later(me)
+        tick_early(me)
+        soloist_says(me, state_of(42, c"Theirs", c"paused", false, 2000))
+        assert my_n(me, c"follow") == 1
+        empty_player(me)
+    }
+}
+
+test "a song that Soloist refuses doesn't go on showing Pause" {
+    provide { Rt, KeysRt } {
+        let me = asked_app()
+        recorded(me)
+        // At the sign-in there is word of nothing playing, which is older than the song asked for.
+        soloist_says(me, state_of(-1, c"", c"idle", true, 0))
+        assert is_playing(me)
+        let no = json_of(c"type", k(c"error"))
+        put(no, c"message", k(c"no"))
+        soloist_says(me, no)
+        soloist_says(me, no)
+        assert same(said(me), k(c"get_state,"))
+        soloist_says(me, state_of(-1, c"", c"idle", true, 0))
+        assert !is_playing(me)
+        assert count(my(me, c"queue")) == 5
+        // A new try starts over.
+        play_spotify(me, current(me))
+        soloist_says(me, state_of(-1, c"", c"idle", true, 0))
+        assert is_playing(me)
+        empty_player(me)
+    }
+}
