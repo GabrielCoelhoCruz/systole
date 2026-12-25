@@ -89,9 +89,11 @@ fn tick_stuck(me: Obj, now: f64) needs { Rt } {
     let rests = now - number(my(me, c"lookedAt")) < next_try(my_n(me, c"stuckLooks"))
     let known = if !check.ok() { Check.Unasked } else if number(my(my(check, c"server"), c"answered")) >= number(my(check, c"first")) { Check.Answered } else if my_n(check, c"over") == 1 && !rests { Check.Unasked } else { Check.Asked }
     let step = stuck_step(now - number(my(me, c"stuckSince")), patience, spare_state(me), known, my_n(me, c"stuckTries"), now - number(my(me, c"spareAt")))
-    if step == Stuck.Look { look_for_sound(me, my(one, c"from"), now) }
-    if step == Stuck.Load { load_spare(me, my(one, c"from"), now) }
-    if step == Stuck.Swap { swap_song(me) }
+    // It said when it wants to be asked again. A copy that is ready needs nothing from it.
+    let rested = now >= number(my(server_at(me, mo(cls(c"NSURL"), c"URLWithString:", my(one, c"from"))), c"restsUntil"))
+    if step == Stuck.Look && rested { look_for_sound(me, my(one, c"from"), now) }
+    if step == Stuck.Load && rested { load_spare(me, my(one, c"from"), now) }
+    if step == Stuck.Swap { swap_song(me, now) }
 }
 /// Asks what the song's server knows about it, in a new session unless it answered something a moment ago.
 fn look_for_sound(me: Obj, address: Obj, now: f64) needs { Rt } {
@@ -103,10 +105,11 @@ fn look_for_sound(me: Obj, address: Obj, now: f64) needs { Rt } {
     let _ = mi(r, c"setCachePolicy:", 1)
     let _ = keep(me, c"lookedAt", amount(now))
     let server = server_of(me, r)
-    if !answers_now(server, PATIENCE, now) && now >= number(my(server, c"tryAt")) { new_connection(me, server, now) }
+    let fresh = !answers_now(server, PATIENCE, now) && now >= number(my(server, c"tryAt"))
+    if fresh { new_connection(me, server, now) }
     let q = keep(me, c"soundCheck", ask_net(me, r, keep(me, c"wantSound", join(k(c"sound "), number_word(n))), now))
-    // The song has waited for this server since then.
-    let _ = keep(q, c"heard", my(me, c"stuckSince"))
+    // The song has waited for this server since then, so the next try comes soon. A connection that answered gets its time.
+    if fresh { let _ = keep(q, c"heard", my(me, c"stuckSince")) }
 }
 fn load_spare(me: Obj, address: Obj, now: f64) needs { Rt } {
     drop_spare(me)
@@ -116,7 +119,7 @@ fn load_spare(me: Obj, address: Obj, now: f64) needs { Rt } {
     load_ahead(keep(me, c"spare", player_item(address)))
 }
 /// The second copy plays on from the place where the first one stopped.
-fn swap_song(me: Obj) needs { Rt } {
+fn swap_song(me: Obj, now: f64) needs { Rt } {
     let spot = clock_position(me)
     let spare = my(me, c"spare")
     let _ = keep(me, c"spare", nil())
@@ -125,5 +128,8 @@ fn swap_song(me: Obj) needs { Rt } {
     put_on(me, my(spare, c"from"))
     if spot > 0.0 { seek(me, spot) }
     let _ = m(my(me, c"player"), c"play")
+    // That silence was the connection's, and says nothing about how slow the server is.
+    let _ = keep(me, c"stuckGap", nil())
+    not_stuck(me, now)
     refresh(me)
 }

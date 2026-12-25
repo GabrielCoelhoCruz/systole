@@ -269,3 +269,57 @@ test "a jump that takes long isn't silence, unless it takes as long as any serve
         close_app(me)
     }
 }
+
+test "the silence before a takeover says nothing about how slow the server is" {
+    provide { Rt } {
+        let me = stuck_app(42.0)
+        pass_stuck(me, 0.0, 9.0)
+        network_back(me, 9.1)
+        pass_stuck(me, 9.5, 11.0)
+        let _ = keep(me, c"spare", ready_copy(me))
+        pass_stuck(me, 11.5, 11.5)
+        // The second copy plays before the timer runs again.
+        song_goes(me, 11.6)
+        assert number(my(me, c"songPatience")) == 4.0
+        close_app(me)
+    }
+}
+
+test "a small question over the connection that just answered gets its time" {
+    provide { Rt } {
+        let me = stuck_app(42.0)
+        pass_stuck(me, 0.0, 3.0)
+        let other = ask_net(me, request_for(c"GET", c"https://127.0.0.1:1/v1/x"), k(c"large 1"), 3.0)
+        assert it_counts(me, item(my(other, c"tasks"), 0), 200, 3.1)
+        pass_stuck(me, 3.5, 7.5)
+        assert my_n(my(me, c"soundCheck"), c"copies") == 1
+        // Silent for four seconds of its own by now.
+        pass_stuck(me, 8.0, 8.5)
+        assert my_n(my(me, c"soundCheck"), c"copies") == 2
+        close_app(me)
+    }
+}
+
+test "a server that asks for a pause is left alone until it is over, for a stuck song too" {
+    provide { Rt } {
+        let me = stuck_app(42.0)
+        pass_stuck(me, 0.0, 4.0)
+        let check = my(me, c"soundCheck")
+        assert it_counts(me, item(my(check, c"tasks"), 0), 429, 4.2)
+        // It asked for more than the three seconds that go without a number.
+        let _ = keep(my(check, c"server"), c"restsUntil", amount(40.0))
+        sound_checked(me, 429, 4.2)
+        pass_stuck(me, 4.5, 39.5)
+        assert my_n(me, c"stuckLooks") == 1
+        pass_stuck(me, 40.0, 40.0)
+        assert my_n(me, c"stuckLooks") == 2
+        // The same when the pause is asked for just before a second copy would load.
+        network_back(me, 40.1)
+        let _ = keep(my(check, c"server"), c"restsUntil", amount(50.0))
+        pass_stuck(me, 40.5, 49.5)
+        assert my_n(me, c"stuckTries") == 0
+        pass_stuck(me, 50.0, 50.0)
+        assert my_n(me, c"stuckTries") == 1
+        close_app(me)
+    }
+}

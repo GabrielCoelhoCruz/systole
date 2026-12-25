@@ -30,9 +30,10 @@ fn new_session(me: Obj) -> Obj needs { Rt } {
     Rt.send_ooo(cls(c"NSURLSession"), Rt.sel(c"sessionWithConfiguration:delegate:delegateQueue:"), config, me, m(cls(c"NSOperationQueue"), c"mainQueue"))
 }
 /// What is known about the server of a request. It has a session of its own only once it went silent.
-fn server_of(me: Obj, request: Obj) -> Obj needs { Rt } {
+fn server_of(me: Obj, request: Obj) -> Obj needs { Rt } { server_at(me, m(request, c"URL")) }
+fn server_at(me: Obj, url: Obj) -> Obj needs { Rt } {
     if !my(me, c"servers").ok() { let _ = keep(me, c"servers", dict()) }
-    let host = m(m(request, c"URL"), c"host")
+    let host = m(url, c"host")
     let name = if host.ok() { host } else { k(c"") }
     let known = mo(my(me, c"servers"), c"objectForKey:", name)
     if known.ok() { return known }
