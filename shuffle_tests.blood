@@ -1,0 +1,223 @@
+/// Shuffle changes the order of the queue, never which songs are in it, and turning it off brings the first order back.
+namespace systole
+
+fn mix_song(n: i64) -> Obj needs { Rt } {
+    let t = dict()
+    put(t, c"id", join(k(c"mix "), number_word(n)))
+    put(t, c"title", number_word(n))
+    put(t, c"url", k(c"/nowhere"))
+    t
+}
+fn mix_songs(first: i64, end: i64) -> Obj needs { Rt } {
+    let out = list()
+    for i in first..end { let _ = mo(out, c"addObject:", mix_song(i)) }
+    out
+}
+/// An app without a player that has song `at` of these ten on, and shuffle as asked for.
+fn mix_app(at_song: i64, mixed: bool) -> Obj needs { Rt } {
+    let me = list_app()
+    keep_n(me, c"shuffle", if mixed { 1 } else { 0 })
+    choose(me, keep(me, c"rowsLarge", mix_songs(0, 10)), at_song)
+    me
+}
+fn numbers(songs: Obj) -> Vec<i64> needs { Rt } {
+    let out: Vec<i64> = []
+    for i in 0..count(songs) { out.push(gi(at(item(songs, i), c"title"), c"integerValue")) }
+    out
+}
+fn queued(me: Obj) -> Vec<i64> needs { Rt } { numbers(my(me, c"queue")) }
+fn playing_now(me: Obj) -> i64 needs { Rt } { gi(at(current(me), c"title"), c"integerValue") }
+/// What these tests saved goes, so the next one starts clean.
+fn forget_saved() needs { Rt } { for name in [c"queue", c"index", c"shuffle"] { let _ = mo(defaults(), c"removeObjectForKey:", k(name)) } }
+
+test "songs added while shuffle is on stay when it is turned off" {
+    provide { Rt } {
+        let me = mix_app(3, true)
+        play_next(me, mix_songs(20, 22))
+        queue_last(me, mix_songs(30, 32))
+        assert playing_now(me) == 3
+        shuffle(me)
+        // Those that play next stay behind the song that plays, the others at the end.
+        assert queued(me) == [0, 1, 2, 3, 20, 21, 4, 5, 6, 7, 8, 9, 30, 31]
+        assert playing_now(me) == 3
+        forget_saved()
+    }
+}
+
+test "a song added while shuffle is on is still the one that plays when it is turned off" {
+    provide { Rt } {
+        let me = mix_app(3, true)
+        play_next(me, mix_songs(20, 21))
+        advance(me, false)
+        assert playing_now(me) == 20
+        shuffle(me)
+        assert playing_now(me) == 20
+        advance(me, false)
+        assert playing_now(me) == 4
+        forget_saved()
+    }
+}
+
+test "songs that follow by themselves stay when shuffle is turned off" {
+    provide { Rt } {
+        let me = list_app()
+        let songs = list()
+        for i in 0..3i64 { let _ = mo(songs, c"addObject:", song(i)) }
+        keep_n(me, c"shuffle", 1)
+        choose(me, keep(me, c"rowsLarge", songs), 0)
+        keep_n(me, c"index", 2)
+        let shelves = keep(me, c"home", dict())
+        let more = list()
+        // The second one is in the queue already, and the last two are the same.
+        for i in [50i64, 1i64, 51i64, 51i64] { let _ = mo(more, c"addObject:", song(i)) }
+        put(shelves, c"more", more)
+        assert keep_going(me)
+        assert count(my(me, c"queue")) == 5
+        keep_n(me, c"index", 3)
+        let on_now = at(current(me), c"id")
+        shuffle(me)
+        assert count(my(me, c"queue")) == 5
+        assert same(at(current(me), c"id"), on_now)
+        for i in 0..3i64 { assert same(at(item(my(me, c"queue"), i), c"id"), song_uri(i)) }
+        forget_saved()
+    }
+}
+
+/// Whether the queue was saved in the order it plays in, after shuffle was turned on and after it was turned off.
+fn saves_its_order() -> bool needs { Rt } {
+    let me = mix_app(3, false)
+    shuffle(me)
+    let mixed = numbers(saved(c"queue")) == queued(me) && gi(saved(c"index"), c"integerValue") == 3
+    advance(me, false)
+    shuffle(me)
+    mixed && numbers(saved(c"queue")) == [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] && gi(saved(c"index"), c"integerValue") == playing_now(me)
+}
+
+test "the queue is saved in the order it plays in" {
+    provide { Rt } {
+        // Tests that run at the same time save in the same place, so only a miss every time counts.
+        let good = false
+        for _ in 0..20 { if !good { good = saves_its_order() } }
+        assert good
+        forget_saved()
+    }
+}
+
+test "a song picked in the shuffled queue keeps the first order" {
+    provide { Rt } {
+        let me = mix_app(3, true)
+        // The menu bar player shows the queue itself.
+        choose(me, my(me, c"queue"), 6)
+        let picked_one = playing_now(me)
+        shuffle(me)
+        assert queued(me) == [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+        assert playing_now(me) == picked_one
+        forget_saved()
+    }
+}
+
+test "a song picked under Up next keeps the first order of what is left" {
+    provide { Rt } {
+        let me = mix_app(3, true)
+        advance(me, false)
+        let gone = numbers(my(me, c"queue"))[0]
+        let second = playing_now(me)
+        choose(me, my(me, c"rowsNext"), 4)
+        shuffle(me)
+        let left: Vec<i64> = []
+        for i in 0..10i64 { if i != gone && i != second { left.push(i) } }
+        assert queued(me) == left
+        forget_saved()
+    }
+}
+
+test "another list picked while shuffle is on has an order of its own" {
+    provide { Rt } {
+        let me = mix_app(3, true)
+        choose(me, keep(me, c"rowsLarge", mix_songs(40, 45)), 2)
+        shuffle(me)
+        assert queued(me) == [40, 41, 42, 43, 44]
+        assert playing_now(me) == 42
+        forget_saved()
+    }
+}
+
+test "a queue moved around after shuffle keeps that order the next time" {
+    provide { Rt } {
+        let me = mix_app(0, true)
+        shuffle(me)
+        // Song 5 goes to the front of "Up next".
+        reorder(me, 4, 0)
+        keep_n(me, c"shuffle", 1)
+        choose(me, my(me, c"queue"), 0)
+        shuffle(me)
+        assert queued(me) == [0, 5, 1, 2, 3, 4, 6, 7, 8, 9]
+        forget_saved()
+    }
+}
+
+test "the same song twice in the queue: the one that plays stays the one that plays" {
+    provide { Rt } {
+        let me = list_app()
+        keep_n(me, c"shuffle", 1)
+        let songs = mix_songs(0, 5)
+        let _ = mo(songs, c"addObject:", mix_song(1))
+        choose(me, keep(me, c"rowsLarge", songs), 5)
+        shuffle(me)
+        assert queued(me) == [0, 1, 2, 3, 4, 1]
+        assert my_n(me, c"index") == 5
+        forget_saved()
+    }
+}
+
+test "the menu bar player shows the queue as it is after shuffle is turned off" {
+    provide { Rt } {
+        let me = mix_app(3, true)
+        let _ = keep(me, c"rowsSmall", my(me, c"queue"))
+        shuffle(me)
+        assert numbers(my(me, c"rowsSmall")) == queued(me)
+        forget_saved()
+    }
+}
+
+test "after a restart shuffle is turned off without losing a song" {
+    provide { Rt } {
+        let me = list_app()
+        // Only the shuffled order was saved.
+        let _ = keep(me, c"queue", mix_songs(0, 5))
+        keep_n(me, c"shuffle", 1)
+        play_next(me, mix_songs(20, 21))
+        shuffle(me)
+        assert queued(me) == [0, 20, 1, 2, 3, 4]
+        forget_saved()
+    }
+}
+
+test "a Home shelf started again has the shelf's order, not the queue's" {
+    provide { Rt } {
+        let me = list_app()
+        let shelf = mix_songs(0, 5)
+        choose(me, shelf, 0)
+        // Song 4 goes to the front of "Up next".
+        reorder(me, 3, 0)
+        shuffle(me)
+        choose(me, shelf, 0)
+        shuffle(me)
+        assert queued(me) == [0, 1, 2, 3, 4]
+        forget_saved()
+    }
+}
+
+test "the menu bar player follows the queue after a song is picked there" {
+    provide { Rt } {
+        let me = mix_app(3, true)
+        choose(me, keep(me, c"rowsSmall", my(me, c"queue")), 6)
+        shuffle(me)
+        assert numbers(my(me, c"rowsSmall")) == [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+        // A search there stays.
+        let found = keep(me, c"rowsSmall", mix_songs(40, 45))
+        choose(me, found, 1)
+        assert my(me, c"rowsSmall").raw == found.raw
+        forget_saved()
+    }
+}

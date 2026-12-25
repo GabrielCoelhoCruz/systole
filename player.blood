@@ -447,6 +447,42 @@ fn mix(me: Obj) needs { Rt } {
     settle(me, queue, first)
 }
 
+// While shuffle is on, `straight` has the songs of the queue in the order they go back to when it is turned off.
+
+/// Where this very song sits in a list, or -1. The same song can be in a queue twice, so its id doesn't tell.
+fn seat(songs: Obj, song: Obj) -> i64 needs { Rt } {
+    if count(songs) == 0 { return -1 }
+    let where = Rt.get_io(songs, Rt.sel(c"indexOfObjectIdenticalTo:"), song)
+    if where < count(songs) { where } else { -1 }
+}
+/// The order that songs picked in the queue go back to: the one from before, without those that are gone.
+fn way_back(me: Obj, queue: Obj) -> Obj needs { Rt } {
+    let left: Set<u64> = Set.new()
+    for i in 0..count(queue) { let _ = left.insert(item(queue, i).raw) }
+    let before = my(me, c"straight")
+    let out = list()
+    for i in 0..count(before) { if left.contains(item(before, i).raw) { let _ = mo(out, c"addObject:", item(before, i)) } }
+    // After a restart there is no order from before.
+    if count(out) == count(queue) { out } else { copy_list(queue) }
+}
+/// Puts songs behind the one that plays, or at the end, in both orders.
+fn enqueue(me: Obj, songs: Obj, next: bool) needs { Rt } {
+    let queue = my(me, c"queue")
+    let straight = my(me, c"straight")
+    let spot = if next && count(queue) > 0 { my_n(me, c"index") + 1 } else { count(queue) }
+    let back = if next { seat(straight, current(me)) + 1 } else { count(straight) }
+    for i in 0..count(songs) {
+        let _ = Rt.send_oi(queue, Rt.sel(c"insertObject:atIndex:"), item(songs, i), spot + i)
+        if count(straight) > 0 { let _ = Rt.send_oi(straight, Rt.sel(c"insertObject:atIndex:"), item(songs, i), back + i) }
+    }
+}
+/// Copies of songs that no longer say where they were started.
+fn loose(songs: Obj) -> Obj needs { Rt } {
+    let out = list()
+    for i in 0..count(songs) { let _ = mo(out, c"addObject:", started_from(item(songs, i), nil())) }
+    out
+}
+
 fn shuffle(me: Obj) needs { Rt } {
     let on = my_n(me, c"shuffle") == 0
     if my_n(me, c"follow") == 1 {
@@ -455,15 +491,18 @@ fn shuffle(me: Obj) needs { Rt } {
     }
     keep_n(me, c"shuffle", if on { 1 } else { 0 })
     save(c"shuffle", num(my_n(me, c"shuffle")))
+    let queue = my(me, c"queue")
+    let straight = my(me, c"straight")
     if on {
-        let _ = keep(me, c"straight", copy_list(my(me, c"queue")))
+        let _ = keep(me, c"straight", copy_list(queue))
         mix(me)
-    } else if count(my(me, c"straight")) > 0 {
-        let id = at(current(me), c"id")
-        let _ = keep(me, c"queue", copy_list(my(me, c"straight")))
-        let where = place(my(me, c"queue"), id)
-        keep_n(me, c"index", if where < 0 { 0 } else { where })
+    } else if count(straight) > 0 {
+        keep_n(me, c"index", std.num.max(seat(straight, current(me)), 0))
+        let _ = mo(queue, c"setArray:", straight)
+        let _ = keep(me, c"straight", nil())
     }
+    save(c"queue", queue)
+    save(c"index", num(my_n(me, c"index")))
     recheck_line(me)
     if my_n(me, c"section") == 3 { show_section(me, 3) } else { reload(me) }
     refresh(me)
@@ -489,8 +528,12 @@ fn choose(me: Obj, rows: Obj, row: i64) needs { Rt } {
         if i == row { where = count(queue) }
         if !opens(item(rows, i)) { let _ = mo(queue, c"addObject:", if page { started_from(item(rows, i), from) } else { item(rows, i) }) }
     }
+    let old = my(me, c"queue")
+    let again = rows.raw == old.raw || rows.raw == my(me, c"rowsNext").raw || (rows.raw == my(me, c"rowsLarge").raw && my_n(me, c"section") == 3)
+    let _ = keep(me, c"straight", if my_n(me, c"shuffle") == 0 { nil() } else if again { way_back(me, queue) } else { copy_list(queue) })
+    // The menu bar player goes on showing the queue.
+    if my(me, c"rowsSmall").raw == old.raw { let _ = keep(me, c"rowsSmall", queue) }
     let _ = keep(me, c"queue", queue)
-    let _ = keep(me, c"straight", copy_list(queue))
     keep_n(me, c"index", where)
     keep_n(me, c"skips", 0)
     if my_n(me, c"shuffle") == 1 {
@@ -531,10 +574,8 @@ fn play_next(me: Obj, songs: Obj) needs { Rt } {
         queue_there(me, songs)
         return
     }
-    let queue = my(me, c"queue")
-    let spot = if count(queue) == 0 { 0 } else { my_n(me, c"index") + 1 }
-    for i in 0..count(songs) { let _ = Rt.send_oi(queue, Rt.sel(c"insertObject:atIndex:"), started_from(item(songs, i), nil()), spot + i) }
-    save(c"queue", queue)
+    enqueue(me, loose(songs), true)
+    save(c"queue", my(me, c"queue"))
     recheck_line(me)
     if my_n(me, c"section") == 3 { show_section(me, 3) } else { reload(me) }
     say_briefly(me, join(k(c"Plays next: "), name_of(songs)))
