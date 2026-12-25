@@ -115,12 +115,8 @@ fn forget_home(me: Obj) needs { Rt } {
 }
 
 fn is_anothers(home: Obj, id: Obj) -> bool needs { Rt } { text_of(id) && at(home, c"owner").ok() && !same(at(home, c"owner"), id) }
-/// Spotify said who is signed in. A Home that is someone else's goes, as parts of it would otherwise stay for hours.
+/// From here on Home says whose it is, as parts of it stay for hours.
 fn home_of(me: Obj, id: Obj) needs { Rt } {
-    if is_anothers(my(me, c"home"), id) {
-        forget_home(me)
-        if my_n(me, c"section") == 10 { load_home(me) }
-    }
     let home = my(me, c"home")
     if home.ok() && text_of(id) && !at(home, c"owner").ok() {
         put(home, c"owner", id)

@@ -289,7 +289,8 @@ test "a Home of another account goes, with its file, as soon as Spotify says who
         i_am(me, k(c"other"))
         assert !exists(home_file(me)) && count(at(my(me, c"home"), c"tops")) == 0
         load_home(me)
-        assert serve_home(me) == 11
+        // The sidebar, the likes and who this is, and Home, which takes the first page of the likes from the second of these.
+        assert serve_home(me) == 13
         throw_away(folder)
     }
 }
