@@ -59,6 +59,7 @@ pub extern service Rt {
     fn view_at(o: Obj, s: Sel, column: i64, row: i64, create: bool) -> Obj = "objc_msgSend"
     fn layer_time(o: Obj, s: Sel, t: f64, from: Obj) -> f64 = "objc_msgSend"
     fn get_bi(o: Obj, s: Sel, a: i64) -> bool = "objc_msgSend"
+    fn get_ii(o: Obj, s: Sel, a: i64) -> i64 = "objc_msgSend"
     fn audio_size(object: u32, spot: u64, extra: u32, more: u64, size: u64) -> i32 = "AudioObjectGetPropertyDataSize"
     fn audio_get(object: u32, spot: u64, extra: u32, more: u64, size: u64, out: u64) -> i32 = "AudioObjectGetPropertyData"
     @c_symbol("systole_picked") fn picked_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>

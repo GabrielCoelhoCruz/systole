@@ -10,20 +10,35 @@ fn is_picking() -> bool needs { Rt } {
 }
 fn is_picked(table: Obj, row: i64) -> bool needs { Rt } { row >= 0 && Rt.get_bi(table, Rt.sel(c"isRowSelected:"), row) }
 
+/// The picked rows that a list of `n` has, first to last. The table knows them, so the others aren't asked.
+fn picked_rows(table: Obj, n: i64) -> Vec<i64> needs { Rt } {
+    let out: Vec<i64> = []
+    if gi(table, c"numberOfSelectedRows") == 0 { return out }
+    let all = m(table, c"selectedRowIndexes")
+    // After the last one comes a number larger than any row.
+    let row = gi(all, c"firstIndex")
+    while row < n {
+        out.push(row)
+        row = Rt.get_ii(all, Rt.sel(c"indexGreaterThanIndex:"), row)
+    }
+    out
+}
+
 /// The ids behind the picked rows, first to last.
 fn picked_ids(me: Obj, table: Obj) -> Obj needs { Rt } {
     let out = list()
-    if gi(table, c"numberOfSelectedRows") == 0 { return out }
     let rows = rows_of(me, table)
-    for i in 0..gi(table, c"numberOfRows") {
-        let id = if is_picked(table, i) { at(item(rows, i), c"id") } else { nil() }
+    for i in picked_rows(table, count(rows)) {
+        let id = at(item(rows, i), c"id")
         if id.ok() { let _ = mo(out, c"addObject:", id) }
     }
     out
 }
 
 /// The songs a menu line is about: all the picked ones when the click was on one of them.
-fn picked(me: Obj, line: Obj) -> Obj needs { Rt } {
+fn picked(me: Obj, line: Obj) -> Obj needs { Rt } { first_picked(me, line, std.i64.MAX) }
+/// No more than `most` of them.
+fn first_picked(me: Obj, line: Obj, most: i64) -> Obj needs { Rt } {
     let table = my(line, c"table")
     let rows = rows_of(me, table)
     let row = gi(table, c"clickedRow")
@@ -32,7 +47,15 @@ fn picked(me: Obj, line: Obj) -> Obj needs { Rt } {
         if is_song(item(rows, row)) { let _ = mo(out, c"addObject:", item(rows, row)) }
         return out
     }
-    for i in 0..count(rows) { if is_picked(table, i) && is_song(item(rows, i)) { let _ = mo(out, c"addObject:", item(rows, i)) } }
+    let left = most
+    for i in picked_rows(table, count(rows)) {
+        if left == 0 { break }
+        let song = item(rows, i)
+        if is_song(song) {
+            let _ = mo(out, c"addObject:", song)
+            left -= 1
+        }
+    }
     out
 }
 /// The ids of the Spotify songs among these.
@@ -54,7 +77,10 @@ fn name_of(songs: Obj) -> Obj needs { Rt } { if count(songs) == 1 { at(item(song
 pub fn on_picked(this: Obj, cmd: Sel, note: Obj) needs { Rt } {
     let table = m(note, c"object")
     let _ = keep(table, c"picks", picked_ids(this, table))
-    for r in 0..gi(table, c"numberOfRows") { dress(table, Rt.view_at(table, Rt.sel(c"viewAtColumn:row:makeIfNecessary:"), 0, r, false), r) }
+    // Only rows near the ones on screen have a view.
+    let views = m(m(table, c"subviews"), c"copy")
+    for i in 0..count(views) { dress_row(table, Rt.get_io(table, Rt.sel(c"rowForView:"), item(views, i))) }
+    let _ = m(views, c"release")
     if is_table(this, table, c"tableLarge") { head_line(this) }
 }
 

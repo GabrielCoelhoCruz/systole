@@ -514,8 +514,7 @@ pub fn on_fits(this: Obj, cmd: Sel, line: Obj) -> bool needs { Rt } {
     let row = clicked(this, line)
     let song = is_song(row)
     let spotify = is_spotify(row)
-    // Counting goes through the whole list, so only the lines for one song ask.
-    let some = (tag == 50 || tag == 51 || tag == 96) && count(picked(this, line)) > 1
+    let some = (tag == 50 || tag == 51 || tag == 96) && count(first_picked(this, line, 2)) > 1
     let fits = if tag == 31 || tag == 32 || tag == 93 { song } else if tag == 94 || tag == 99 { spotify } else if tag == 95 { spotify && is_table(this, my(line, c"table"), c"tableLarge") && my_n(this, c"section") == 7 && is_mine(this, my(this, c"openList")) } else if tag == 50 { !some && at(row, c"singerId").ok() } else if tag == 51 { !some && at(row, c"albumId").ok() } else if tag == 96 { !some && (spotify || opens(row)) } else if tag == 97 { at(row, c"list").ok() && is_mine(this, at(row, c"list")) } else if tag == 98 { at(row, c"list").ok() } else { true }
     let _ = mb(line, c"setHidden:", !fits)
     if tag == 31 { let _ = mo(line, c"setTitle:", if is_liked(this, row) { k(c"Unlike") } else { k(c"Like") }) }
