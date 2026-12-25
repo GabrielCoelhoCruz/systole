@@ -396,6 +396,9 @@ fn spotify_item(me: Obj, entity: Obj) needs { Rt } {
     let played = same(uri, my(me, c"doubted")) && my_n(me, c"doubtedPlays") == 1
     if !played && my_n(me, c"spAsked") == 0 && my_n(me, c"spPlaying") == 0 && my_n(me, c"follow") == 0 { return }
     let _ = keep(me, c"spUri", uri)
+    // Your Pause reached the song in doubt, so that one isn't the answer to what was asked for.
+    let paused = played && my_n(me, c"touched") > 0 && my_n(me, c"spPlaying") == 0
+    if paused { keep_n(me, c"spAsked", 0) }
     if my_n(me, c"spAsked") == 1 {
         // Spotify may answer with another release of the song, so any first answer counts.
         keep_n(me, c"spAsked", 0)
@@ -432,6 +435,8 @@ fn plays_asked(me: Obj) -> bool needs { Rt } { my_n(me, c"follow") == 0 && my(me
 /// so for three seconds only the song asked for counts. `tick_early` then asks Soloist again.
 fn is_old_news(me: Obj, json: Obj) -> bool needs { Rt } {
     let entity = at(json, c"item")
+    // The answer to a command says nothing about what plays, even with a song in it.
+    if same(at(json, c"type"), k(c"command_result")) { return false }
     if !entity.ok() || !plays_asked(me) || !is_just_asked(me) { return false }
     let uri = at(entity, c"uri")
     let waits = my_n(me, c"spAsked") == 1
@@ -447,6 +452,8 @@ fn is_old_news(me: Obj, json: Obj) -> bool needs { Rt } {
 fn put_in_doubt(me: Obj, json: Obj) needs { Rt } {
     keep_n(me, c"doubt", 1)
     let uri = at(at(json, c"item"), c"uri")
+    // That nothing plays says nothing about the song in doubt.
+    if !text_of(uri) || gi(uri, c"length") == 0 { return }
     if !same(uri, my(me, c"doubted")) {
         keep_n(me, c"doubtedPlays", 0)
         // What you did before this word came wasn't about this song.
@@ -463,6 +470,7 @@ fn by_hand(me: Obj) needs { Rt } {
     if my_n(me, c"doubt") == 1 { say(me, c"get_state") }
 }
 /// Whether Soloist answers what you just did with the song in doubt: it was in doubt already, or it played and now is paused.
+/// The phone can also have played and paused it by itself, just after your own Pause. That counts too: it is what Spotify has now.
 fn is_answer(me: Obj, json: Obj) -> bool needs { Rt } {
     if !same(at(at(json, c"item"), c"uri"), my(me, c"doubted")) { return false }
     my_n(me, c"touched") == 2 || (my_n(me, c"touched") == 1 && my_n(me, c"doubtedPlays") == 1 && same(at(json, c"status"), k(c"paused")))

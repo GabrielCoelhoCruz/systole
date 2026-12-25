@@ -396,3 +396,48 @@ test "a song that Soloist refuses doesn't go on showing Pause" {
         empty_player(me)
     }
 }
+
+test "word that nothing plays doesn't make Systole forget the phone's song that you paused" {
+    provide { Rt, KeysRt } {
+        // Song 3 is asked for, and nothing is heard of it before the phone starts song 42.
+        let me = asked_app()
+        recorded(me)
+        soloist_says(me, state_of(42, c"Theirs", c"playing", false, 1000))
+        toggle(me)
+        assert same(said(me), k(c"pause,get_state,"))
+        soloist_says(me, state_of(-1, c"", c"idle", true, 0))
+        soloist_says(me, state_of(42, c"Theirs", c"paused", false, 2000))
+        assert my_n(me, c"follow") == 1
+        assert same(at(current(me), c"id"), song_uri(42))
+        assert !is_playing(me)
+        empty_player(me)
+    }
+}
+
+test "a seek while old news stands and the song still loads keeps the queue" {
+    provide { Rt, KeysRt } {
+        let me = asked_app()
+        recorded(me)
+        soloist_says(me, state_of(42, c"Theirs", c"playing", false, 1000))
+        seek(me, 30.0)
+        soloist_says(me, state_of(42, c"Theirs", c"playing", false, 2000))
+        ours_plays(me)
+        assert is_ours(me)
+        empty_player(me)
+    }
+}
+
+test "only word of what plays is set aside, not the answer to a command" {
+    provide { Rt } {
+        let me = asked_app()
+        ours_plays(me)
+        let done = is_changed_to(42, c"Theirs")
+        put(done, c"type", k(c"command_result"))
+        put(done, c"command", k(c"pause"))
+        soloist_says(me, done)
+        assert my_n(me, c"doubt") == 0
+        soloist_says(me, is_changed_to(42, c"Theirs"))
+        assert my_n(me, c"doubt") == 1
+        empty_player(me)
+    }
+}
