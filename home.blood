@@ -63,12 +63,16 @@ fn opens(row: Obj) -> bool needs { Rt } { at(row, c"list").ok() || at(row, c"alb
 fn kept_names() -> [std.ffi.CStr; 10] { [c"recent", c"tops", c"always", c"oldest", c"singers", c"fresh", c"more", c"follows", c"albums", c"lists"] }
 /// Goes up when the rows in the file change shape, so a file from another version is left alone.
 const HOME_FORMAT: i64 = 1
+/// How long the shelves worked out from what you play most are left alone. They hardly change within a day, and take
+/// 15 of the questions Home asks.
+const MOST_LASTS: f64 = 21600.0
 
 /// Home as it was last seen, on this Mac only. A copy with another identity signs in by itself, so it has a file of its own.
 fn home_file(me: Obj) -> Obj needs { Rt } { list_file(me, c"home") }
 fn write_home(home: Obj, path: Obj) -> bool needs { Rt } {
     let d = json_of(c"format", num(HOME_FORMAT))
     for name in kept_names() { put(d, name, at(home, name)) }
+    for name in [c"mostAt", c"owner"] { put(d, name, at(home, name)) }
     Rt.send_oi(d, Rt.sel(c"writeToFile:atomically:"), path, 1).raw % 256 != 0
 }
 /// The kept Home, or nil when there is none that can be read.
@@ -86,6 +90,8 @@ fn read_home(path: Obj) -> Obj needs { Rt } {
         }
         if count(good) > 0 { put(home, name, good) }
     }
+    // Unless it says whose it is, all of it is asked for again.
+    if text_of(at(d, c"owner")) { for name in [c"mostAt", c"owner"] { put(home, name, at(d, name)) } }
     home
 }
 /// Keeps Home once its answers have stopped coming for a moment, so one refresh writes one file.
@@ -108,6 +114,16 @@ fn forget_home(me: Obj) needs { Rt } {
     show_home(me)
 }
 
+fn is_anothers(home: Obj, id: Obj) -> bool needs { Rt } { text_of(id) && at(home, c"owner").ok() && !same(at(home, c"owner"), id) }
+/// From here on Home says whose it is, as parts of it stay for hours.
+fn home_of(me: Obj, id: Obj) needs { Rt } {
+    let home = my(me, c"home")
+    if home.ok() && text_of(id) && !at(home, c"owner").ok() {
+        put(home, c"owner", id)
+        save_home_soon(me)
+    }
+}
+
 /// Each round of questions has a number, so an answer from before a reload or another sign-in doesn't count.
 fn home_mark(me: Obj) -> Obj needs { Rt } { join(join(k(c"home "), m(num(my_n(me, c"homeRound")), c"stringValue")), k(c" ")) }
 fn ask_home(me: Obj, path: Obj, part: Obj) needs { Rt } { api(me, path, join(home_mark(me), part)) }
@@ -123,7 +139,27 @@ fn recall_home(me: Obj) needs { Rt } {
     let kept = read_home(home_file(me))
     let _ = keep(me, c"home", if kept.ok() { kept } else { dict() })
 }
-/// Asks for everything on Home, at most once in ten minutes. What is there stays until its own answer comes.
+/// Whether the shelves from what you play most all came in lately. Without songs or artists there is nothing worth keeping.
+fn most_holds(home: Obj) -> bool needs { Rt } {
+    let age = Rt.now() - number(at(home, c"mostAt"))
+    age >= 0.0 && age < MOST_LASTS && count(at(home, c"tops")) > 0 && count(at(home, c"singers")) > 0
+}
+/// One of the answers that those shelves take is in. Only after the last one do they count as new, so one that was
+/// lost or refused has all of them asked for again the next time.
+fn most_came(me: Obj, part: Obj) needs { Rt } {
+    let left = my_n(me, c"mostLeft")
+    if left == 0 { return }
+    let singers = same(part, k(c"singers"))
+    if !singers && !same(part, k(c"tops")) && !same(part, k(c"always")) && !same(part, k(c"fresh")) && !Rt.get_bo(part, Rt.sel(c"hasPrefix:"), k(c"more ")) { return }
+    let home = my(me, c"home")
+    // Each artist takes two more.
+    left += if singers { 2 * std.num.min(SEEDS, count(at(home, c"singers"))) - 1 } else { -1 }
+    keep_n(me, c"mostLeft", left)
+    if left == 0 { put(home, c"mostAt", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.now())) }
+}
+
+/// Asks for everything on Home, at most once in ten minutes, and for what you play most at most once in six hours.
+/// What is there stays until its own answer comes.
 fn load_home(me: Obj) needs { Rt } {
     if !my(me, c"refresh").ok() { return }
     let last = my(me, c"homeAt")
@@ -133,9 +169,13 @@ fn load_home(me: Obj) needs { Rt } {
     forget_missed(me, c"home ")
     keep_n(me, c"homeRound", my_n(me, c"homeRound") + 1)
     ask_home(me, k(c"/me/player/recently-played?limit=50"), k(c"recent"))
-    ask_home(me, k(c"/me/top/tracks?limit=50&time_range=short_term"), k(c"tops"))
-    ask_home(me, k(c"/me/top/artists?limit=20&time_range=short_term"), k(c"singers"))
-    ask_home(me, k(c"/me/top/tracks?limit=50&time_range=long_term"), k(c"always"))
+    let most = !most_holds(my(me, c"home"))
+    keep_n(me, c"mostLeft", if most { 3 } else { 0 })
+    if most {
+        ask_home(me, k(c"/me/top/tracks?limit=50&time_range=short_term"), k(c"tops"))
+        ask_home(me, k(c"/me/top/artists?limit=20&time_range=short_term"), k(c"singers"))
+        ask_home(me, k(c"/me/top/tracks?limit=50&time_range=long_term"), k(c"always"))
+    }
     // At launch the hearts wait for this very page.
     let likes = liked_list(me)
     let shared = for_hearts(me, likes) && my(likes, c"what").ok() && my_n(likes, c"from") == 0
@@ -171,6 +211,7 @@ fn home_part(me: Obj, what: Obj, json: Obj, code: i64) needs { Rt } {
     }
     // A no is an answer: that shelf is left out.
     home_took(me, part, if ended == Ended.Refused { dict() } else { json })
+    if ended == Ended.Answered { most_came(me, part) }
 }
 fn home_took(me: Obj, part: Obj, json: Obj) needs { Rt } {
     take_home(me, part, json)

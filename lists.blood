@@ -154,11 +154,11 @@ fn forget_likes(me: Obj) needs { Rt } {
     let _ = keep(me, c"meId", nil())
     forget_lists(me)
 }
-/// Spotify said who is signed in. When the likes in the file are someone else's, they go with that account's Home and
+/// Spotify said who is signed in. When the likes or the Home from the last launch are someone else's, both go, with the
 /// sidebar, and this account's are read.
 fn i_am(me: Obj, id: Obj) needs { Rt } {
     let owner = my(liked_list(me), c"owner")
-    if text_of(id) && owner.ok() && !same(owner, id) {
+    if text_of(id) && owner.ok() && !same(owner, id) || is_anothers(my(me, c"home"), id) {
         forget_home(me)
         forget_likes(me)
         load_rail(me)
@@ -170,6 +170,7 @@ fn i_am(me: Obj, id: Obj) needs { Rt } {
         }
     }
     let _ = keep(me, c"meId", id)
+    home_of(me, id)
 }
 
 // ---- Asking.

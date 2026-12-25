@@ -192,3 +192,118 @@ test "after a sign-out no playlists are kept, and a late answer brings none back
         assert count(my(me, c"rowsLists")) == 0
     }
 }
+
+/// How many questions Home asked, and answers each with `code`, until none is left.
+fn serve_home(me: Obj, refuse: std.ffi.CStr = c"nothing") -> i64 needs { Rt } {
+    let asked: i64 = 0
+    while count(my(me, c"later")) > 0 {
+        let one = item(my(me, c"later"), 0)
+        let _ = mi(my(me, c"later"), c"removeObjectAtIndex:", 0)
+        asked += 1
+        let path = at(one, c"path")
+        let no = Rt.get_bo(path, Rt.sel(c"hasPrefix:"), k(refuse))
+        let songs = c"{\"total\":1,\"items\":[{\"uri\":\"spotify:track:1\",\"name\":\"One\",\"artists\":[{\"id\":\"a\",\"name\":\"A\"}]}]}"
+        let artists = c"{\"items\":[{\"id\":\"a\",\"name\":\"A\"},{\"id\":\"b\",\"name\":\"B\"}]}"
+        let json = from_json(if Rt.get_bo(path, Rt.sel(c"hasPrefix:"), k(c"/me/top/artists")) { artists } else if Rt.get_bo(path, Rt.sel(c"hasPrefix:"), k(c"/me/t")) { songs } else { c"{\"items\":[]}" })
+        home_part(me, at(one, c"what"), if no { dict() } else { json }, if no { 403 } else { 200 })
+    }
+    asked
+}
+/// Home opened again once ten minutes have gone by.
+fn home_again(me: Obj) needs { Rt } {
+    let _ = keep(me, c"homeAt", nil())
+    load_home(me)
+}
+fn home_app() -> Obj needs { Rt } {
+    let me = list_app()
+    let _ = keep(me, c"home", dict())
+    for name in shelf_names() { let _ = shelf(me, name, c"") }
+    me
+}
+
+test "what you play most is asked for once in six hours, also after another launch" {
+    provide { Rt } {
+        let me = home_app()
+        load_home(me)
+        // Seven, and two for each of the two artists.
+        assert serve_home(me) == 11
+        home_again(me)
+        assert serve_home(me) == 4
+        let path = a_file(c"home.plist")
+        // Nobody can tell whose this file is.
+        assert write_home(my(me, c"home"), path)
+        assert !most_holds(read_home(path))
+        home_of(me, k(c"me"))
+        assert my(me, c"homeSave").ok()
+        assert !is_anothers(my(me, c"home"), k(c"me")) && !is_anothers(my(me, c"home"), nil())
+        assert is_anothers(my(me, c"home"), k(c"other"))
+        assert write_home(my(me, c"home"), path)
+        let next = home_app()
+        let _ = keep(next, c"home", read_home(path))
+        load_home(next)
+        assert serve_home(next) == 4
+        assert count(at(my(next, c"home"), c"tops")) == 1
+        for ago in [21601.0f64, -60.0f64] {
+            put(my(next, c"home"), c"mostAt", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.now() - ago))
+            home_again(next)
+            assert serve_home(next) == 11
+        }
+        throw_away(path)
+    }
+}
+
+test "when one of its answers is missing or a no, what you play most is asked for again the next time" {
+    provide { Rt } {
+        for path in [c"/me/top/tracks?limit=50&time_range=short", c"/me/top/tracks?limit=50&time_range=long", c"/me/top/artists", c"/artists/b", c"/search"] {
+            let me = home_app()
+            load_home(me)
+            let _ = serve_home(me, path)
+            assert !at(my(me, c"home"), c"mostAt").ok()
+            home_again(me)
+            assert serve_home(me) == 11
+            home_again(me)
+            assert serve_home(me) == 4
+            // Lost on the way: the round after it starts over.
+            put(my(me, c"home"), c"mostAt", num(0))
+            home_again(me)
+            let _ = m(my(me, c"later"), c"removeLastObject")
+            let _ = mi(my(me, c"later"), c"removeObjectAtIndex:", 1)
+            let _ = serve_home(me)
+            home_again(me)
+            assert serve_home(me) == 11
+        }
+    }
+}
+
+test "a Home of another account goes, with its file, as soon as Spotify says who this is" {
+    provide { Rt } {
+        let folder = own_folder()
+        let me = home_app()
+        open_saves(me, folder)
+        load_home(me)
+        let _ = serve_home(me)
+        i_am(me, k(c"me"))
+        assert write_home(my(me, c"home"), home_file(me))
+        i_am(me, k(c"me"))
+        assert exists(home_file(me)) && most_holds(my(me, c"home"))
+        i_am(me, k(c"other"))
+        assert !exists(home_file(me)) && count(at(my(me, c"home"), c"tops")) == 0
+        load_home(me)
+        // The sidebar, the likes and who this is, and Home, which takes the first page of the likes from the second of these.
+        assert serve_home(me) == 13
+        throw_away(folder)
+    }
+}
+
+test "a file from before this, or without top songs, has everything asked for" {
+    provide { Rt } {
+        let me = home_app()
+        let home = my(me, c"home")
+        for name in kept_names() { put(home, name, rows_with(c"old")) }
+        load_home(me)
+        assert serve_home(me) == 11
+        let _ = mo(home, c"removeObjectForKey:", k(c"tops"))
+        home_again(me)
+        assert serve_home(me) == 11
+    }
+}
