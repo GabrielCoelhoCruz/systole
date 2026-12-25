@@ -275,6 +275,25 @@ test "when one of its answers is missing or a no, what you play most is asked fo
     }
 }
 
+test "a Home of another account goes, with its file, as soon as Spotify says who this is" {
+    provide { Rt } {
+        let folder = own_folder()
+        let me = home_app()
+        open_saves(me, folder)
+        load_home(me)
+        let _ = serve_home(me)
+        i_am(me, k(c"me"))
+        assert write_home(my(me, c"home"), home_file(me))
+        i_am(me, k(c"me"))
+        assert exists(home_file(me)) && most_holds(my(me, c"home"))
+        i_am(me, k(c"other"))
+        assert !exists(home_file(me)) && count(at(my(me, c"home"), c"tops")) == 0
+        load_home(me)
+        assert serve_home(me) == 11
+        throw_away(folder)
+    }
+}
+
 test "a file from before this, or without top songs, has everything asked for" {
     provide { Rt } {
         let me = home_app()
