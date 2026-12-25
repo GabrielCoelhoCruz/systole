@@ -277,9 +277,9 @@ fn set_volume(me: Obj, v: f64) needs { Rt } {
     for i in 0..count(sliders) { let _ = mf(item(sliders, i), c"setDoubleValue:", v) }
 }
 
+fn is_remote(address: Obj) -> bool needs { Rt } { address.ok() && Rt.get_bo(address, Rt.sel(c"hasPrefix:"), k(c"https:")) }
 fn player_item(address: Obj) -> Obj needs { Rt } {
-    let remote = Rt.get_bo(address, Rt.sel(c"hasPrefix:"), k(c"https:"))
-    let one = mo(cls(c"AVPlayerItem"), c"playerItemWithURL:", if remote { mo(cls(c"NSURL"), c"URLWithString:", address) } else { mo(cls(c"NSURL"), c"fileURLWithPath:", address) })
+    let one = mo(cls(c"AVPlayerItem"), c"playerItemWithURL:", if is_remote(address) { mo(cls(c"NSURL"), c"URLWithString:", address) } else { mo(cls(c"NSURL"), c"fileURLWithPath:", address) })
     let _ = keep(one, c"from", address)
     one
 }
@@ -290,13 +290,14 @@ fn put_on(me: Obj, address: Obj) needs { Rt } {
     let ready = my(me, c"upNext")
     let early = ready.ok() && same(my(ready, c"from"), address) && !is_broken(ready)
     let one = if early { ready } else { player_item(address) }
+    // It plays now, so it doesn't wait any more.
+    if early { let _ = keep(me, c"upNext", nil()) } else { drop_next(me) }
     // After a song in line the player is there already.
     if m(player, c"currentItem").raw != one.raw {
         empty_player(me)
         let _ = moo(player, c"insertItem:afterItem:", one, nil())
     }
     let _ = mi(player, c"setActionAtItemEnd:", 1)
-    let _ = keep(me, c"upNext", nil())
     let _ = keep(me, c"playing", one)
     keep_n(me, c"early", if early { 1 } else { 0 })
 }
@@ -304,10 +305,11 @@ fn empty_player(me: Obj) needs { Rt } {
     let player = my(me, c"player")
     let _ = mi(player, c"setActionAtItemEnd:", 1)
     let _ = m(player, c"removeAllItems")
-    for name in [c"upNext", c"playing", c"early"] { let _ = keep(me, name, nil()) }
+    drop_next(me)
+    for name in [c"playing", c"early"] { let _ = keep(me, name, nil()) }
 }
 
-// ---- The song that comes next waits, loaded, so it starts without a gap. The player holds it only near the end of this one.
+// ---- The song that comes next waits, loaded, so it starts without a gap. The player holds it only at the end of this one.
 
 /// Whether the song that waits can't be used: its file is gone, or the server didn't answer.
 fn is_broken(one: Obj) -> bool needs { Rt } { gi(one, c"status") == 2 || moo(m(one, c"asset"), c"statusOfValueForKey:error:", k(c"playable"), nil()).raw == 3 }
@@ -318,16 +320,23 @@ fn next_here(me: Obj) -> Obj needs { Rt } {
     let next = item(queue, next_index(my_n(me, c"index"), count(queue), Repeat.from_i64(my_n(me, c"repeat")), true))
     if is_spotify(next) { nil() } else { at(next, c"url") }
 }
-fn line_up(me: Obj, close: bool) needs { Rt } {
+/// Lets go of the song that waits, and stops what is still loading of it.
+fn drop_next(me: Obj) needs { Rt } {
+    let _ = m(m(my(me, c"upNext"), c"asset"), c"cancelLoading")
+    let _ = keep(me, c"upNext", nil())
+}
+/// `left` is how many seconds of this song are still to come.
+fn line_up(me: Obj, left: f64) needs { Rt } {
     let player = my(me, c"player")
     let now = m(player, c"currentItem")
     let ready = my(me, c"upNext")
     // The player has just moved on by itself; the word of the end is on its way.
     if ready.ok() && ready.raw == now.raw { return }
     let wanted = next_here(me)
+    let near = how_near(left, is_remote(wanted))
     // The player goes on by itself only with a song in line, so that is also how to tell.
     let lined = gi(player, c"actionAtItemEnd") == 0
-    let step = line_step(if !ready.ok() { Waits.Nobody } else if !same(my(ready, c"from"), wanted) { Waits.Stale } else if lined { Waits.Lined } else { Waits.Ready }, close && !is_broken(ready))
+    let step = line_step(if !ready.ok() { Waits.Nobody } else if !same(my(ready, c"from"), wanted) { Waits.Stale } else if lined { Waits.Lined } else { Waits.Ready }, if near == Near.Join && is_broken(ready) { Near.Load } else { near })
     if step == Line.Join {
         let _ = moo(player, c"insertItem:afterItem:", ready, now)
         let _ = mi(player, c"setActionAtItemEnd:", 0)
@@ -336,8 +345,8 @@ fn line_up(me: Obj, close: bool) needs { Rt } {
         let _ = mi(player, c"setActionAtItemEnd:", 1)
         let _ = mo(player, c"removeItem:", ready)
     }
-    if step == Line.Drop { let _ = keep(me, c"upNext", nil()) }
-    if wanted.ok() && (step == Line.Load || step == Line.Drop) {
+    if step == Line.Drop { drop_next(me) }
+    if wanted.ok() && near != Near.Far && (step == Line.Load || step == Line.Drop) {
         let one = keep(me, c"upNext", player_item(wanted))
         let _ = moo(m(one, c"asset"), c"loadValuesAsynchronouslyForKeys:completionHandler:", mo(k(c"playable,tracks,duration"), c"componentsSeparatedByString:", k(c",")), nil())
     }
@@ -346,7 +355,7 @@ fn line_up(me: Obj, close: bool) needs { Rt } {
 fn recheck_line(me: Obj) needs { Rt } {
     let player = my(me, c"player")
     let long = Rt.seconds(Rt.get_time(m(player, c"currentItem"), Rt.sel(c"duration")))
-    line_up(me, near_end(long - Rt.seconds(Rt.get_time(player, Rt.sel(c"currentTime")))))
+    line_up(me, long - Rt.seconds(Rt.get_time(player, Rt.sel(c"currentTime"))))
 }
 
 fn start(me: Obj) needs { Rt } {
