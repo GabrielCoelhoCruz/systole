@@ -95,3 +95,304 @@ test "the system's play command leaves a song that waits alone, and its pause co
         empty_player(me)
     }
 }
+
+// ---- Old news from another device, just after a song was asked for.
+
+/// An app that has just asked Soloist for song 3 of its five Spotify songs.
+fn asked_app() -> Obj needs { Rt } {
+    let me = line_app()
+    let songs = list()
+    for i in 0..5i64 {
+        let song = spotify_tune(i)
+        put(song, c"title", join(k(c"Song "), number_word(i)))
+        let _ = mo(songs, c"addObject:", song)
+    }
+    let _ = keep(me, c"queue", songs)
+    keep_n(me, c"index", 3)
+    keep_n(me, c"linked", 1)
+    // Never started, so what is said to it goes nowhere.
+    let net = mo(cls(c"NSURLSession"), c"sessionWithConfiguration:", m(cls(c"NSURLSessionConfiguration"), c"ephemeralSessionConfiguration"))
+    let _ = keep(me, c"wire", mo(net, c"webSocketTaskWithURL:", mo(cls(c"NSURL"), c"URLWithString:", k(c"ws://127.0.0.1:9"))))
+    let _ = keep(me, c"sent", make_block(Rt.sent_cb().raw()))
+    play_spotify(me, current(me))
+    me
+}
+/// Soloist's whole state: song `n`, or none when it is -1.
+fn state_of(n: i64, title: std.ffi.CStr, status: std.ffi.CStr, here: bool, ms: i64) -> Obj needs { Rt } {
+    let d = json_of(c"type", k(c"playback_state"))
+    put(d, c"status", k(status))
+    put(d, c"is_active", flag(here))
+    put(d, c"item", song_entity(n, title))
+    put(d, c"position", json_of(c"position_ms", num(ms)))
+    d
+}
+fn song_entity(n: i64, title: std.ffi.CStr) -> Obj needs { Rt } {
+    let e = json_of(c"uri", if n < 0 { k(c"") } else { song_uri(n) })
+    put(e, c"decorations", json_of(c"identity", json_of(c"name", k(title))))
+    e
+}
+fn is_changed_to(n: i64, title: std.ffi.CStr) -> Obj needs { Rt } {
+    let d = json_of(c"type", k(c"track_changed"))
+    put(d, c"item", song_entity(n, title))
+    d
+}
+/// Song 3 plays, as Soloist tells it after it was asked for.
+fn ours_plays(me: Obj) needs { Rt } {
+    soloist_says(me, is_changed_to(3, c"Song 3"))
+    soloist_says(me, state_of(3, c"Song 3", c"playing", true, 0))
+}
+fn some_time_later(me: Obj) needs { Rt } { let _ = keep(me, c"askedAt", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.media_time() - 3.5)) }
+fn is_ours(me: Obj) -> bool needs { Rt } { my_n(me, c"follow") == 0 && count(my(me, c"queue")) == 5 && my_n(me, c"index") == 3 && my_n(me, c"spPlaying") == 1 }
+
+test "another device's song that is told late doesn't take the place of the one just asked for" {
+    provide { Rt } {
+        for status in [c"playing", c"paused"] {
+            let me = asked_app()
+            ours_plays(me)
+            soloist_says(me, is_changed_to(42, c"Theirs"))
+            soloist_says(me, state_of(42, c"Theirs", status, false, 60000))
+            assert is_ours(me)
+            assert spotify_position(me) < 30.0
+            assert my_n(me, c"spHere") == 1
+            empty_player(me)
+        }
+    }
+}
+
+test "another device's song that is told before the one asked for isn't taken for its answer" {
+    provide { Rt } {
+        for status in [c"playing", c"paused"] {
+            let me = asked_app()
+            soloist_says(me, state_of(42, c"Theirs", status, false, 60000))
+            soloist_says(me, state_of(-1, c"", c"idle", true, 0))
+            assert is_ours(me)
+            ours_plays(me)
+            assert is_ours(me)
+            assert my_n(me, c"spAsked") == 0
+            empty_player(me)
+        }
+    }
+}
+
+test "a song that starts long after it was asked for keeps the queue, whatever was told before it" {
+    provide { Rt } {
+        let me = asked_app()
+        some_time_later(me)
+        soloist_says(me, state_of(42, c"Theirs", c"playing", false, 60000))
+        ours_plays(me)
+        assert is_ours(me)
+        empty_player(me)
+    }
+}
+
+test "another release of the song asked for counts at once when it has the same name, and later when not" {
+    provide { Rt } {
+        let me = asked_app()
+        soloist_says(me, state_of(77, c"Song 3", c"playing", true, 0))
+        assert my_n(me, c"spAsked") == 0
+        soloist_says(me, state_of(42, c"Theirs", c"playing", false, 60000))
+        soloist_says(me, state_of(77, c"Song 3", c"playing", true, 0))
+        assert is_ours(me)
+        some_time_later(me)
+        soloist_says(me, state_of(77, c"Song 3", c"playing", true, 3000))
+        assert is_ours(me)
+        let other = asked_app()
+        soloist_says(other, state_of(77, c"Song 3 - Remastered", c"playing", true, 0))
+        assert my_n(other, c"spAsked") == 1
+        some_time_later(other)
+        soloist_says(other, state_of(77, c"Song 3 - Remastered", c"playing", true, 3000))
+        assert is_ours(other)
+        assert my_n(other, c"spAsked") == 0
+        empty_player(me)
+        empty_player(other)
+    }
+}
+
+test "a song picked on the phone just after one here is asked about again, and then followed" {
+    provide { Rt } {
+        let me = asked_app()
+        ours_plays(me)
+        soloist_says(me, state_of(42, c"Theirs", c"playing", false, 1000))
+        tick_early(me)
+        // Too soon to ask.
+        assert my_n(me, c"doubt") == 1
+        some_time_later(me)
+        tick_early(me)
+        assert my_n(me, c"doubt") == 0
+        soloist_says(me, state_of(42, c"Theirs", c"playing", false, 4000))
+        assert my_n(me, c"follow") == 1
+        assert count(my(me, c"queue")) == 1
+        empty_player(me)
+    }
+}
+
+test "what is asked again waits for the sign-in, and a new song starts the doubt over" {
+    provide { Rt } {
+        let me = asked_app()
+        soloist_says(me, state_of(42, c"Theirs", c"playing", false, 1000))
+        some_time_later(me)
+        keep_n(me, c"linked", 0)
+        tick_early(me)
+        assert my_n(me, c"doubt") == 1
+        keep_n(me, c"linked", 1)
+        play_spotify(me, current(me))
+        assert my_n(me, c"doubt") == 0
+        empty_player(me)
+    }
+}
+
+test "while another app's queue plays, its next song counts at once" {
+    provide { Rt } {
+        let me = asked_app()
+        ours_plays(me)
+        follow_spotify(me)
+        soloist_says(me, state_of(42, c"Theirs", c"playing", false, 1000))
+        assert same(at(current(me), c"id"), song_uri(42))
+        empty_player(me)
+    }
+}
+
+test "a song from this Mac ends the doubt about the Spotify one before it" {
+    provide { Rt } {
+        let me = asked_app()
+        ours_plays(me)
+        let _ = Rt.send_io(my(me, c"queue"), Rt.sel(c"replaceObjectAtIndex:withObject:"), 3, tune(1))
+        start(me)
+        soloist_says(me, state_of(42, c"Theirs", c"playing", false, 1000))
+        assert my_n(me, c"follow") == 1
+        empty_player(me)
+    }
+}
+
+test "a song that waits starts with Soloist's first word of what plays after the sign-in" {
+    provide { Rt } {
+        let me = asked_app()
+        keep_n(me, c"linked", 0)
+        keep_n(me, c"awaits", 1)
+        keep_n(me, c"spAsked", 0)
+        keep_n(me, c"spPlaying", 0)
+        let _ = keep(me, c"askedAt", nil())
+        start_or_wait(me)
+        soloist_says(me, state_of(-1, c"", c"idle", false, 0))
+        assert my(me, c"pickBy").ok()
+        keep_n(me, c"linked", 1)
+        soloist_says(me, is_changed_to(42, c"Theirs"))
+        assert my(me, c"pickBy").ok()
+        soloist_says(me, state_of(-1, c"", c"idle", true, 0))
+        assert !my(me, c"pickBy").ok()
+        assert my_n(me, c"spAsked") == 1
+        assert is_ours(me)
+        empty_player(me)
+    }
+}
+
+/// Song 3 plays here, then the phone starts song 42.
+fn doubted_app() -> Obj needs { Rt } {
+    let me = asked_app()
+    ours_plays(me)
+    soloist_says(me, is_changed_to(42, c"Theirs"))
+    soloist_says(me, state_of(42, c"Theirs", c"playing", false, 1000))
+    assert is_ours(me)
+    me
+}
+
+test "Pause just after the phone took over shows the phone's song, which is what got paused" {
+    provide { Rt, KeysRt } {
+        let me = doubted_app()
+        recorded(me)
+        toggle(me)
+        // What plays is asked at once, not after the three seconds.
+        assert same(said(me), k(c"pause,get_state,"))
+        soloist_says(me, state_of(42, c"Theirs", c"paused", false, 2000))
+        assert my_n(me, c"follow") == 1
+        assert same(at(current(me), c"id"), song_uri(42))
+        assert !is_playing(me)
+        // Play goes on with what is shown.
+        toggle(me)
+        assert Rt.get_bo(said(me), Rt.sel(c"hasSuffix:"), k(c",play,"))
+        empty_player(me)
+    }
+}
+
+test "Pause just before word of the phone's song shows that song too" {
+    provide { Rt, KeysRt } {
+        let me = asked_app()
+        ours_plays(me)
+        recorded(me)
+        toggle(me)
+        assert same(said(me), k(c"pause,"))
+        soloist_says(me, state_of(42, c"Theirs", c"playing", false, 1000))
+        assert my_n(me, c"follow") == 0
+        soloist_says(me, state_of(42, c"Theirs", c"paused", false, 2000))
+        assert my_n(me, c"follow") == 1
+        assert !is_playing(me)
+        empty_player(me)
+    }
+}
+
+test "a seek just after the phone took over shows the phone's song" {
+    provide { Rt, KeysRt } {
+        let me = doubted_app()
+        recorded(me)
+        seek(me, 30.0)
+        assert same(said(me), k(c"seek,get_state,"))
+        soloist_says(me, state_of(42, c"Theirs", c"playing", false, 30000))
+        assert my_n(me, c"follow") == 1
+        empty_player(me)
+    }
+}
+
+test "Pause after old news from the phone pauses the song here and keeps the queue" {
+    provide { Rt, KeysRt } {
+        let me = doubted_app()
+        recorded(me)
+        toggle(me)
+        soloist_says(me, state_of(3, c"Song 3", c"paused", true, 1000))
+        // Late word of yet another song is still in doubt.
+        soloist_says(me, is_changed_to(43, c"Another"))
+        soloist_says(me, state_of(43, c"Another", c"playing", false, 1000))
+        assert my_n(me, c"follow") == 0
+        assert count(my(me, c"queue")) == 5
+        assert !is_playing(me)
+        // Long after that, a paused song on the phone says nothing.
+        some_time_later(me)
+        soloist_says(me, state_of(3, c"Song 3", c"paused", true, 1000))
+        soloist_says(me, state_of(43, c"Another", c"paused", false, 1000))
+        assert my_n(me, c"follow") == 0
+        empty_player(me)
+    }
+}
+
+test "the phone's song is shown after the three seconds, even if it was paused there by then" {
+    provide { Rt } {
+        let me = doubted_app()
+        some_time_later(me)
+        tick_early(me)
+        soloist_says(me, state_of(42, c"Theirs", c"paused", false, 2000))
+        assert my_n(me, c"follow") == 1
+        empty_player(me)
+    }
+}
+
+test "a song that Soloist refuses doesn't go on showing Pause" {
+    provide { Rt, KeysRt } {
+        let me = asked_app()
+        recorded(me)
+        // At the sign-in there is word of nothing playing, which is older than the song asked for.
+        soloist_says(me, state_of(-1, c"", c"idle", true, 0))
+        assert is_playing(me)
+        let no = json_of(c"type", k(c"error"))
+        put(no, c"message", k(c"no"))
+        soloist_says(me, no)
+        soloist_says(me, no)
+        assert same(said(me), k(c"get_state,"))
+        soloist_says(me, state_of(-1, c"", c"idle", true, 0))
+        assert !is_playing(me)
+        assert count(my(me, c"queue")) == 5
+        // A new try starts over.
+        play_spotify(me, current(me))
+        soloist_says(me, state_of(-1, c"", c"idle", true, 0))
+        assert is_playing(me)
+        empty_player(me)
+    }
+}

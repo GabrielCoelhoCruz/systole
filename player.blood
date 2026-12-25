@@ -261,8 +261,12 @@ fn is_playing(me: Obj) -> bool needs { Rt } {
 fn position(me: Obj) -> f64 needs { Rt } {
     if is_spotify(current(me)) { spotify_position(me) } else { clock_position(me) }
 }
+fn seek_there(me: Obj, seconds: f64) needs { Rt } { tell(me, c"seek", c"position_ms", num((seconds * 1000.0).to_i64())) }
 fn seek(me: Obj, seconds: f64) needs { Rt } {
-    if is_spotify(current(me)) { tell(me, c"seek", c"position_ms", num((seconds * 1000.0).to_i64())) } else {
+    if is_spotify(current(me)) {
+        seek_there(me, seconds)
+        by_hand(me)
+    } else {
         let player = my(me, c"player")
         let one = my(me, c"playing")
         let done = my(me, c"seeked")
@@ -372,7 +376,14 @@ pub fn on_clocked(this: Obj, cmd: Sel, news: Obj) needs { Rt } {
 /// Changes how loud it is without changing the setting.
 fn loud(me: Obj, v: f64) needs { Rt } {
     let _ = Rt.send_f32(my(me, c"player"), Rt.sel(c"setVolume:"), (v * v).to_f32())
+    if my_n(me, c"linked") == 0 || !my(me, c"wire").ok() { keep_n(me, c"volumeUntold", 1) }
     tell(me, c"set_volume", c"volume", num((v * 100.0).to_i64()))
+}
+/// Soloist starts with the volume of that moment and hears nothing until it has signed in, so a change in between is told then.
+fn volume_after_sign_in(me: Obj) needs { Rt } {
+    if my_n(me, c"volumeUntold") == 0 { return }
+    keep_n(me, c"volumeUntold", 0)
+    loud(me, loudness())
 }
 fn set_volume(me: Obj, v: f64) needs { Rt } {
     loud(me, v)
@@ -496,7 +507,13 @@ fn toggle(me: Obj) needs { Rt } {
     let player = my(me, c"player")
     if my(me, c"pickBy").ok() { drop_early(me) } else if !current(me).ok() { choose(me, my(me, c"rowsLarge"), 0) } else if is_spotify(current(me)) {
         // With nothing loaded yet, as after a restart, the song has to be asked for by name.
-        if my_n(me, c"spPlaying") == 1 { say(me, c"pause") } else if my(me, c"spUri").ok() && spotify_position(me) > 0.0 { say(me, c"play") } else if my_n(me, c"follow") == 1 {
+        if my_n(me, c"spPlaying") == 1 {
+            say(me, c"pause")
+            by_hand(me)
+        } else if my(me, c"spUri").ok() && spotify_position(me) > 0.0 {
+            say(me, c"play")
+            by_hand(me)
+        } else if my_n(me, c"follow") == 1 {
             // Another app's queue: `start` would save it over Systole's own. One that has ended needs its song named.
             tell(me, c"play", c"uri", if my_n(me, c"spIdle") == 1 { at(current(me), c"id") } else { nil() })
         } else { start_or_wait(me) }

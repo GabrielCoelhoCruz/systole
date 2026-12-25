@@ -21,13 +21,53 @@ test "the quick look for Soloist's port ends when Soloist is gone, has stopped, 
     }
 }
 
+/// Gives an app a line to Soloist that only writes down what is said: sending adds the message to a list.
+fn recorded(me: Obj) needs { Rt, KeysRt } {
+    let line = keep(me, c"wire", list())
+    let kind = m(line, c"class")
+    let _ = Rt.method_o(kind, Rt.sel(c"sendMessage:completionHandler:"), KeysRt.body(kind, Rt.sel(c"addObject:")), c"v@:@@")
+}
+/// The commands said so far, with a comma behind each.
+fn said(me: Obj) -> Obj needs { Rt } {
+    let out = k(c"")
+    for i in 0..count(my(me, c"wire")) {
+        let bytes = mi(m(item(my(me, c"wire"), i), c"string"), c"dataUsingEncoding:", 4)
+        let json = Rt.send_oio(cls(c"NSJSONSerialization"), Rt.sel(c"JSONObjectWithData:options:error:"), bytes, 0, nil())
+        out = join(join(out, at(json, c"command")), k(c","))
+        if at(json, c"volume").ok() { out = join(join(out, m(at(json, c"volume"), c"stringValue")), k(c",")) }
+    }
+    out
+}
+
 test "nothing is asked of Soloist before it has signed in, since it would only refuse" {
-    provide { Rt } {
+    provide { Rt, KeysRt } {
         let me = m(new(c"NSObject"), c"autorelease")
-        // A list has no way to send, so a try would end the test here.
-        let _ = keep(me, c"wire", list())
+        recorded(me)
         say(me, c"play")
         tell(me, c"seek", c"position_ms", num(0))
-        assert my(me, c"wire").ok()
+        assert same(said(me), k(c""))
+        keep_n(me, c"linked", 1)
+        say(me, c"play")
+        assert same(said(me), k(c"play,"))
+    }
+}
+
+test "a volume changed before the sign-in is told once after it, and one that wasn't changed isn't" {
+    provide { Rt, KeysRt } {
+        let me = line_app()
+        recorded(me)
+        volume_after_sign_in(me)
+        assert same(said(me), k(c""))
+        loud(me, 0.3)
+        assert same(said(me), k(c""))
+        keep_n(me, c"linked", 1)
+        volume_after_sign_in(me)
+        volume_after_sign_in(me)
+        assert same(said(me), join(join(k(c"set_volume,"), m(num((loudness() * 100.0).to_i64()), c"stringValue")), k(c",")))
+        // Signed in, it is told at once.
+        loud(me, 0.3)
+        volume_after_sign_in(me)
+        assert Rt.get_bo(said(me), Rt.sel(c"hasSuffix:"), k(c",set_volume,30,"))
+        empty_player(me)
     }
 }
