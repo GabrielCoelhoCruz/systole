@@ -23,7 +23,8 @@ The whole player again, one click away in the menu bar.
 | Memory, signed in, Home just opened | **101 MB** | 951 MB |
 | On disk | **26 MB** (0.8 MB app + 25 MB Soloist) | 449 MB |
 | Launch to first window, signed out | **524 ms** | 717 ms |
-| CPU, Home open, another device playing | **about 2%** | 35 to 45% |
+| CPU of the app's own processes, Home open, another device playing | **about 2%** | 35 to 45% |
+| CPU macOS spends drawing the screen meanwhile, window in sight | **about 10%** | not measured |
 
 Measured on one M5 Pro Mac with macOS 27.2 and other work running. Memory is the footprint that Activity Monitor
 shows, for the app and every process it started.
@@ -33,6 +34,10 @@ shows, for the app and every process it started.
 - **Spotify's numbers, launch and CPU** are from 23 December, with both apps on the same account and neither making the
   sound. Launch is the middle of seven runs, taken in turns. Spotify had an animated song video on screen, which is
   part of its CPU.
+- **Drawing the screen** is work macOS does for every app, in a process of its own called WindowServer. While a song plays
+  the record turns, and with the window in sight that took 10% of one processor core on a 240 Hz screen on 24 December.
+  Until the record was held to 30 pictures a second it took 45%. With the record still, the whole screen took about 2%.
+  Spotify makes WindowServer work too, but it wasn't on this Mac any more to measure.
 - **Since then** launch shows no measurable difference. Systole's app now does a third of the work while a song plays, and
   a twentieth while it is paused, counted in processor instructions. The film still shows the first version's 114 MB.
 
