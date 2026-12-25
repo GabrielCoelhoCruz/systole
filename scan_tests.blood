@@ -103,3 +103,65 @@ test "a growing list is shown after a second, and then as it grows by a tenth" {
     assert !worth_showing(9.0, 99, 1000)
     assert worth_showing(9.0, 100, 1000)
 }
+
+/// The size and date the way the first versions saved them.
+priv fn old_facts(path: Obj) -> Obj needs { Rt } { moo(files(), c"attributesOfItemAtPath:error:", m(path, c"stringByResolvingSymlinksInPath"), nil()) }
+priv fn write_file(path: Obj, bytes: i64, date: Obj) needs { Rt } {
+    let _ = Rt.send_oi(mi(cls(c"NSMutableData"), c"dataWithLength:", bytes), Rt.sel(c"writeToFile:atomically:"), path, 0)
+    let facts = dict()
+    put(facts, c"NSFileModificationDate", date)
+    let _ = Rt.send_ooo(files(), Rt.sel(c"setAttributes:ofItemAtPath:error:"), facts, path, nil())
+}
+/// Whether a song saved with the first versions' size and date counts as unchanged, also once it was saved and read back.
+priv fn stays(path: Obj) -> bool needs { Rt } {
+    let old = old_facts(path)
+    let entry = entry_of(song_at("/m/1.mp3", "One"), at(old, c"NSFileSize"), at(old, c"NSFileModificationDate"))
+    let back = item(index_of(index_data(listed(entry)), folder("/m")), 0)
+    let now = facts_of(path)
+    let size = at(now, c"NSURLFileSizeKey")
+    let date = at(now, c"NSURLContentModificationDateKey")
+    is_unchanged(entry, size, date) && is_unchanged(back, size, date)
+}
+
+test "the size and date of a file are those already saved, so no song is read again" {
+    provide { Rt } {
+        let dir = own_folder()
+        for i in 0..200i64 {
+            let path = join(dir, join(k(c"/"), join(number_word(i), k(c".mp3"))))
+            // Between 1984 and 2042, with every fraction of a second the disk keeps.
+            let seconds = Rt.random(1800000000).to_f64() - 500000000.0 + Rt.random(1000000000).to_f64() / 1000000000.0
+            write_file(path, Rt.random(5000).to_i64(), day(seconds))
+            assert stays(path)
+        }
+        for name in [c"/Caf\u{e9} \u{1f3a7}.mp3", c"/100%20 #?.mp3", c"/a:b.mp3", c"/empty.MP3"] {
+            write_file(join(dir, k(name)), 0, day(-978307200.0))
+            assert stays(join(dir, k(name)))
+        }
+        throw_away(dir)
+    }
+}
+
+test "a link has the size and date of the file it leads to" {
+    provide { Rt } {
+        let dir = own_folder()
+        let song = join(dir, k(c"/song.mp3"))
+        let link = join(dir, k(c"/link.mp3"))
+        let far = join(dir, k(c"/far.mp3"))
+        write_file(song, 1234, day(700000000.123456))
+        let _ = Rt.send_ooo(files(), Rt.sel(c"createSymbolicLinkAtPath:withDestinationPath:error:"), link, song, nil())
+        let _ = Rt.send_ooo(files(), Rt.sel(c"createSymbolicLinkAtPath:withDestinationPath:error:"), far, link, nil())
+        for path in [song, link, far] {
+            assert stays(path)
+            assert same(at(facts_of(path), c"NSURLFileSizeKey"), num(1234))
+        }
+        // A change behind the link counts.
+        let before = facts_of(far)
+        write_file(song, 1235, day(700000000.123456))
+        assert same(at(before, c"NSURLFileSizeKey"), num(1234))
+        assert same(at(facts_of(far), c"NSURLFileSizeKey"), num(1235))
+        assert stays(far)
+        throw_away(song)
+        assert !at(facts_of(song), c"NSURLFileSizeKey").ok()
+        throw_away(dir)
+    }
+}
