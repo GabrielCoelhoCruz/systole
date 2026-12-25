@@ -16,9 +16,11 @@ fn request_for(how: std.ffi.CStr, address: std.ffi.CStr) -> Obj needs { Rt } {
 }
 fn get_it(me: Obj, what: std.ffi.CStr, now: f64) -> Obj needs { Rt } { ask_net(me, request_for(c"GET", c"http://127.0.0.1:1/v1/me/tracks"), k(what), now) }
 fn sign_again(me: Obj, now: f64) -> Obj needs { Rt } { ask_net(me, request_for(c"POST", c"http://127.0.0.1:1/api/token"), k(c"token"), now) }
-fn send_like(me: Obj, now: f64) -> Obj needs { Rt } {
-    keep_n(me, c"changesOut", my_n(me, c"changesOut") + 1)
-    ask_net(me, request_for(c"PUT", c"http://127.0.0.1:1/v1/me/library?uris=spotify%3Atrack%3A1"), k(c"did like spotify:track:1"), now)
+fn send_like(me: Obj, now: f64) -> Obj needs { Rt } { turn_like(me, c"PUT", now) }
+/// Likes the song, or with DELETE takes that back.
+fn turn_like(me: Obj, how: std.ffi.CStr, now: f64) -> Obj needs { Rt } {
+    for name in [c"changesMade", c"changesOut"] { keep_n(me, name, my_n(me, name) + 1) }
+    ask_net(me, request_for(how, c"http://127.0.0.1:1/v1/me/library?uris=spotify%3Atrack%3A1"), k(c"did like spotify:track:1"), now)
 }
 /// Lets the app's timer run from one moment to another.
 fn pass(me: Obj, from: f64, to: f64) needs { Rt } {
@@ -350,5 +352,39 @@ test "the window says that it is still trying, and stops when an answer came" {
         assert it_counts(me, copy_at(next, 0), 200, 26.1)
         tick_net(me, 26.5)
         assert same(m(label, c"stringValue"), k(c"Nothing here yet."))
+    }
+}
+
+/// A change that got its answer, as `did` leaves the app.
+fn change_done(me: Obj, q: Obj, now: f64) needs { Rt } {
+    let tasks = my(q, c"tasks")
+    assert it_counts(me, item(tasks, count(tasks) - 1), 200, now)
+    keep_n(me, c"changesOut", my_n(me, c"changesOut") - 1)
+}
+
+test "a like that was taken back is never sent again, also after the later change is done" {
+    provide { Rt } {
+        let me = net_app()
+        let liked = send_like(me, 0.0)
+        pass(me, 0.0, 4.0)
+        let unliked = turn_like(me, c"DELETE", 4.2)
+        change_done(me, unliked, 4.5)
+        assert my_n(me, c"changesOut") == 1
+        pass(me, 5.0, 40.0)
+        assert sent(liked) == 1
+    }
+}
+
+test "of two changes that waited for the same sign-in none is sent again" {
+    provide { Rt } {
+        let me = net_app()
+        // Both were made before either went out.
+        for name in [c"changesMade", c"changesOut"] { keep_n(me, name, 2) }
+        let address = c"http://127.0.0.1:1/v1/me/library?uris=spotify%3Atrack%3A1"
+        let liked = ask_net(me, request_for(c"PUT", address), k(c"did like spotify:track:1"), 0.0)
+        let unliked = ask_net(me, request_for(c"DELETE", address), k(c"did like spotify:track:1"), 0.0)
+        change_done(me, unliked, 0.2)
+        pass(me, 0.5, 40.0)
+        assert sent(liked) == 1
     }
 }
