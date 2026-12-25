@@ -376,7 +376,14 @@ pub fn on_clocked(this: Obj, cmd: Sel, news: Obj) needs { Rt } {
 /// Changes how loud it is without changing the setting.
 fn loud(me: Obj, v: f64) needs { Rt } {
     let _ = Rt.send_f32(my(me, c"player"), Rt.sel(c"setVolume:"), (v * v).to_f32())
+    if my_n(me, c"linked") == 0 || !my(me, c"wire").ok() { keep_n(me, c"volumeUntold", 1) }
     tell(me, c"set_volume", c"volume", num((v * 100.0).to_i64()))
+}
+/// Soloist starts with the volume of that moment and hears nothing until it has signed in, so a change in between is told then.
+fn volume_after_sign_in(me: Obj) needs { Rt } {
+    if my_n(me, c"volumeUntold") == 0 { return }
+    keep_n(me, c"volumeUntold", 0)
+    loud(me, loudness())
 }
 fn set_volume(me: Obj, v: f64) needs { Rt } {
     loud(me, v)

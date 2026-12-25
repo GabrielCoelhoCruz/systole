@@ -124,6 +124,7 @@ fn start_soloist(me: Obj) needs { Rt } {
     let task = keep(me, c"soloist", m(new(c"NSTask"), c"autorelease"))
     let args = words_of(c"-n Systole --integrator-name systole --ws 127.0.0.1:0 -i")
     let _ = mo(args, c"addObject:", m(num((loudness() * 100.0).to_i64()), c"stringValue"))
+    keep_n(me, c"volumeUntold", 0)
     let _ = mo(args, c"addObject:", k(c"--data-dir"))
     let _ = mo(args, c"addObject:", soloist_data())
     sound_options(args)
@@ -294,6 +295,7 @@ fn soloist_says(me: Obj, json: Obj) needs { Rt } {
         if my_n(me, c"linked") == 1 {
             if !saved(c"soloistPaired").ok() { save(c"soloistPaired", num(1)) }
             keep_n(me, c"awaits", 0)
+            volume_after_sign_in(me)
             say(me, c"get_state")
             go_on(me)
         }

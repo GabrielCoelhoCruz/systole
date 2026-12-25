@@ -51,3 +51,23 @@ test "nothing is asked of Soloist before it has signed in, since it would only r
         assert same(said(me), k(c"play,"))
     }
 }
+
+test "a volume changed before the sign-in is told once after it, and one that wasn't changed isn't" {
+    provide { Rt, KeysRt } {
+        let me = line_app()
+        recorded(me)
+        volume_after_sign_in(me)
+        assert same(said(me), k(c""))
+        loud(me, 0.3)
+        assert same(said(me), k(c""))
+        keep_n(me, c"linked", 1)
+        volume_after_sign_in(me)
+        volume_after_sign_in(me)
+        assert same(said(me), join(join(k(c"set_volume,"), m(num((loudness() * 100.0).to_i64()), c"stringValue")), k(c",")))
+        // Signed in, it is told at once.
+        loud(me, 0.3)
+        volume_after_sign_in(me)
+        assert Rt.get_bo(said(me), Rt.sel(c"hasSuffix:"), k(c",set_volume,30,"))
+        empty_player(me)
+    }
+}
