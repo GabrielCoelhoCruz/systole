@@ -361,29 +361,76 @@ fn list_liked(me: Obj, uris: Obj, on: bool) needs { Rt } {
     if !one.ok() { return }
     drop_question(one)
     let rows = copy_list(my(one, c"rows"))
-    let all = mo(uris, c"componentsSeparatedByString:", k(c","))
-    for i in 0..count(all) {
-        let where = place(rows, item(all, i))
-        let by: i64 = if on { 1 } else { -1 }
-        if on && where < 0 {
-            let fresh = known_song(me, item(all, i))
-            if fresh.ok() {
-                shift(rows, 0, by)
-                put(fresh, c"spot", num(0))
-                put(fresh, c"added", mo(m(new(c"NSISO8601DateFormatter"), c"autorelease"), c"stringFromDate:", m(cls(c"NSDate"), c"date")))
-                let _ = Rt.send_oi(rows, Rt.sel(c"insertObject:atIndex:"), fresh, 0)
-            } else { distrust(one) }
-        } else if !on && where >= 0 {
-            shift(rows, where + 1, by)
-            let _ = mi(rows, c"removeObjectAtIndex:", where)
+    let ids = mo(uris, c"componentsSeparatedByString:", k(c","))
+    let _ = keep(one, c"rows", if on { with_liked(me, one, rows, ids) } else { without_liked(one, rows, ids) })
+}
+/// `known_song` for many at once: a copy of each song this app has at hand, by id.
+fn known_songs(me: Obj, ids: Obj) -> Obj needs { Rt } {
+    let wanted = mo(cls(c"NSMutableSet"), c"setWithArray:", ids)
+    let out = dict()
+    for name in [c"rowsLarge", c"rowsAll", c"queue", c"rowsSmall"] {
+        let songs = my(me, name)
+        for i in 0..count(songs) {
+            if gi(wanted, c"count") == 0 { return out }
+            let song = item(songs, i)
+            if has(wanted, song) {
+                let _ = moo(out, c"setObject:forKey:", started_from(song, nil()), at(song, c"id"))
+                let _ = mo(wanted, c"removeObject:", at(song, c"id"))
+            }
         }
-        // One that isn't among the songs read so far is further down, and doesn't move the next page.
-        let below = !on && where < 0 && my_n(one, c"reached") < my_n(one, c"total")
-        let moves = on == (where < 0)
-        if moves || below { keep_n(one, c"total", my_n(one, c"total") + by) }
-        if moves { keep_n(one, c"reached", my_n(one, c"reached") + by) }
     }
-    let _ = keep(one, c"rows", rows)
+    out
+}
+/// The kept likes with these songs on top, the last one first.
+fn with_liked(me: Obj, one: Obj, rows: Obj, ids: Obj) -> Obj needs { Rt } {
+    let there = ids_of(rows)
+    let missing = list()
+    for i in 0..count(ids) { if !Rt.get_bo(there, Rt.sel(c"containsObject:"), item(ids, i)) { let _ = mo(missing, c"addObject:", item(ids, i)) } }
+    let songs = known_songs(me, missing)
+    let now = mo(m(new(c"NSISO8601DateFormatter"), c"autorelease"), c"stringFromDate:", m(cls(c"NSDate"), c"date"))
+    let fresh = list()
+    let more: i64 = 0
+    for i in 0..count(missing) {
+        let id = item(missing, i)
+        // One that was picked twice is there by its second turn.
+        if !Rt.get_bo(there, Rt.sel(c"containsObject:"), id) {
+            more += 1
+            let song = mo(songs, c"objectForKey:", id)
+            if song.ok() {
+                put(song, c"added", now)
+                let _ = mo(fresh, c"addObject:", song)
+                let _ = mo(there, c"addObject:", id)
+            } else { distrust(one) }
+        }
+    }
+    keep_n(one, c"total", my_n(one, c"total") + more)
+    keep_n(one, c"reached", my_n(one, c"reached") + more)
+    shift(rows, 0, count(fresh))
+    let out = copy_list(m(m(fresh, c"reverseObjectEnumerator"), c"allObjects"))
+    for i in 0..count(out) { put(item(out, i), c"spot", num(i)) }
+    let _ = mo(out, c"addObjectsFromArray:", rows)
+    out
+}
+/// The kept likes without these songs. The ones below move up.
+fn without_liked(one: Obj, rows: Obj, ids: Obj) -> Obj needs { Rt } {
+    // Counted, as a song can be picked twice.
+    let gone = mo(cls(c"NSCountedSet"), c"setWithArray:", ids)
+    let out = list()
+    let taken: i64 = 0
+    for i in 0..count(rows) {
+        let song = item(rows, i)
+        if taken > 0 { put(song, c"spot", num(spot_of(song) - taken)) }
+        if has(gone, song) {
+            let _ = mo(gone, c"removeObject:", at(song, c"id"))
+            taken += 1
+        } else { let _ = mo(out, c"addObject:", song) }
+    }
+    // One that isn't among the songs read so far is further down, and doesn't move the next page.
+    let further = my_n(one, c"total") - my_n(one, c"reached")
+    let below = std.num.min(count(ids) - taken, std.num.max(further, 0))
+    keep_n(one, c"total", my_n(one, c"total") - taken - below)
+    keep_n(one, c"reached", my_n(one, c"reached") - taken)
+    out
 }
 /// The kept songs may be wrong: Spotify didn't do what was asked, or this app can't follow what it did.
 /// Loading starts over from the first page, as only a full load makes the list sure again.

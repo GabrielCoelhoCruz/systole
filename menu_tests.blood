@@ -1,0 +1,182 @@
+/// The menu on a row, and its "Add to playlist", have the lines they had when each line counted the picked songs.
+namespace systole
+
+pub extern service MenuRt {
+    fn mouse(o: Obj, s: Sel, kind: i64, x: f64, y: f64, flags: u64, when: f64, window: i64, context: Obj, number: i64, clicks: i64, pressure: f32) -> Obj = "objc_msgSend"
+}
+
+/// An app with songs in the large list and playlists at the side, and the real menus on both.
+fn menu_app(songs: i64, lists: i64) -> Obj needs { Rt } {
+    let _ = m(cls(c"NSApplication"), c"sharedApplication")
+    let me = if cls(c"SystoleDelegate").ok() { m(new(c"SystoleDelegate"), c"autorelease") } else { delegate() }
+    for name in [c"adders", c"rowsLarge", c"rowsLists", c"queue", c"later", c"liked"] { let _ = keep(me, name, list()) }
+    let _ = keep(me, c"savedIds", dict())
+    let _ = keep(me, c"meId", k(c"me"))
+    keep_n(me, c"section", 7)
+    for i in 0..songs { let _ = mo(my(me, c"rowsLarge"), c"addObject:", menu_song(i)) }
+    for i in 0..lists {
+        let row = dict()
+        put(row, c"id", ns("list:p$i"))
+        put(row, c"list", ns("p$i"))
+        put(row, c"title", ns("Playlist $i"))
+        // Every third one is somebody else's, only followed.
+        put(row, c"ownerId", if i % 3 == 2 { k(c"friend") } else { k(c"me") })
+        let _ = mo(my(me, c"rowsLists"), c"addObject:", row)
+    }
+    for name in [c"tableLarge", c"tableLists"] {
+        let _ = table(me, name)
+        let t = my(me, name)
+        // On its own, so a point in the list is where the row is.
+        let _ = m(t, c"removeFromSuperview")
+        let _ = m(t, c"reloadData")
+        let _ = m(t, c"sizeToFit")
+    }
+    fill_adders(me)
+    me
+}
+/// Row 3 is the same song as row 2, 4 is a file on this Mac, 5 has no artist or album page, 6 is an album; the rest are Spotify's.
+fn menu_song(i: i64) -> Obj needs { Rt } {
+    let song = dict()
+    let n = if i == 3 { 2 } else { i }
+    put(song, c"title", ns("Song $n"))
+    put(song, c"id", if i == 4 { k(c"/Music/4.m4a") } else if i == 6 { k(c"album:6") } else { ns("spotify:track:$n") })
+    if i == 6 { put(song, c"album", k(c"6")) }
+    if i != 4 && i != 5 {
+        put(song, c"singerId", k(c"singer"))
+        put(song, c"albumId", k(c"album"))
+    }
+    song
+}
+fn pick_rows(t: Obj, rows: Vec<i64>) needs { Rt } {
+    let all = m(cls(c"NSMutableIndexSet"), c"indexSet")
+    for row in rows { let _ = mi(all, c"addIndex:", row) }
+    let _ = Rt.send_ob(t, Rt.sel(c"selectRowIndexes:byExtendingSelection:"), all, false)
+}
+/// A right click on a row, or under the last one, as AppKit hands it to the list.
+fn right_click(t: Obj, row: i64) needs { Rt, MenuRt } {
+    // Outside a window the list is its own page, measured from the bottom.
+    let y = (gi(t, c"numberOfRows") - row).to_f64() * gf(t, c"rowHeight") - 8.0
+    let event = MenuRt.mouse(cls(c"NSEvent"), Rt.sel(c"mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:"), 3, 20.0, y, 0, 0.0, 0, nil(), 0, 1, 1.0)
+    let _ = mo(t, c"menuForEvent:", event)
+}
+
+/// What the menu said about a line when every line counted the picked songs: hidden or not, enabled or not, and its title.
+fn line_before(me: Obj, line: Obj) -> Obj needs { Rt } {
+    if gb(line, c"isSeparatorItem") { return k(c"---") }
+    let tag = gi(line, c"tag")
+    let row = clicked(me, line)
+    let song = is_song(row)
+    let spotify = is_spotify(row)
+    let some = count(picked(me, line)) > 1
+    let fits = if tag == 31 || tag == 32 || tag == 93 { song } else if tag == 94 || tag == 99 { spotify } else if tag == 95 { spotify && is_table(me, my(line, c"table"), c"tableLarge") && my_n(me, c"section") == 7 && is_mine(me, my(me, c"openList")) } else if tag == 50 { !some && at(row, c"singerId").ok() } else if tag == 51 { !some && at(row, c"albumId").ok() } else if tag == 96 { !some && (spotify || opens(row)) } else if tag == 97 { at(row, c"list").ok() && is_mine(me, at(row, c"list")) } else if tag == 98 { at(row, c"list").ok() } else { true }
+    let title = if tag == 31 { if is_liked(me, row) { k(c"Unlike") } else { k(c"Like") } } else { m(line, c"title") }
+    line_words(tag, title, !fits, fits, gi(line, c"state"))
+}
+priv fn line_words(tag: i64, title: Obj, hidden: bool, enabled: bool, mark: i64) -> Obj needs { Rt } {
+    join(ns("$tag hidden=$hidden enabled=$enabled mark=$mark "), title)
+}
+fn line_now(line: Obj) -> Obj needs { Rt } {
+    if gb(line, c"isSeparatorItem") { return k(c"---") }
+    line_words(gi(line, c"tag"), m(line, c"title"), gb(line, c"isHidden"), gb(line, c"isEnabled"), gi(line, c"state"))
+}
+/// Opens the menu as AppKit does, and says whether every line is as it was. Its lines go in `said`.
+fn opens_as_before(me: Obj, menu: Obj, said: Obj) -> bool needs { Rt } {
+    let before = list()
+    for i in 0..gi(menu, c"numberOfItems") { let _ = mo(before, c"addObject:", line_before(me, mi(menu, c"itemAtIndex:", i))) }
+    let _ = m(menu, c"update")
+    if gi(menu, c"numberOfItems") != count(before) { return false }
+    for i in 0..count(before) {
+        let now = line_now(mi(menu, c"itemAtIndex:", i))
+        let _ = mo(said, c"addObject:", now)
+        if !same(now, item(before, i)) { return false }
+    }
+    true
+}
+/// Right clicks a row with these picked, and checks its menu and "Add to playlist".
+fn same_menus(me: Obj, t: Obj, picks: Vec<i64>, row: i64, said: Obj) -> bool needs { Rt, MenuRt } {
+    pick_rows(t, picks)
+    right_click(t, row)
+    if gi(t, c"clickedRow") != (if row < gi(t, c"numberOfRows") { row } else { -1 }) { return false }
+    if gi(t, c"numberOfSelectedRows") != picks.len().to_i64() { return false }
+    let menu = m(t, c"menu")
+    opens_as_before(me, menu, said) && opens_as_before(me, m(mi(menu, c"itemWithTag:", 94), c"submenu"), said)
+}
+fn first_rows(n: i64) -> Vec<i64> {
+    let out: Vec<i64> = []
+    for i in 0..n { out.push(i) }
+    out
+}
+
+test "the menu on a song is the same whatever is picked" {
+    provide { Rt, MenuRt } {
+        let me = menu_app(12, 9)
+        let t = my(me, c"tableLarge")
+        let _ = moo(my(me, c"savedIds"), c"setObject:forKey:", num(1), k(c"spotify:track:0"))
+        let picks: Vec<Vec<i64>> = [[], [0], [1], [4], [5], [6], [0, 1], [2, 3], [4, 5], [1, 6], [0, 4, 7, 11], first_rows(12)]
+        let checked: i64 = 0
+        // The list is your own playlist, one you follow, the liked songs.
+        for page in [(c"p0", 7i64), (c"p2", 7i64), (c"", 5i64)] {
+            let _ = keep(me, c"openList", k(page.0))
+            keep_n(me, c"section", page.1)
+            for some in picks {
+                // Row 12 is the empty space under the songs.
+                for row in 0..13i64 {
+                    let pool = new(c"NSAutoreleasePool")
+                    let fine = same_menus(me, t, some, row, list())
+                    let _ = m(pool, c"drain")
+                    assert fine
+                    checked += 1
+                }
+            }
+        }
+        assert checked == 3 * 12 * 13
+    }
+}
+
+test "the menu on a playlist is the same, your own or one you follow" {
+    provide { Rt, MenuRt } {
+        let me = menu_app(5, 6)
+        for who in [k(c"me"), nil()] {
+            let _ = keep(me, c"meId", who)
+            for row in 0..7i64 {
+                assert same_menus(me, my(me, c"tableLists"), [], row, list())
+                if row < 6 { assert same_menus(me, my(me, c"tableLists"), [row], row, list()) }
+            }
+        }
+    }
+}
+
+test "Add to playlist has a line for each playlist of yours, with none, one or 500" {
+    provide { Rt, MenuRt } {
+        for lists in [0i64, 1i64, 500i64] {
+            let me = menu_app(60, lists)
+            let t = my(me, c"tableLarge")
+            let some: Vec<Vec<i64>> = [[], [1], [1, 7], first_rows(60)]
+            for picks in some {
+                assert same_menus(me, t, picks, 1, list())
+                let sub = item(my(me, c"adders"), 0)
+                let spot: i64 = 2
+                for i in 0..lists { if i % 3 != 2 {
+                    let line = mi(sub, c"itemAtIndex:", spot)
+                    assert same(line_now(line), ns("99 hidden=false enabled=true mark=0 Playlist $i"))
+                    assert same(at(my(line, c"list"), c"list"), ns("p$i"))
+                    spot += 1
+                } }
+                assert gi(sub, c"numberOfItems") == spot
+                assert same(m(mi(sub, c"itemAtIndex:", 0), c"title"), k(c"New playlist…"))
+            }
+        }
+    }
+}
+
+test "going to the artist or album, and copying a link, are for one song" {
+    provide { Rt, MenuRt } {
+        let me = menu_app(12, 3)
+        let t = my(me, c"tableLarge")
+        let some: Vec<(Vec<i64>, bool)> = [([], false), ([1], false), ([1, 7], true), ([2, 3], false), ([7, 8], false), ([1, 6], false), (first_rows(12), true)]
+        for pick in some {
+            assert same_menus(me, t, pick.0, 1, list())
+            for tag in [50i64, 51i64, 96i64] { assert gb(mi(m(t, c"menu"), c"itemWithTag:", tag), c"isHidden") == pick.1 }
+        }
+    }
+}

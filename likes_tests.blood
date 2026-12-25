@@ -1,0 +1,235 @@
+/// Liking many Spotify songs at once has to leave everything as one at a time did: the kept list, the hearts and what
+/// Spotify is asked. The slow way it was first done is kept here to compare with.
+namespace systole
+
+/// The kept likes after one song at a time, each looked up and put in or taken out by itself.
+fn list_one_by_one(me: Obj, ids: Obj, on: bool) needs { Rt } {
+    let one = liked_list(me)
+    if !one.ok() { return }
+    drop_question(one)
+    let rows = copy_list(my(one, c"rows"))
+    let by: i64 = if on { 1 } else { -1 }
+    for i in 0..count(ids) {
+        let where = place(rows, item(ids, i))
+        if on && where < 0 {
+            let fresh = known_song(me, item(ids, i))
+            if fresh.ok() {
+                shift(rows, 0, by)
+                put(fresh, c"spot", num(0))
+                put(fresh, c"added", k(c"now"))
+                let _ = Rt.send_oi(rows, Rt.sel(c"insertObject:atIndex:"), fresh, 0)
+            } else { distrust(one) }
+        } else if !on && where >= 0 {
+            shift(rows, where + 1, by)
+            let _ = mi(rows, c"removeObjectAtIndex:", where)
+        }
+        let below = !on && where < 0 && my_n(one, c"reached") < my_n(one, c"total")
+        let moves = on == (where < 0)
+        if moves || below { keep_n(one, c"total", my_n(one, c"total") + by) }
+        if moves { keep_n(one, c"reached", my_n(one, c"reached") + by) }
+    }
+    let _ = keep(one, c"rows", rows)
+}
+/// Likes or unlikes these Spotify songs 40 at a time, each part with its own turn of the list and the hearts.
+fn like_in_parts(me: Obj, songs: Obj) needs { Rt } {
+    let hearts = my(me, c"savedIds")
+    let on = false
+    for i in 0..count(songs) { if !mo(hearts, c"objectForKey:", at(item(songs, i), c"id")).ok() { on = true } }
+    let ids = list()
+    for i in 0..count(songs) {
+        let id = at(item(songs, i), c"id")
+        if mo(hearts, c"objectForKey:", id).ok() != on { let _ = mo(ids, c"addObject:", id) }
+    }
+    let from: i64 = 0
+    while from < count(ids) {
+        let some = some_of(ids, from, 40)
+        let uris = mo(some, c"componentsJoinedByString:", k(c","))
+        keep_n(me, c"changesMade", my_n(me, c"changesMade") + 1)
+        keep_n(me, c"changesOut", my_n(me, c"changesOut") + 1)
+        list_one_by_one(me, some, on)
+        ask_spotify(me, if on { k(c"PUT") } else { k(c"DELETE") }, library_path(uris), nil(), join(k(c"did like "), uris))
+        for i in 0..count(some) {
+            let id = item(some, i)
+            if mo(hearts, c"objectForKey:", id).ok() { let _ = mo(hearts, c"removeObjectForKey:", id) } else { let _ = moo(hearts, c"setObject:forKey:", num(1), id) }
+        }
+        from += 40
+    }
+}
+
+/// Everything a like can change, to compare. The songs are copies, as a later change would reach them.
+fn all_of(me: Obj) -> Obj needs { Rt } {
+    let one = liked_list(me)
+    let out = list()
+    for name in [c"total", c"reached", c"unsure", c"from"] { let _ = mo(out, c"addObject:", num(my_n(one, name))) }
+    for name in [c"what", c"held", c"coming", c"askAt"] { let _ = mo(out, c"addObject:", flag(my(one, name).ok())) }
+    for name in [c"changesMade", c"changesOut"] { let _ = mo(out, c"addObject:", num(my_n(me, name))) }
+    let rows = list()
+    for i in 0..count(my(one, c"rows")) {
+        let row = m(m(item(my(one, c"rows"), i), c"mutableCopy"), c"autorelease")
+        // The two were liked a moment apart.
+        if at(row, c"added").ok() { put(row, c"added", k(c"now")) }
+        let _ = mo(rows, c"addObject:", row)
+    }
+    for part in [rows, m(m(my(me, c"savedIds"), c"copy"), c"autorelease"), copy_list(my(me, c"later")), copy_list(my(me, c"doubts"))] { let _ = mo(out, c"addObject:", part) }
+    out
+}
+/// The songs with these numbers, as rows of an open playlist that say where they are from.
+fn rows_for(picks: Vec<i64>) -> Obj needs { Rt } {
+    let out = list()
+    for n in picks {
+        let row = song(n)
+        put(row, c"spot", num(count(out)))
+        put(row, c"from", k(c"a playlist"))
+        let _ = mo(out, c"addObject:", row)
+    }
+    out
+}
+/// An app whose first `read` of `total` likes are known, with a gap after every seventh for a song that can't be shown.
+fn liking_app(read: i64, total: i64) -> Obj needs { Rt } {
+    let me = list_app()
+    let one = take_list(me, k(c"/me/tracks?limit=50"), 5)
+    for i in 0..read {
+        let row = song(i)
+        put(row, c"spot", num(i + i / 7))
+        let _ = mo(my(one, c"rows"), c"addObject:", row)
+        let _ = moo(my(me, c"savedIds"), c"setObject:forKey:", num(1), song_uri(i))
+    }
+    keep_n(one, c"reached", read + read / 7)
+    keep_n(one, c"total", total + total / 7)
+    me
+}
+/// Whether liking or unliking these all at once leaves the same as in parts, one song at a time.
+fn same_for(read: i64, total: i64, picks: Vec<i64>) -> bool needs { Rt } {
+    let old = liking_app(read, total)
+    let new = liking_app(read, total)
+    for me in [old, new] { let _ = keep(me, c"rowsLarge", rows_for(picks)) }
+    like_in_parts(old, my(old, c"rowsLarge"))
+    like_all(new, my(new, c"rowsLarge"))
+    same(all_of(old), all_of(new))
+}
+fn from_to(first: i64, end: i64) -> Vec<i64> {
+    let out: Vec<i64> = []
+    for i in first..end { out.push(i) }
+    out
+}
+fn next_random(seed: i64) -> i64 { (seed * 1103515245 + 12345) % 2147483648 }
+
+test "liking or unliking many at once leaves what one at a time did" {
+    provide { Rt } {
+        // None, none of them liked, all of them, some, and more than were read so far.
+        assert same_for(60, 60, [])
+        assert same_for(60, 60, from_to(200, 330))
+        assert same_for(130, 130, from_to(0, 130))
+        assert same_for(100, 100, from_to(50, 180))
+        assert same_for(100, 400, from_to(0, 100))
+        assert same_for(0, 0, from_to(0, 90))
+    }
+}
+
+test "a song picked twice counts as it did one at a time" {
+    provide { Rt } {
+        assert same_for(10, 10, [50, 51, 50, 3, 51])
+        assert same_for(10, 10, [3, 4, 3])
+        assert same_for(10, 40, [3, 4, 3, 5, 5])
+        // The two are in different questions to Spotify.
+        let picks = from_to(100, 150)
+        picks.push(100)
+        assert same_for(10, 10, picks)
+    }
+}
+
+test "any mix of liked, new and repeated songs comes out the same" {
+    provide { Rt } {
+        let seed: i64 = 12345
+        for round in 0..150i64 {
+            let pool = new(c"NSAutoreleasePool")
+            seed = next_random(seed)
+            let read = seed / 8 % 60
+            let total = read + (if round % 3 == 0 { 0 } else { seed / 512 % 40 })
+            let picks: Vec<i64> = []
+            for _ in 0..2 + seed / 64 % 90 {
+                seed = next_random(seed)
+                // Every other round only liked ones, which unlikes them.
+                picks.push(if round % 2 == 0 && read > 0 { seed / 256 % read } else { seed / 256 % 120 })
+            }
+            assert same_for(read, total, picks)
+            let _ = m(pool, c"drain")
+        }
+    }
+}
+
+test "songs the app doesn't have, or has twice, leave the kept list as one at a time did" {
+    provide { Rt } {
+        let seed: i64 = 777
+        for round in 0..150i64 {
+            let pool = new(c"NSAutoreleasePool")
+            let ids = list()
+            for _ in 0..1 + round % 30 {
+                seed = next_random(seed)
+                let _ = mo(ids, c"addObject:", song_uri(seed / 256 % 90))
+            }
+            for on in [true, false] {
+                let old = liking_app(40, 40 + round % 5)
+                let new = liking_app(40, 40 + round % 5)
+                for me in [old, new] {
+                    let _ = keep(me, c"queue", rows_for(from_to(35, 60)))
+                    // Pages that shifted while they were read can give a song twice.
+                    let _ = mo(my(liked_list(me), c"rows"), c"addObjectsFromArray:", rows_for([5, 6]))
+                }
+                list_one_by_one(old, ids, on)
+                list_liked(new, mo(ids, c"componentsJoinedByString:", k(c",")), on)
+                assert same(all_of(old), all_of(new))
+            }
+            let _ = m(pool, c"drain")
+        }
+    }
+}
+
+/// Likes or unlikes many while the likes still load, and lets the page that was on its way come in after that.
+fn while_loading(picks: Vec<i64>, at_once: bool, code: i64) -> Obj needs { Rt } {
+    let me = list_app()
+    load_saved(me)
+    drop_others(me)
+    let _ = serve(me, up_to(180), c"", 2)
+    let late = at(item(my(me, c"later"), 0), c"what")
+    let _ = keep(me, c"later", list())
+    let songs = keep(me, c"rowsLarge", rows_for(picks))
+    if at_once { like_all(me, songs) } else { like_in_parts(me, songs) }
+    let steps = list()
+    let _ = mo(steps, c"addObject:", all_of(me))
+    list_page(me, late, answer(up_to(180), 100), 200)
+    let _ = mo(steps, c"addObject:", all_of(me))
+    // The second question fails, or all are done. Then the likes are read again.
+    let asked = keep(me, c"sent", my(me, c"later"))
+    let _ = keep(me, c"later", list())
+    for i in 0..count(asked) { did(me, at(item(asked, i), c"what"), nil(), if i == 1 { code } else { 200 }) }
+    let _ = mo(steps, c"addObject:", all_of(me))
+    tick_lists(me)
+    let _ = mo(steps, c"addObject:", all_of(me))
+    steps
+}
+
+test "a page that arrives in the middle, and a part that fails, end as they did one at a time" {
+    provide { Rt } {
+        for code in [200i64, 500, 429, 400, 0, -1] {
+            assert same(while_loading(from_to(60, 160), false, code), while_loading(from_to(60, 160), true, code))
+            assert same(while_loading(from_to(0, 100), false, code), while_loading(from_to(0, 100), true, code))
+        }
+    }
+}
+
+test "when Spotify refuses one part of many likes, only those hearts turn back" {
+    provide { Rt } {
+        let me = liking_app(10, 10)
+        like_all(me, keep(me, c"rowsLarge", rows_for(from_to(100, 200))))
+        assert count(my(me, c"later")) == 3
+        let asked = copy_list(my(me, c"later"))
+        did(me, at(item(asked, 0), c"what"), nil(), 200)
+        did(me, at(item(asked, 1), c"what"), nil(), 500)
+        did(me, at(item(asked, 2), c"what"), nil(), 200)
+        for n in 100..200i64 { assert mo(my(me, c"savedIds"), c"objectForKey:", song_uri(n)).ok() == (n < 140 || n >= 180) }
+        assert count(my(liked_list(me), c"rows")) == 70
+        assert my_n(liked_list(me), c"unsure") == 1
+        assert my_n(me, c"changesOut") == 0
+    }
+}

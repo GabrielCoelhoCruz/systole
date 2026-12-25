@@ -190,6 +190,7 @@ pub fn on_ready(this: Obj, cmd: Sel, note: Obj) needs { Rt } {
     // Lets go of old covers by itself; one that is needed again is fetched again.
     let _ = mi(keep(this, c"covers", m(new(c"NSCache"), c"autorelease")), c"setCountLimit:", 80)
     let _ = keep(this, c"waiting", dict())
+    let _ = keep(this, c"asking", m(cls(c"NSMutableSet"), c"set"))
     // Reads covers inside files, as work you wait for.
     let _ = mi(keep(this, c"reader", m(new(c"NSOperationQueue"), c"autorelease")), c"setQualityOfService:", 25)
     let _ = keep(this, c"queue", copy_list(saved(c"queue")))

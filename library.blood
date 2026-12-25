@@ -11,7 +11,6 @@ fn change(me: Obj, how: std.ffi.CStr, path: Obj, body: Obj, what: Obj) needs { R
     }
     keep_n(me, c"changesMade", my_n(me, c"changesMade") + 1)
     keep_n(me, c"changesOut", my_n(me, c"changesOut") + 1)
-    if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"like ")) { list_liked(me, mi(what, c"substringFromIndex:", 5), same(k(how), k(c"PUT"))) }
     ask_spotify(me, k(how), path, body, join(k(c"did "), what))
 }
 /// Ends a request that never left this Mac. True when it was a change, which has to be taken back on screen.
@@ -100,6 +99,7 @@ fn flip_saved(me: Obj, uris: Obj) needs { Rt } {
 fn like_on_spotify(me: Obj, track: Obj) needs { Rt } {
     let uri = at(track, c"id")
     let on = !mo(my(me, c"savedIds"), c"objectForKey:", uri).ok()
+    if my(me, c"refresh").ok() { list_liked(me, uri, on) }
     change(me, if on { c"PUT" } else { c"DELETE" }, library_path(uri), nil(), join(k(c"like "), uri))
     if my(me, c"refresh").ok() {
         flip_saved(me, uri)
@@ -518,7 +518,8 @@ pub fn on_fits(this: Obj, cmd: Sel, line: Obj) -> bool needs { Rt } {
     let row = clicked(this, line)
     let song = is_song(row)
     let spotify = is_spotify(row)
-    let some = count(picked(this, line)) > 1
+    // Counting goes through the whole list, so only the lines for one song ask.
+    let some = (tag == 50 || tag == 51 || tag == 96) && count(picked(this, line)) > 1
     let fits = if tag == 31 || tag == 32 || tag == 93 { song } else if tag == 94 || tag == 99 { spotify } else if tag == 95 { spotify && is_table(this, my(line, c"table"), c"tableLarge") && my_n(this, c"section") == 7 && is_mine(this, my(this, c"openList")) } else if tag == 50 { !some && at(row, c"singerId").ok() } else if tag == 51 { !some && at(row, c"albumId").ok() } else if tag == 96 { !some && (spotify || opens(row)) } else if tag == 97 { at(row, c"list").ok() && is_mine(this, at(row, c"list")) } else if tag == 98 { at(row, c"list").ok() } else { true }
     let _ = mb(line, c"setHidden:", !fits)
     if tag == 31 { let _ = mo(line, c"setTitle:", if is_liked(this, row) { k(c"Unlike") } else { k(c"Like") }) }
