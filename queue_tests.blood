@@ -139,3 +139,37 @@ test "a question is only asked again when nobody could answer it" {
     // Too many questions has a wait of its own.
     assert !unanswered(429)
 }
+
+test "the next song gets ready, then stands behind this one at the end" {
+    assert line_step(Waits.Nobody, Near.Far) == Line.Leave
+    assert line_step(Waits.Nobody, Near.Load) == Line.Load
+    assert line_step(Waits.Nobody, Near.Join) == Line.Load
+    assert line_step(Waits.Ready, Near.Load) == Line.Leave
+    assert line_step(Waits.Ready, Near.Join) == Line.Join
+    assert line_step(Waits.Lined, Near.Join) == Line.Leave
+}
+
+test "a song that waits but is no longer next goes" {
+    for near in [Near.Far, Near.Load, Near.Join] { assert line_step(Waits.Stale, near) == Line.Drop }
+}
+
+test "a seek away from the end takes the next song out of the line but keeps it" {
+    for near in [Near.Far, Near.Load] {
+        assert line_step(Waits.Lined, near) == Line.Part
+        assert line_step(Waits.Ready, near) == Line.Leave
+    }
+}
+
+test "a file loads at any time, a song from a server only in the last ten seconds" {
+    assert how_near(200.0, false) == Near.Load
+    assert how_near(200.0, true) == Near.Far
+    assert how_near(10.0, true) == Near.Far
+    assert how_near(9.9, true) == Near.Load
+    for remote in [false, true] {
+        assert how_near(2.0, remote) == Near.Load
+        assert how_near(1.9, remote) == Near.Join
+    }
+    // A stream can have no known length.
+    assert how_near(0.0 / 0.0, true) == Near.Far
+    assert how_near(0.0 / 0.0, false) == Near.Load
+}

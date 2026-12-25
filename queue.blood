@@ -110,3 +110,29 @@ pub fn side_by_side(spots: Vec<i64>) -> bool {
 /// How often Soloist has stopped in a row, now that it did again `apart` seconds after the last time.
 /// One that stops less than a minute later belongs to the same trouble.
 pub fn stops_in_a_row(before: i64, apart: f64) -> i64 { if apart < 60.0 { before + 1 } else { 1 } }
+
+/// The song that waits to play after this one: there is none, it isn't the next one any more, it is ready, or
+/// it stands in line right behind the one that plays.
+@derive(Copy, Eq) pub enum Waits { Nobody, Stale, Ready, Lined }
+
+/// What to do about it: nothing, get the next one ready if there is one, let go of it, put it in line, or take it out and keep it ready.
+@derive(Copy, Eq) pub enum Line { Leave, Load, Drop, Join, Part }
+
+/// How near the end of this song is: too far to do anything, near enough to load the next one, or to put it in line.
+@derive(Copy, Eq) pub enum Near { Far, Load, Join }
+
+/// `left` is in seconds. A server is only asked when the song is all but sure to play, since it may count each question as
+/// a play; ten seconds is enough for a slow one. In line, going on after a pause is slower, so that comes last.
+pub fn how_near(left: f64, remote: bool) -> Near {
+    if left < 2.0 { return .Join }
+    if !remote || left < 10.0 { .Load } else { .Far }
+}
+
+pub fn line_step(who: Waits, near: Near) -> Line {
+    match who {
+        .Nobody => if near == Near.Far { .Leave } else { .Load }
+        .Stale => .Drop
+        .Ready => if near == Near.Join { .Join } else { .Leave }
+        .Lined => if near == Near.Join { .Leave } else { .Part }
+    }
+}
