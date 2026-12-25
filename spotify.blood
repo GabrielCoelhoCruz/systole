@@ -146,13 +146,28 @@ fn loudness() -> f64 needs { Rt } {
 /// A block with no captured state, laid out as the Objective-C runtime expects one.
 /// The app makes each one once, and never frees them.
 fn make_block(call: u64) -> Obj needs { Rt } {
-    let about = Rt.calloc(1, 16)
-    poke(about + 8, 32, 8)
     let b = Rt.calloc(1, 32)
     poke(b, Rt.dlsym(18446744073709551614, c"_NSConcreteGlobalBlock"), 8)
     poke(b + 8, 268435456, 8)
     poke(b + 16, call, 8)
-    poke(b + 24, about, 8)
+    poke(b + 24, block_about(32).raw, 8)
+    Obj { raw: b }
+}
+/// What a block says about itself: how many bytes it has. Blocks of one kind share it, and it is never freed.
+fn block_about(size: u64) -> Obj needs { Rt } {
+    let about = Rt.calloc(1, 16)
+    poke(about + 8, size, 8)
+    Obj { raw: about }
+}
+/// A block that carries an object, which it doesn't keep alive, at byte 32 and a number at byte 40. It is laid out as one on
+/// the stack, so whoever keeps it copies it, and the caller frees this one. `about` is a `block_about(48)`.
+fn carrying_block(call: u64, about: Obj, o: Obj, n: i64) -> Obj needs { Rt } {
+    let b = Rt.calloc(1, 48)
+    poke(b, Rt.dlsym(18446744073709551614, c"_NSConcreteStackBlock"), 8)
+    poke(b + 16, call, 8)
+    poke(b + 24, about.raw, 8)
+    poke(b + 32, o.raw, 8)
+    poke(b + 40, n.to_u64(), 8)
     Obj { raw: b }
 }
 

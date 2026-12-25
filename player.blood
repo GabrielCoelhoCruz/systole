@@ -271,19 +271,28 @@ fn seek(me: Obj, seconds: f64) needs { Rt } {
         // The player can say the old place for a moment more, so it isn't asked until it says that it is there.
         // Older systems refuse to say so for a song that isn't ready.
         if done.ok() && gi(player, c"status") == 1 && gi(one, c"status") == 1 {
-            keep_n(me, c"clockSeeks", my_n(me, c"clockSeeks") + 1)
-            Rt.send_seek(player, Rt.sel(c"seekToTime:completionHandler:"), to, done)
+            // The number that `hold_clock` gives this jump below.
+            let turn = my_n(me, c"clockTurn") + 1
+            keep_n(me, c"clockJump", turn)
+            let word = carrying_block(Rt.seeked_cb().raw(), done, me, turn)
+            Rt.send_seek(player, Rt.sel(c"seekToTime:completionHandler:"), to, word)
+            // The player has a copy of its own.
+            Rt.free(word.raw)
         } else { let _ = Rt.send_time(player, Rt.sel(c"seekToTime:"), to) }
         if one.ok() { hold_clock(me, seconds) }
     }
 }
+/// Can run on any thread, so it only passes on what the block carries.
 @c_fn("systole_seeked")
 pub fn on_seeked(block: Obj, whole: bool) needs { Rt } {
-    let _ = Rt.send_main(app_delegate(), Rt.sel(c"performSelectorOnMainThread:withObject:waitUntilDone:"), Rt.sel(c"landed:"), nil(), false)
+    let me = Obj { raw: peek(block.raw + 32) }
+    let _ = Rt.send_main(me, Rt.sel(c"performSelectorOnMainThread:withObject:waitUntilDone:"), Rt.sel(c"landed:"), num(peek(block.raw + 40).to_i64()), false)
 }
+/// Only the last jump counts: those before it, or in another song, were called off.
 @c_fn("systole_landed")
-pub fn on_landed(this: Obj, cmd: Sel, nothing: Obj) needs { Rt } {
-    keep_n(this, c"clockSeeks", std.num.max(my_n(this, c"clockSeeks") - 1, 0))
+pub fn on_landed(this: Obj, cmd: Sel, turn: Obj) needs { Rt } {
+    if number(turn).to_i64() != my_n(this, c"clockJump") { return }
+    keep_n(this, c"clockJump", 0)
     ask_clock(this)
 }
 /// Plays or pauses the song on this Mac, from where it is now.
@@ -322,7 +331,7 @@ fn ask_clock(me: Obj) needs { Rt } {
         set_clock(me, number(my(me, c"clockSpot")), Rt.media_time())
         return
     }
-    if my_n(me, c"clockAsked") == 1 || my_n(me, c"clockSeeks") > 0 || !my(me, c"clock").ok() { return }
+    if my_n(me, c"clockAsked") == 1 || my_n(me, c"clockJump") > 0 || !my(me, c"clock").ok() { return }
     keep_n(me, c"clockAsked", 1)
     let news = json_of(c"song", one)
     put(news, c"turn", num(my_n(me, c"clockTurn")))
@@ -396,8 +405,8 @@ fn put_on(me: Obj, address: Obj) needs { Rt } {
     let _ = mi(player, c"setActionAtItemEnd:", 1)
     let _ = keep(me, c"playing", one)
     keep_n(me, c"early", if early { 1 } else { 0 })
-    // What the last song still has to say about its jumps doesn't matter to this one.
-    keep_n(me, c"clockSeeks", 0)
+    // This song doesn't wait for a jump in the last one.
+    keep_n(me, c"clockJump", 0)
     hold_clock(me, 0.0)
 }
 fn empty_player(me: Obj) needs { Rt } {

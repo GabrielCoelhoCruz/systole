@@ -286,27 +286,62 @@ test "an answer without a time changes nothing" {
     }
 }
 
-test "nothing is asked until the player says that a jump is done" {
+/// The app's own class, since questions and the word of a jump come in through it. It plays nothing yet.
+fn whole_app(me: Obj) -> Obj needs { Rt } {
+    let made = cls(c"SystoleDelegate")
+    let app = if made.ok() { m(made, c"new") } else { delegate() }
+    for name in [c"queue", c"player", c"shuffles", c"repeats", c"hearts", c"liked", c"savedIds"] { let _ = keep(app, name, my(me, name)) }
+    let line = keep(app, c"clock", m(new(c"NSOperationQueue"), c"autorelease"))
+    let _ = mb(line, c"setSuspended:", true)
+    Rt.associate(app, Rt.sel(c"seeked"), block_about(48), 0)
+    app
+}
+/// The word that a jump is done, `turn` being the jump's number.
+fn land(me: Obj, turn: i64) needs { Rt } { on_landed(me, Rt.sel(c"landed:"), num(turn)) }
+
+test "nothing is asked until the player says that the last jump is done" {
     provide { Rt } {
         let me = quiet_app()
-        settle_down(me)
-        let line = keep(me, c"clock", m(new(c"NSOperationQueue"), c"autorelease"))
-        let _ = mb(line, c"setSuspended:", true)
-        let said = make_block(Rt.sent_cb().raw())
-        Rt.associate(me, Rt.sel(c"seeked"), said, 0)
-        seek(me, 60.0)
-        seek(me, 30.0)
-        ask_clock(me)
-        assert my_n(me, c"clockAsked") == 0
-        assert position(me) == 30.0
-        on_landed(me, Rt.sel(c"landed:"), nil())
-        ask_clock(me)
-        assert my_n(me, c"clockAsked") == 0
-        // Another song doesn't wait for the last one's jumps, and their words don't count for its own.
-        put_on(me, sound_at(2))
-        assert my_n(me, c"clockSeeks") == 0
-        on_landed(me, Rt.sel(c"landed:"), nil())
-        assert my_n(me, c"clockSeeks") == 0
+        let app = whole_app(me)
+        put_on(app, at(current(app), c"url"))
+        settle_down(app)
+        // The question from `put_on`, if the song was ready at once.
+        keep_n(app, c"clockAsked", 0)
+        seek(app, 60.0)
+        let first = my_n(app, c"clockTurn")
+        seek(app, 30.0)
+        ask_clock(app)
+        assert my_n(app, c"clockAsked") == 0
+        assert position(app) == 30.0
+        land(app, first)
+        ask_clock(app)
+        assert my_n(app, c"clockAsked") == 0
+        land(app, my_n(app, c"clockTurn"))
+        assert my_n(app, c"clockAsked") == 1
+        let_go(me)
+    }
+}
+
+test "the word of a jump in the last song never counts for a jump in this one" {
+    provide { Rt } {
+        let me = quiet_app()
+        let app = whole_app(me)
+        put_on(app, at(current(app), c"url"))
+        settle_down(app)
+        seek(app, 60.0)
+        let old = my_n(app, c"clockTurn")
+        // Another song, and a jump in it before the word about the first one comes.
+        put_on(app, at(current(app), c"url"))
+        assert my_n(app, c"clockJump") == 0
+        settle_down(app)
+        keep_n(app, c"clockAsked", 0)
+        seek(app, 90.0)
+        land(app, old)
+        ask_clock(app)
+        assert my_n(app, c"clockAsked") == 0
+        assert position(app) == 90.0
+        land(app, my_n(app, c"clockTurn"))
+        assert my_n(app, c"clockAsked") == 1
         let_go(me)
     }
 }
@@ -327,19 +362,15 @@ test "a song that isn't ready stands still and isn't asked" {
 /// Runs what waits for the main thread until the last question has its answer, twenty seconds at most.
 fn wait_for_answer(me: Obj) needs { Rt } {
     let until = Rt.media_time() + 20.0
-    while (my_n(me, c"clockAsked") == 1 || my_n(me, c"clockSeeks") > 0) && Rt.media_time() < until { run_for(0.02) }
+    while (my_n(me, c"clockAsked") == 1 || my_n(me, c"clockJump") > 0) && Rt.media_time() < until { run_for(0.02) }
     assert my_n(me, c"clockAsked") == 0
 }
 test "one question at a time, a late answer is asked for again, and an empty player isn't asked" {
     provide { Rt } {
         let me = quiet_app()
-        // The app's own class, since the question comes in through it.
-        let app = delegate()
-        for name in [c"queue", c"player", c"shuffles", c"repeats", c"hearts", c"liked", c"savedIds"] { let _ = keep(app, name, my(me, name)) }
-        let line = keep(app, c"clock", m(new(c"NSOperationQueue"), c"autorelease"))
-        let _ = mb(line, c"setSuspended:", true)
-        Rt.associate(app, Rt.sel(c"seeked"), make_block(Rt.seeked_cb().raw()), 0)
-        let _ = mo(m(cls(c"NSApplication"), c"sharedApplication"), c"setDelegate:", app)
+        // No `NSApplication` knows it: the word of a jump comes on any thread, where that can't be asked.
+        let app = whole_app(me)
+        let line = my(app, c"clock")
         put_on(app, at(current(app), c"url"))
         settle_down(app)
         ask_clock(app)
@@ -357,7 +388,7 @@ test "one question at a time, a late answer is asked for again, and an empty pla
         seek(app, 60.0)
         let _ = mb(line, c"setSuspended:", false)
         let until = Rt.media_time() + 20.0
-        while (!my(my(app, c"playing"), c"long").ok() || my_n(app, c"clockSeeks") > 0) && Rt.media_time() < until { run_for(0.02) }
+        while (!my(my(app, c"playing"), c"long").ok() || my_n(app, c"clockJump") > 0) && Rt.media_time() < until { run_for(0.02) }
         assert position(app) == 60.0
         assert number(my(my(app, c"playing"), c"long")) == 120.0
         wait_for_answer(app)
@@ -370,7 +401,6 @@ test "one question at a time, a late answer is asked for again, and an empty pla
         ask_clock(app)
         assert gi(line, c"operationCount") == 0
         assert position(app) == 0.0
-        let _ = mo(m(cls(c"NSApplication"), c"sharedApplication"), c"setDelegate:", nil())
         let_go(me)
     }
 }
