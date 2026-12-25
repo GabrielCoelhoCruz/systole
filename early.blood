@@ -29,9 +29,12 @@ fn tick_early(me: Obj) needs { Rt } {
     if my_n(me, c"linked") == 1 {
         if my_n(me, c"pickLooks") < 2 { return }
         if my_n(me, c"follow") == 1 {
+            // Without its queue the song can't come back, and `start` would save the other app's over it.
+            if !own_queue(me) {
+                drop_early(me)
+                return
+            }
             own_options(me)
-            let _ = keep(me, c"queue", copy_list(saved(c"queue")))
-            keep_n(me, c"index", gi(saved(c"index"), c"integerValue"))
         }
         start(me)
     } else if Rt.now() > number(my(me, c"pickBy")) {
