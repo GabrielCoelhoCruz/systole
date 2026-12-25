@@ -384,7 +384,10 @@ test "of two changes that waited for the same sign-in none is sent again" {
         let liked = ask_net(me, request_for(c"PUT", address), k(c"did like spotify:track:1"), 0.0)
         let unliked = ask_net(me, request_for(c"DELETE", address), k(c"did like spotify:track:1"), 0.0)
         change_done(me, unliked, 0.2)
-        pass(me, 0.5, 40.0)
+        pass(me, 0.5, 5.5)
+        // The server is there, so whatever may be sent again goes out.
+        assert it_counts(me, copy_at(get_it(me, c"me", 6.0), 0), 200, 6.1)
+        pass(me, 6.5, 40.0)
         assert sent(liked) == 1
     }
 }
