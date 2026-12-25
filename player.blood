@@ -361,6 +361,7 @@ fn recheck_line(me: Obj) needs { Rt } {
 fn start(me: Obj) needs { Rt } {
     let track = current(me)
     if !track.ok() { return }
+    drop_early(me)
     save(c"queue", my(me, c"queue"))
     save(c"index", num(my_n(me, c"index")))
     // A song picked while Soloist is away starts at its beginning, not where the last one was.
@@ -385,17 +386,18 @@ fn start(me: Obj) needs { Rt } {
 
 fn toggle(me: Obj) needs { Rt } {
     let player = my(me, c"player")
-    if !current(me).ok() { choose(me, my(me, c"rowsLarge"), 0) } else if is_spotify(current(me)) {
+    if my(me, c"pickBy").ok() { drop_early(me) } else if !current(me).ok() { choose(me, my(me, c"rowsLarge"), 0) } else if is_spotify(current(me)) {
         // With nothing loaded yet, as after a restart, the song has to be asked for by name.
         if my_n(me, c"spPlaying") == 1 { say(me, c"pause") } else if my(me, c"spUri").ok() && spotify_position(me) > 0.0 { say(me, c"play") } else if my_n(me, c"follow") == 1 {
             // Another app's queue: `start` would save it over Systole's own. One that has ended needs its song named.
             tell(me, c"play", c"uri", if my_n(me, c"spIdle") == 1 { at(current(me), c"id") } else { nil() })
-        } else { start(me) }
+        } else { start_or_wait(me) }
     } else if !m(player, c"currentItem").ok() { start(me) } else if gi(player, c"timeControlStatus") == 0 { let _ = m(player, c"play") } else { let _ = m(player, c"pause") }
     refresh(me)
 }
 
 fn advance(me: Obj, ended: bool) needs { Rt } {
+    drop_early(me)
     if my_n(me, c"follow") == 1 {
         say(me, c"skip_next")
         return
@@ -408,6 +410,7 @@ fn advance(me: Obj, ended: bool) needs { Rt } {
 }
 
 fn back(me: Obj) needs { Rt } {
+    drop_early(me)
     if my_n(me, c"follow") == 1 {
         say(me, c"skip_prev")
         return
@@ -502,7 +505,7 @@ fn choose(me: Obj, rows: Obj, row: i64) needs { Rt } {
         let _ = keep(me, c"rowsAll", queue)
         let _ = keep(me, c"rowsLarge", queue)
     }
-    start(me)
+    start_or_wait(me)
 }
 
 fn like(me: Obj, track: Obj) needs { Rt } {
