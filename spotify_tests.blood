@@ -1,0 +1,33 @@
+/// How Systole talks to Soloist, without one.
+namespace systole
+
+fn look_timer(me: Obj) -> Obj needs { Rt } {
+    keep(me, c"looking", Rt.send_timer(cls(c"NSTimer"), Rt.sel(c"timerWithTimeInterval:target:selector:userInfo:repeats:"), 0.02, me, Rt.sel(c"look:"), nil(), true))
+}
+
+test "the quick look for Soloist's port ends when Soloist is gone, has stopped, or is connected" {
+    provide { Rt } {
+        for state in 0..3i64 {
+            let me = m(new(c"NSObject"), c"autorelease")
+            // 0: no Soloist. 1: one that doesn't run. 2: connected.
+            if state > 0 { let _ = keep(me, c"soloist", m(new(c"NSTask"), c"autorelease")) }
+            if state == 2 { let _ = keep(me, c"wire", list()) }
+            let timer = look_timer(me)
+            assert gb(timer, c"isValid")
+            on_look(me, Rt.sel(c"look:"), timer)
+            assert !gb(timer, c"isValid")
+            assert !my(me, c"looking").ok()
+        }
+    }
+}
+
+test "nothing is asked of Soloist before it has signed in, since it would only refuse" {
+    provide { Rt } {
+        let me = m(new(c"NSObject"), c"autorelease")
+        // A list has no way to send, so a try would end the test here.
+        let _ = keep(me, c"wire", list())
+        say(me, c"play")
+        tell(me, c"seek", c"position_ms", num(0))
+        assert my(me, c"wire").ok()
+    }
+}

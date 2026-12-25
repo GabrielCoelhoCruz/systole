@@ -123,6 +123,7 @@ pub extern service Rt {
     fn method_reopen(c: Obj, s: Sel, f: std.ffi.CFn<fn(Obj, Sel, Obj, bool) -> bool>, types: std.ffi.CStr) -> bool = "class_addMethod"
     @c_symbol("systole_ready") fn ready_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>
     @c_symbol("systole_act") fn act_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>
+    @c_symbol("systole_look") fn look_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>
     @c_symbol("systole_tick") fn tick_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>
     @c_symbol("systole_resized") fn resized_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>
     @c_symbol("systole_scrolled") fn scrolled_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>
