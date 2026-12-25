@@ -568,7 +568,7 @@ pub fn on_key(this: Obj, cmd: Sel, event: Obj) -> i64 needs { Rt } {
         return 0
     }
     // Play and pause also come as commands of their own, and those only go one way.
-    let done = if is_playing(this) { c"playCommand" } else { c"pauseCommand" }
+    let done = if is_playing(this) || my(this, c"pickBy").ok() { c"playCommand" } else { c"pauseCommand" }
     if !same(which, m(keys, done)) { toggle(this) }
     0
 }

@@ -49,3 +49,16 @@ test "at the sign-in the song waits for one more look, so Soloist can first tell
         assert my_n(me, c"pickLooks") == 1
     }
 }
+
+test "the system's play command leaves a song that waits alone, and its pause command drops it" {
+    provide { Rt, KeysRt } {
+        let me = line_app()
+        let _ = keep(me, c"pickBy", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.now() + 60.0))
+        press(me, c"playCommand")
+        assert my(me, c"pickBy").ok()
+        press(me, c"pauseCommand")
+        assert !my(me, c"pickBy").ok()
+        assert !is_playing(me)
+        empty_player(me)
+    }
+}
