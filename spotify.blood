@@ -134,6 +134,30 @@ fn start_soloist(me: Obj) needs { Rt } {
     let _ = mo(task, c"setStandardError:", quiet)
     // With `launch`, a damaged file would take Systole down with it. This way it counts as one that stopped.
     let _ = mo(task, c"launchAndReturnError:", nil())
+    keep_n(me, c"looks", 0)
+    if !my(me, c"looking").ok() { let _ = keep(me, c"looking", Rt.send_timer(cls(c"NSTimer"), Rt.sel(c"scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:"), 0.02, me, Rt.sel(c"look:"), nil(), true)) }
+}
+/// Every 20 ms after a start, so Soloist is connected as soon as it has a port. `looks_again` says when that ends.
+@c_fn("systole_look")
+pub fn on_look(this: Obj, cmd: Sel, timer: Obj) needs { Rt } {
+    let looks = my_n(this, c"looks") + 1
+    keep_n(this, c"looks", looks)
+    if looks_again(looks, gb(my(this, c"soloist"), c"isRunning") && !my(this, c"wire").ok()) { reach(this) } else {
+        let _ = m(timer, c"invalidate")
+        let _ = keep(this, c"looking", nil())
+    }
+}
+/// Connects to Soloist if it has said which port it listens on.
+fn reach(me: Obj) needs { Rt } {
+    let port = Rt.send_oio(cls(c"NSString"), Rt.sel(c"stringWithContentsOfFile:encoding:error:"), join(soloist_data(), k(c"/ws.port")), 4, nil())
+    let clean = mo(port, c"stringByTrimmingCharactersInSet:", m(cls(c"NSCharacterSet"), c"whitespaceAndNewlineCharacterSet"))
+    // The file can be there a moment before the number is in it.
+    if gi(clean, c"length") == 0 { return }
+    let url = mo(cls(c"NSURL"), c"URLWithString:", join(k(c"ws://127.0.0.1:"), clean))
+    if !url.ok() { return }
+    let _ = keep(me, c"wire", mo(my(me, c"net"), c"webSocketTaskWithURL:", url))
+    let _ = m(my(me, c"wire"), c"resume")
+    listen(me)
 }
 
 fn loudness() -> f64 needs { Rt } {
@@ -405,7 +429,7 @@ fn play_spotify(me: Obj, track: Obj) needs { Rt } {
     tell(me, c"play", c"uri", at(track, c"id"))
 }
 
-/// Twice a second: finds Soloist's port, brings it back if it stopped, and hands it the next song in time.
+/// Twice a second: finds Soloist's port if it came late, brings it back if it stopped, and hands it the next song in time.
 fn tick_spotify(me: Obj) needs { Rt } {
     tick_login(me)
     tick_early(me)
@@ -423,14 +447,7 @@ fn tick_spotify(me: Obj) needs { Rt } {
         return
     }
     if !my(me, c"wire").ok() {
-        let port = Rt.send_oio(cls(c"NSString"), Rt.sel(c"stringWithContentsOfFile:encoding:error:"), join(soloist_data(), k(c"/ws.port")), 4, nil())
-        if !port.ok() { return }
-        let clean = mo(port, c"stringByTrimmingCharactersInSet:", m(cls(c"NSCharacterSet"), c"whitespaceAndNewlineCharacterSet"))
-        let url = mo(cls(c"NSURL"), c"URLWithString:", join(k(c"ws://127.0.0.1:"), clean))
-        if !url.ok() { return }
-        let _ = keep(me, c"wire", mo(my(me, c"net"), c"webSocketTaskWithURL:", url))
-        let _ = m(my(me, c"wire"), c"resume")
-        listen(me)
+        reach(me)
         return
     }
     if Rt.now() > number(my(me, c"addBy")) { not_added(me) }

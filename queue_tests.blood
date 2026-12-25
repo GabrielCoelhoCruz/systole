@@ -173,3 +173,11 @@ test "a file loads at any time, a song from a server only in the last ten second
     assert how_near(0.0 / 0.0, true) == Near.Far
     assert how_near(0.0 / 0.0, false) == Near.Load
 }
+
+test "Soloist's port is looked for often for five seconds at most, and only while Soloist waits for it" {
+    assert looks_again(1, true)
+    assert looks_again(249, true)
+    assert !looks_again(250, true)
+    assert !looks_again(100000, true)
+    assert !looks_again(1, false)
+}
