@@ -229,3 +229,35 @@ test "an open page starts over when the kept lists turn out to be another accoun
         }
     }
 }
+
+/// Stands in for the popover while it is open. A real one opens only from a window.
+fn open_popover() -> Obj needs { Rt } {
+    if !cls(c"SystoleOpenPopover").ok() {
+        let c = Rt.pair(cls(c"NSObject"), c"SystoleOpenPopover", 0)
+        let _ = Rt.method_flip(c, Rt.sel(c"isShown"), Rt.flip_cb(), c"B@:")
+        Rt.register(c)
+    }
+    m(new(c"SystoleOpenPopover"), c"autorelease")
+}
+
+test "a search in the popover is asked again only while the popover is open" {
+    provide { Rt } {
+        let me = page_app()
+        let _ = keep(me, c"tableSmall", m(new(c"NSTableView"), c"autorelease"))
+        let _ = keep(me, c"popover", m(new(c"NSPopover"), c"autorelease"))
+        typed(me, k(c"moon"), true)
+        let spot = take_question(me, c"spot ")
+        assert miss(me, at(spot, c"what"), at(spot, c"path"))
+        assert miss(me, my(me, c"wantSmall"), k(c"http://127.0.0.1:9/moon"))
+        for _ in 0..3 {
+            ask_again_now(me)
+            assert questions(me, c"spot ") == 0
+            // It waits for the popover, and isn't forgotten.
+            assert gi(my(me, c"missed"), c"count") == 2
+        }
+        let _ = keep(me, c"popover", open_popover())
+        ask_again_now(me)
+        assert questions(me, c"spot ") == 1
+        assert gi(my(me, c"missed"), c"count") == 0
+    }
+}

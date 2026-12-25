@@ -873,9 +873,10 @@ fn is_for_page(what: Obj) -> bool needs { Rt } {
 }
 fn page_waits(me: Obj, what: Obj) -> bool needs { Rt } {
     if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"strip ")) { return same(mi(what, c"substringFromIndex:", 6), my(me, c"wantPage")) }
-    let question = if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"spot ")) { mi(what, c"substringFromIndex:", 5) } else { what }
-    same(question, my(me, c"wantLarge")) || same(question, my(me, c"wantSmall"))
+    same(what_search(what), my(me, c"wantLarge")) || same(what_search(what), my(me, c"wantSmall"))
 }
+/// The search that this is one half of.
+fn what_search(what: Obj) -> Obj needs { Rt } { if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"spot ")) { mi(what, c"substringFromIndex:", 5) } else { what } }
 /// Puts a question aside for the next round, unless nobody needs it any more. False when it isn't one that is asked again like this.
 fn miss(me: Obj, what: Obj, path: Obj) -> bool needs { Rt } {
     // A kept list asks again by itself. Only the one on screen has something to tell.
@@ -939,7 +940,9 @@ fn tick_missed(me: Obj) needs { Rt } {
         let path = at(item(all, i), c"path")
         // The open catalogue needs no sign-in.
         let open = Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"large ")) || Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"small "))
-        if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"rail ")) { load_rail(me) } else if !is_for_page(what) || page_waits(me, what) {
+        // Nobody sees a search in a closed popover, but its words are still there when it opens again.
+        let unseen = is_for_page(what) && same(what_search(what), my(me, c"wantSmall")) && !gb(my(me, c"popover"), c"isShown")
+        if unseen { let _ = miss(me, what, path) } else if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"rail ")) { load_rail(me) } else if !is_for_page(what) || page_waits(me, what) {
             if open { fetch(me, path, what) } else { api(me, path, what) }
         }
     }
