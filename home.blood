@@ -592,8 +592,9 @@ fn go_back(me: Obj) needs { Rt } {
     if to == 4 {
         for name in [c"before", c"beforeOpen", c"beforeRows"] { let _ = keep(me, name, at(last, name)) }
         mark_section(me, 4)
-        // Asking again brings the results back.
         write(my(me, c"searchLarge"), at(last, c"words"))
+        if found_before(me, at(last, c"words")) { return }
+        // Asking again brings the results back.
         typed(me, at(last, c"words"), false)
         return
     }
@@ -794,13 +795,24 @@ fn found_rows(json: Obj) -> Obj needs { Rt } {
     for kind in [albums, lists, shows, episodes, artists] { for i in 0..count(kind) { add_new(rows, item(kind, i)) } }
     rows
 }
+/// The answer for the shelf above the open list. Without one it is asked again, and what is there stays until then.
+fn shelf_came(me: Obj, what: Obj, json: Obj, code: i64) needs { Rt } {
+    if page_waits(me, what) && how_it_ended(code, is_a(at(json, c"items"), c"NSArray")) != Ended.Failed { strip_arrived(me, json) }
+}
 /// The albums above an artist's songs, or the artists and albums above search results.
 fn strip_arrived(me: Obj, json: Obj) needs { Rt } {
     let section = my_n(me, c"section")
-    let strip = my(me, c"strip")
     let rows = if section == 14 { each_row(at(json, c"items"), c"none", true) } else if section == 12 { episode_rows(at(json, c"items"), nil()) } else if section == 9 { record_rows(at(json, c"items")) } else { found_rows(json) }
+    // Only an artist's records and what a search finds go on under Show all.
+    let next = next_pages(if section == 9 { pages(shelf_path(me)) } else { my(my(me, c"strip"), c"next") }, json)
+    show_strip(me, rows, next)
+    if section != 4 { learn_shelf(me, rows, next, total_of(json)) }
+}
+fn show_strip(me: Obj, rows: Obj, next: Obj) needs { Rt } {
+    let section = my_n(me, c"section")
+    let strip = my(me, c"strip")
     write(my(strip, c"head"), if section == 14 { k(c"Top artists") } else if section == 9 { k(c"Albums and singles") } else if section == 12 { k(c"Your episodes") } else { k(c"Artists, albums and more") })
-    let _ = keep(strip, c"next", next_pages(my(strip, c"next"), json))
+    let _ = keep(strip, c"next", next)
     fill_shelf(me, strip, rows)
 }
 
@@ -876,6 +888,7 @@ fn more_arrived(me: Obj, json: Obj, code: i64) needs { Rt } {
         let songs = my(me, c"spotLarge")
         let found = spotify_tracks(at(at(json, c"tracks"), c"items"))
         for i in 0..count(found) { add_new(songs, item(found, i)) }
+        keep_found(me)
         show_found(me, false)
         return
     }
