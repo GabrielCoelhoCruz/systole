@@ -1,5 +1,5 @@
 /// Tracks, the catalogue, local files and playback. A track is an NSDictionary of
-/// id, title, artist, art, url and secs, so NSUserDefaults can store it as it is.
+/// id, title, artist, art, url and secs, so a property list can hold it as it is.
 namespace systole
 
 fn defaults() -> Obj needs { Rt } { m(cls(c"NSUserDefaults"), c"standardUserDefaults") }
@@ -259,10 +259,115 @@ fn is_playing(me: Obj) -> bool needs { Rt } {
     if is_spotify(current(me)) { my_n(me, c"spPlaying") == 1 } else { gi(my(me, c"player"), c"timeControlStatus") != 0 }
 }
 fn position(me: Obj) -> f64 needs { Rt } {
-    if is_spotify(current(me)) { spotify_position(me) } else { Rt.seconds(Rt.get_time(my(me, c"player"), Rt.sel(c"currentTime"))) }
+    if is_spotify(current(me)) { spotify_position(me) } else { clock_position(me) }
 }
 fn seek(me: Obj, seconds: f64) needs { Rt } {
-    if is_spotify(current(me)) { tell(me, c"seek", c"position_ms", num((seconds * 1000.0).to_i64())) } else { let _ = Rt.send_time(my(me, c"player"), Rt.sel(c"seekToTime:"), Rt.time_make(seconds, 600)) }
+    if is_spotify(current(me)) { tell(me, c"seek", c"position_ms", num((seconds * 1000.0).to_i64())) } else {
+        let player = my(me, c"player")
+        let one = my(me, c"playing")
+        let done = my(me, c"seeked")
+        let to = Rt.time_make(seconds, 600)
+        // The player can say the old place for a moment more, so it isn't asked until it says that it is there.
+        // Older systems refuse to say so for a song that isn't ready.
+        if done.ok() && gi(player, c"status") == 1 && gi(one, c"status") == 1 {
+            // The number that `hold_clock` gives this jump below.
+            let turn = my_n(me, c"clockTurn") + 1
+            keep_n(me, c"clockJump", turn)
+            let word = carrying_block(Rt.seeked_cb().raw(), done, me, turn)
+            Rt.send_seek(player, Rt.sel(c"seekToTime:completionHandler:"), to, word)
+            // The player has a copy of its own.
+            Rt.free(word.raw)
+        } else { let _ = Rt.send_time(player, Rt.sel(c"seekToTime:"), to) }
+        if one.ok() { hold_clock(me, seconds) }
+    }
+}
+/// Can run on any thread, so it only passes on what the block carries.
+@c_fn("systole_seeked")
+pub fn on_seeked(block: Obj, whole: bool) needs { Rt } {
+    let me = Obj { raw: peek(block.raw + 32) }
+    let _ = Rt.send_main(me, Rt.sel(c"performSelectorOnMainThread:withObject:waitUntilDone:"), Rt.sel(c"landed:"), num(peek(block.raw + 40).to_i64()), false)
+}
+/// Only the last jump counts: those before it, or in another song, were called off.
+@c_fn("systole_landed")
+pub fn on_landed(this: Obj, cmd: Sel, turn: Obj) needs { Rt } {
+    if number(turn).to_i64() != my_n(this, c"clockJump") { return }
+    keep_n(this, c"clockJump", 0)
+    ask_clock(this)
+}
+/// Plays or pauses the song on this Mac, from where it is now.
+fn set_going(me: Obj, on: bool) needs { Rt } {
+    let spot = clock_position(me)
+    let _ = m(my(me, c"player"), if on { c"play" } else { c"pause" })
+    hold_clock(me, spot)
+}
+
+// ---- Where the song on this Mac is. The player answers only once the Mac's sound service does, which can take a second,
+// so it is asked away from the main thread. Between answers the time goes on by itself.
+
+fn clock_position(me: Obj) -> f64 needs { Rt } {
+    // 2 is playing. A song that is paused or waits for its server stands still.
+    let speed = if gi(my(me, c"player"), c"timeControlStatus") == 2 { number(my(me, c"clockSpeed")) } else { 0.0 }
+    spot_now(number(my(me, c"clockSpot")), Rt.media_time() - number(my(me, c"clockAt")), speed)
+}
+fn set_clock(me: Obj, spot: f64, when: f64) needs { Rt } {
+    let _ = keep(me, c"clockSpot", mf(cls(c"NSNumber"), c"numberWithDouble:", std.num.max(spot, 0.0)))
+    let _ = keep(me, c"clockAt", mf(cls(c"NSNumber"), c"numberWithDouble:", when))
+}
+/// The song is at another place, or it is another song: what was asked before says nothing about it.
+/// The time stands still until the player says that the sound goes, so it never runs ahead of it.
+fn hold_clock(me: Obj, spot: f64) needs { Rt } {
+    keep_n(me, c"clockTurn", my_n(me, c"clockTurn") + 1)
+    set_clock(me, spot, Rt.media_time())
+    keep_n(me, c"clockSpeed", 0)
+    ask_clock(me)
+}
+/// One question at a time, so they don't pile up while the sound service is slow.
+fn ask_clock(me: Obj) needs { Rt } {
+    let one = my(me, c"playing")
+    if !one.ok() { return }
+    // Nothing to ask yet: the song stands still until it is ready.
+    if gi(one, c"status") != 1 {
+        set_clock(me, number(my(me, c"clockSpot")), Rt.media_time())
+        return
+    }
+    if my_n(me, c"clockAsked") == 1 || my_n(me, c"clockJump") > 0 || !my(me, c"clock").ok() { return }
+    keep_n(me, c"clockAsked", 1)
+    let news = json_of(c"song", one)
+    put(news, c"turn", num(my_n(me, c"clockTurn")))
+    let _ = mo(my(me, c"clock"), c"addOperation:", m(Rt.send_oso(m(cls(c"NSInvocationOperation"), c"alloc"), Rt.sel(c"initWithTarget:selector:object:"), me, Rt.sel(c"clock:"), news), c"autorelease"))
+}
+/// Runs away from the main thread. It must not touch the app's state.
+@c_fn("systole_clock")
+pub fn on_clock(this: Obj, cmd: Sel, news: Obj) needs { Rt } {
+    let one = at(news, c"song")
+    put(news, c"spot", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.seconds(Rt.get_time(one, Rt.sel(c"currentTime")))))
+    put(news, c"at", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.media_time()))
+    // `timeControlStatus` says that it plays a little before this clock goes.
+    let runs = m(one, c"timebase")
+    put(news, c"speed", mf(cls(c"NSNumber"), c"numberWithDouble:", if runs.ok() { Rt.clock_speed(runs) } else { 0.0 }))
+    put(news, c"long", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.seconds(Rt.get_time(one, Rt.sel(c"duration")))))
+    let _ = Rt.send_main(this, Rt.sel(c"performSelectorOnMainThread:withObject:waitUntilDone:"), Rt.sel(c"clocked:"), news, false)
+}
+@c_fn("systole_clocked")
+pub fn on_clocked(this: Obj, cmd: Sel, news: Obj) needs { Rt } {
+    keep_n(this, c"clockAsked", 0)
+    if number(at(news, c"turn")).to_i64() != my_n(this, c"clockTurn") {
+        ask_clock(this)
+        return
+    }
+    let spot = number(at(news, c"spot"))
+    // A song that can't play has no time.
+    if !(spot >= 0.0) { return }
+    let _ = keep(at(news, c"song"), c"long", at(news, c"long"))
+    let before = clock_position(this)
+    set_clock(this, spot, number(at(news, c"at")))
+    let _ = keep(this, c"clockSpeed", at(news, c"speed"))
+    // Just after a start or a jump the time shown can be a little old.
+    let off = clock_position(this) - before
+    if off > 0.05 || off < -0.05 {
+        show_words(this)
+        refresh(this)
+    }
 }
 /// Changes how loud it is without changing the setting.
 fn loud(me: Obj, v: f64) needs { Rt } {
@@ -299,6 +404,9 @@ fn put_on(me: Obj, address: Obj) needs { Rt } {
     let _ = mi(player, c"setActionAtItemEnd:", 1)
     let _ = keep(me, c"playing", one)
     keep_n(me, c"early", if early { 1 } else { 0 })
+    // This song doesn't wait for a jump in the last one.
+    keep_n(me, c"clockJump", 0)
+    hold_clock(me, 0.0)
 }
 fn empty_player(me: Obj) needs { Rt } {
     let player = my(me, c"player")
@@ -306,6 +414,7 @@ fn empty_player(me: Obj) needs { Rt } {
     let _ = m(player, c"removeAllItems")
     drop_next(me)
     for name in [c"playing", c"early"] { let _ = keep(me, name, nil()) }
+    hold_clock(me, 0.0)
 }
 
 // ---- The song that comes next waits, loaded, so it starts without a gap. The player holds it only at the end of this one.
@@ -350,18 +459,19 @@ fn line_up(me: Obj, left: f64) needs { Rt } {
         let _ = moo(m(one, c"asset"), c"loadValuesAsynchronouslyForKeys:completionHandler:", mo(k(c"playable,tracks,duration"), c"componentsSeparatedByString:", k(c",")), nil())
     }
 }
+const FAR: f64 = 1000000.0
 /// Every change to the queue or to repeat comes here, so the player never moves on to a song that isn't next any more.
 fn recheck_line(me: Obj) needs { Rt } {
-    let player = my(me, c"player")
-    let long = Rt.seconds(Rt.get_time(m(player, c"currentItem"), Rt.sel(c"duration")))
-    line_up(me, long - Rt.seconds(Rt.get_time(player, Rt.sel(c"currentTime"))))
+    // Not known yet counts as far from the end.
+    let long = my(m(my(me, c"player"), c"currentItem"), c"long")
+    line_up(me, if long.ok() { number(long) - clock_position(me) } else { FAR })
 }
 
 fn start(me: Obj) needs { Rt } {
     let track = current(me)
     if !track.ok() { return }
-    save(c"queue", my(me, c"queue"))
-    save(c"index", num(my_n(me, c"index")))
+    drop_early(me)
+    save_list(me, c"queue")
     // A song picked while Soloist is away starts at its beginning, not where the last one was.
     let held = my(me, c"goOnAt").ok()
     if held || coming_back(me) {
@@ -384,17 +494,18 @@ fn start(me: Obj) needs { Rt } {
 
 fn toggle(me: Obj) needs { Rt } {
     let player = my(me, c"player")
-    if !current(me).ok() { choose(me, my(me, c"rowsLarge"), 0) } else if is_spotify(current(me)) {
+    if my(me, c"pickBy").ok() { drop_early(me) } else if !current(me).ok() { choose(me, my(me, c"rowsLarge"), 0) } else if is_spotify(current(me)) {
         // With nothing loaded yet, as after a restart, the song has to be asked for by name.
         if my_n(me, c"spPlaying") == 1 { say(me, c"pause") } else if my(me, c"spUri").ok() && spotify_position(me) > 0.0 { say(me, c"play") } else if my_n(me, c"follow") == 1 {
             // Another app's queue: `start` would save it over Systole's own. One that has ended needs its song named.
             tell(me, c"play", c"uri", if my_n(me, c"spIdle") == 1 { at(current(me), c"id") } else { nil() })
-        } else { start(me) }
-    } else if !m(player, c"currentItem").ok() { start(me) } else if gi(player, c"timeControlStatus") == 0 { let _ = m(player, c"play") } else { let _ = m(player, c"pause") }
+        } else { start_or_wait(me) }
+    } else if !m(player, c"currentItem").ok() { start(me) } else { set_going(me, gi(player, c"timeControlStatus") == 0) }
     refresh(me)
 }
 
 fn advance(me: Obj, ended: bool) needs { Rt } {
+    drop_early(me)
     if my_n(me, c"follow") == 1 {
         say(me, c"skip_next")
         return
@@ -407,6 +518,7 @@ fn advance(me: Obj, ended: bool) needs { Rt } {
 }
 
 fn back(me: Obj) needs { Rt } {
+    drop_early(me)
     if my_n(me, c"follow") == 1 {
         say(me, c"skip_prev")
         return
@@ -427,7 +539,7 @@ fn reorder(me: Obj, from: i64, to: i64) needs { Rt } {
     if !track.ok() || my_n(me, c"follow") == 1 { return }
     let _ = mi(queue, c"removeObjectAtIndex:", base + from)
     let _ = Rt.send_oi(queue, Rt.sel(c"insertObject:atIndex:"), track, base + landing(from, to))
-    save(c"queue", queue)
+    save_list(me, c"queue")
     recheck_line(me)
     reload(me)
 }
@@ -500,7 +612,7 @@ fn choose(me: Obj, rows: Obj, row: i64) needs { Rt } {
         let _ = keep(me, c"rowsAll", queue)
         let _ = keep(me, c"rowsLarge", queue)
     }
-    start(me)
+    start_or_wait(me)
 }
 
 fn like(me: Obj, track: Obj) needs { Rt } {
@@ -518,7 +630,7 @@ fn like(me: Obj, track: Obj) needs { Rt } {
 /// Saves Favourites and shows them as they are now. It writes the whole list, so many changes share one call.
 fn keep_favourites(me: Obj) needs { Rt } {
     learn_liked(me)
-    save(c"liked", my(me, c"liked"))
+    save_list(me, c"liked")
     if my_n(me, c"section") == 2 { show_section(me, 2) } else { reload(me) }
     refresh(me)
 }
@@ -532,7 +644,7 @@ fn play_next(me: Obj, songs: Obj) needs { Rt } {
     let queue = my(me, c"queue")
     let spot = if count(queue) == 0 { 0 } else { my_n(me, c"index") + 1 }
     for i in 0..count(songs) { let _ = Rt.send_oi(queue, Rt.sel(c"insertObject:atIndex:"), started_from(item(songs, i), nil()), spot + i) }
-    save(c"queue", queue)
+    save_list(me, c"queue")
     recheck_line(me)
     if my_n(me, c"section") == 3 { show_section(me, 3) } else { reload(me) }
     say_briefly(me, join(k(c"Plays next: "), name_of(songs)))
@@ -563,7 +675,7 @@ pub fn on_key(this: Obj, cmd: Sel, event: Obj) -> i64 needs { Rt } {
         return 0
     }
     // Play and pause also come as commands of their own, and those only go one way.
-    let done = if is_playing(this) { c"playCommand" } else { c"pauseCommand" }
+    let done = if is_playing(this) || my(this, c"pickBy").ok() { c"playCommand" } else { c"pauseCommand" }
     if !same(which, m(keys, done)) { toggle(this) }
     0
 }
@@ -595,6 +707,7 @@ pub fn on_tick(this: Obj, cmd: Sel, timer: Obj) needs { Rt } {
     tick_lists(this)
     tick_missed(this)
     tick_sleep(this)
+    ask_clock(this)
     note_heard(this)
     want_lyrics(this)
     show_words(this)

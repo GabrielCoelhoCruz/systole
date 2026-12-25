@@ -65,10 +65,7 @@ fn kept_names() -> [std.ffi.CStr; 9] { [c"recent", c"tops", c"always", c"oldest"
 const HOME_FORMAT: i64 = 1
 
 /// Home as it was last seen, on this Mac only. A copy with another identity signs in by itself, so it has a file of its own.
-fn home_file() -> Obj needs { Rt } {
-    let id = m(m(cls(c"NSBundle"), c"mainBundle"), c"bundleIdentifier")
-    join(join(join(support(), k(c"/home")), if !id.ok() || same(id, k(c"local.systole")) { nil() } else { join(k(c" "), id) }), k(c".plist"))
-}
+fn home_file() -> Obj needs { Rt } { join(join(support(), k(c"/home")), whose_file()) }
 fn write_home(home: Obj, path: Obj) -> bool needs { Rt } {
     let d = json_of(c"format", num(HOME_FORMAT))
     for name in kept_names() { put(d, name, at(home, name)) }

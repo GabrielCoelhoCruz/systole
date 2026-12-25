@@ -201,11 +201,12 @@ fn songs_of(n: i64) -> Obj needs { Rt } {
     out
 }
 /// The tests' own settings, so nothing they save stays behind.
-fn clean_up() needs { Rt } { for name in [c"queue", c"index", c"shuffle", c"repeat"] { let _ = mo(defaults(), c"removeObjectForKey:", k(name)) } }
-/// Lets the system work until the song in the player is ready, five seconds at most.
+fn clean_up() needs { Rt } { for name in [c"shuffle", c"repeat"] { let _ = mo(defaults(), c"removeObjectForKey:", k(name)) } }
+/// Lets the system work until the song in the player is ready, twenty seconds at most.
 fn settle_down(me: Obj) needs { Rt } {
-    let until = Rt.now() + 5.0
+    let until = Rt.now() + 20.0
     while gi(m(my(me, c"player"), c"currentItem"), c"status") == 0 && Rt.now() < until { let _ = mo(m(cls(c"NSRunLoop"), c"currentRunLoop"), c"runUntilDate:", mf(cls(c"NSDate"), c"dateWithTimeIntervalSinceNow:", 0.02)) }
+    assert gi(m(my(me, c"player"), c"currentItem"), c"status") == 1
 }
 fn word_of_end(one: Obj) -> Obj needs { Rt } { moo(cls(c"NSNotification"), c"notificationWithName:object:", k(c"AVPlayerItemDidPlayToEndTimeNotification"), one) }
 fn plays(me: Obj) -> i64 needs { Rt } { number_at(my(m(my(me, c"player"), c"currentItem"), c"from")) }

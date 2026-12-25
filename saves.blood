@@ -1,0 +1,124 @@
+/// The queue with the place in it, Favourites and the songs heard. They can get long, and in the settings each change
+/// to a long list held up the app, so each has a file of its own.
+///
+/// The main thread copies a list, and only `on_write` runs away from it.
+namespace systole
+
+/// What tells the files of a copy of the app with another identity, such as a test's, from the app's own.
+fn whose_file() -> Obj needs { Rt } {
+    let id = m(m(cls(c"NSBundle"), c"mainBundle"), c"bundleIdentifier")
+    if same(id, k(c"local.systole")) { k(c".plist") } else { join(join(k(c" "), if id.ok() { id } else { k(c"no bundle") }), k(c".plist")) }
+}
+fn list_file(me: Obj, name: std.ffi.CStr) -> Obj needs { Rt } { join(join(join(my(my(me, c"saver"), c"folder"), k(c"/")), k(name)), whose_file()) }
+/// What is saved under a name goes with it into the same file, so the two always fit each other.
+priv fn parts_of(name: std.ffi.CStr) -> [std.ffi.CStr; 2] needs { Rt } { [name, if same(k(name), k(c"queue")) { c"index" } else { name }] }
+
+/// Without this nothing is saved or brought back, as in the demo.
+fn open_saves(me: Obj, folder: Obj) needs { Rt } {
+    if !cls(c"SystoleSaver").ok() {
+        let c = Rt.pair(cls(c"NSObject"), c"SystoleSaver", 0)
+        let _ = Rt.method_o(c, Rt.sel(c"write:"), Rt.write_cb(), c"v@:@")
+        Rt.register(c)
+    }
+    let saver = keep(me, c"saver", m(new(c"SystoleSaver"), c"autorelease"))
+    let _ = keep(saver, c"folder", folder)
+    let work = keep(saver, c"work", m(new(c"NSOperationQueue"), c"autorelease"))
+    let _ = mi(work, c"setMaxConcurrentOperationCount:", 1)
+    // As work you wait for: the sooner it is written, the less a crash can lose.
+    let _ = mi(work, c"setQualityOfService:", 25)
+}
+
+/// Saves the list the app keeps under this name as it is now. The app changes it and its songs in place later, so both are copied.
+fn save_list(me: Obj, name: std.ffi.CStr) needs { Rt } {
+    let saver = my(me, c"saver")
+    let now = my(me, name)
+    if !saver.ok() || !now.ok() { return }
+    let what = dict()
+    for part in parts_of(name) { put(what, part, my(me, part)) }
+    put(what, name, m(if is_a(now, c"NSArray") { Rt.send_ob(m(cls(c"NSArray"), c"alloc"), Rt.sel(c"initWithArray:copyItems:"), now, true) } else { m(now, c"copy") }, c"autorelease"))
+    let job = dict()
+    put(job, c"path", list_file(me, name))
+    put(job, c"what", what)
+    let write = m(Rt.send_oso(m(cls(c"NSInvocationOperation"), c"alloc"), Rt.sel(c"initWithTarget:selector:object:"), saver, Rt.sel(c"write:"), job), c"autorelease")
+    let _ = mo(write, c"setName:", k(name))
+    // The newest save wins: one that hasn't begun is dropped, and one under way ends first.
+    let waiting = m(my(saver, c"work"), c"operations")
+    for i in 0..count(waiting) {
+        let older = item(waiting, i)
+        if same(m(older, c"name"), k(name)) {
+            let _ = m(older, c"cancel")
+            let _ = mo(write, c"addDependency:", older)
+        }
+    }
+    let _ = mo(my(saver, c"work"), c"addOperation:", write)
+}
+
+@c_fn("systole_write")
+pub fn on_write(this: Obj, cmd: Sel, job: Obj) needs { Rt } {
+    if !write_list(at(job, c"path"), at(job, c"what")) { keep_n(this, c"failed", 1) }
+}
+/// The file changes as a whole or not at all.
+fn write_list(path: Obj, what: Obj) -> bool needs { Rt } {
+    let data = packed(what)
+    data.ok() && Rt.send_oi(data, Rt.sel(c"writeToFile:atomically:"), path, 1).raw % 256 != 0
+}
+
+/// Before the app quits: waits for what is still to be written, and tries once more if something couldn't be.
+fn finish_saves(me: Obj) needs { Rt } {
+    let saver = my(me, c"saver")
+    let _ = m(my(saver, c"work"), c"waitUntilAllOperationsAreFinished")
+    if !saver.ok() || my_n(saver, c"failed") == 0 { return }
+    keep_n(saver, c"failed", 0)
+    for name in [c"liked", c"heard"] { save_list(me, name) }
+    // Another app's queue isn't Systole's to keep.
+    if my_n(me, c"follow") == 0 { save_list(me, c"queue") }
+    let _ = m(my(saver, c"work"), c"waitUntilAllOperationsAreFinished")
+}
+
+priv fn is_whole_list(all: Obj, name: std.ffi.CStr) -> bool needs { Rt } { is_a(at(all, name), if same(k(name), k(c"heard")) { c"NSDictionary" } else { c"NSArray" }) }
+/// What a file has, or nil when it can't be read.
+fn read_list(path: Obj, name: std.ffi.CStr) -> Obj needs { Rt } {
+    let data = mo(cls(c"NSData"), c"dataWithContentsOfFile:", path)
+    if !data.ok() { return nil() }
+    let all = Rt.send_plist(cls(c"NSPropertyListSerialization"), Rt.sel(c"propertyListWithData:options:format:error:"), data, 0, 0, nil())
+    if is_whole_list(all, name) { all } else { nil() }
+}
+/// A list from the last launch. Older versions had it in the `settings`, from where it moves to its file once;
+/// they let go of it only when the file is known to have it.
+priv fn load_list(me: Obj, name: std.ffi.CStr, settings: Obj) -> Obj needs { Rt } {
+    if !my(me, c"saver").ok() { return nil() }
+    let path = list_file(me, name)
+    let all = read_list(path, name)
+    if !all.ok() {
+        if exists(path) {
+            // The next save would write over it, and someone may still want to save what is in it.
+            let aside = join(path, k(c".broken"))
+            let _ = moo(files(), c"removeItemAtPath:error:", aside, nil())
+            let _ = Rt.send_ooo(files(), Rt.sel(c"moveItemAtPath:toPath:error:"), path, aside, nil())
+        }
+        all = dict()
+        for part in parts_of(name) { put(all, part, mo(settings, c"objectForKey:", k(part))) }
+        if !is_whole_list(all, name) || !write_list(path, all) || !same(read_list(path, name), all) { return all }
+    }
+    for part in parts_of(name) { if mo(settings, c"objectForKey:", k(part)).ok() { let _ = mo(settings, c"removeObjectForKey:", k(part)) } }
+    all
+}
+priv fn take_queue(me: Obj, line: Obj) needs { Rt } {
+    let _ = keep(me, c"queue", copy_list(at(line, c"queue")))
+    let spot = at(line, c"index")
+    keep_n(me, c"index", if is_a(spot, c"NSNumber") && gi(spot, c"integerValue") < count(my(me, c"queue")) { gi(spot, c"integerValue") } else { 0 })
+}
+/// Systole's own queue as it was last saved, in place of another app's. False when it can't be read.
+fn own_queue(me: Obj) -> bool needs { Rt } {
+    let saver = my(me, c"saver")
+    if !saver.ok() { return false }
+    let _ = m(my(saver, c"work"), c"waitUntilAllOperationsAreFinished")
+    let line = read_list(list_file(me, c"queue"), c"queue")
+    if line.ok() { take_queue(me, line) }
+    line.ok()
+}
+fn load_lists(me: Obj, settings: Obj) needs { Rt } {
+    take_queue(me, load_list(me, c"queue", settings))
+    let _ = keep(me, c"liked", copy_list(at(load_list(me, c"liked", settings), c"liked")))
+    let _ = keep(me, c"heard", at(load_list(me, c"heard", settings), c"heard"))
+}
