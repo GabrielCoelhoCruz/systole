@@ -475,6 +475,11 @@ fn first_page(me: Obj, one: Obj, json: Obj) needs { Rt } {
             lose_hearts(me, rows, all)
         }
         keep_n(one, c"reached", if rest >= 0 { std.num.max(my_n(one, c"reached") + by, read) } else { read })
+        if count(all) > LONGEST {
+            // New ones on top push the oldest off the end. Those are still liked, so this comes after the hearts.
+            all = some_of(all, 0, LONGEST)
+            keep_n(one, c"reached", spot_of(m(all, c"lastObject")) + 1)
+        }
         let _ = keep(one, c"rows", all)
         let _ = keep(one, c"mark", my(one, c"nextMark"))
         keep_n(one, c"unsure", 0)
