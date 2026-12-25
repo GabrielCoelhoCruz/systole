@@ -1,0 +1,115 @@
+/// Asking the table which rows are picked finds the songs that asking about every row found.
+namespace systole
+
+fn rows_by_asking(t: Obj, n: i64) -> Vec<i64> needs { Rt } {
+    let out: Vec<i64> = []
+    for i in 0..n { if is_picked(t, i) { out.push(i) } }
+    out
+}
+fn ids_by_asking(me: Obj, t: Obj) -> Obj needs { Rt } {
+    let out = list()
+    for i in rows_by_asking(t, gi(t, c"numberOfRows")) {
+        let id = at(item(rows_of(me, t), i), c"id")
+        if id.ok() { let _ = mo(out, c"addObject:", id) }
+    }
+    out
+}
+fn songs_by_asking(me: Obj, t: Obj) -> Obj needs { Rt } {
+    let out = list()
+    let rows = rows_of(me, t)
+    for i in rows_by_asking(t, count(rows)) { if is_song(item(rows, i)) { let _ = mo(out, c"addObject:", item(rows, i)) } }
+    out
+}
+/// A song, or one of the things a list read from disk could have in its place.
+fn any_row(i: i64) -> Obj needs { Rt } {
+    let song = menu_song(i)
+    put(song, c"secs", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.random(400000).to_f64() / 1000.0))
+    match Rt.random(14) {
+        0 => ns("text")
+        1 => m(cls(c"NSNull"), c"null")
+        2 => list()
+        3 => num(7)
+        4 => dict()
+        5 => {
+            put(song, c"secs", ns("90"))
+            song
+        }
+        6 => {
+            put(song, c"id", m(cls(c"NSNull"), c"null"))
+            put(song, c"secs", m(cls(c"NSNull"), c"null"))
+            song
+        }
+        _ => song
+    }
+}
+
+test "the picked songs are the same, whatever is picked and whatever is in the list" {
+    provide { Rt, MenuRt } {
+        let me = menu_app(0, 0)
+        let t = my(me, c"tableLarge")
+        for round in 0..30i64 {
+            let pool = new(c"NSAutoreleasePool")
+            let n = Rt.random(40).to_i64() + 1
+            let rows = list()
+            for i in 0..n { let _ = mo(rows, c"addObject:", any_row(i)) }
+            let _ = keep(me, c"rowsLarge", rows)
+            let _ = m(t, c"reloadData")
+            let _ = m(t, c"sizeToFit")
+            let picks: Vec<i64> = []
+            // Nothing, everything, and all between.
+            for i in 0..n { if Rt.random(4).to_i64() < round % 5 { picks.push(i) } }
+            pick_rows(t, picks)
+            assert picked_rows(t, n) == picks
+            assert same(picked_ids(me, t), ids_by_asking(me, t))
+            let line = m(new(c"NSMenuItem"), c"autorelease")
+            let _ = keep(line, c"table", t)
+            let songs = songs_by_asking(me, t)
+            for row in picks {
+                right_click(t, row)
+                assert gi(t, c"clickedRow") == row
+                assert same(picked(me, line), songs)
+                assert count(first_picked(me, line, 2)) == std.num.min(count(songs), 2)
+            }
+            // A list that got shorter before the table heard of it.
+            let _ = m(rows, c"removeLastObject")
+            assert picked_rows(t, count(rows)) == rows_by_asking(t, count(rows))
+            assert same(picked_ids(me, t), ids_by_asking(me, t))
+            let _ = m(pool, c"drain")
+        }
+        assert picked_rows(nil(), 5).len() == 0
+    }
+}
+
+test "the length of a list adds up as before, with odd rows in it" {
+    provide { Rt } {
+        let rows = list()
+        for i in 0..200i64 { let _ = mo(rows, c"addObject:", any_row(i)) }
+        let each = seconds_of(rows)
+        assert each.len() == 200
+        for i in 0..200i64 { assert each[i.to_u64()] == number(at(item(rows, i), c"secs")) }
+        assert seconds_of(nil()).len() == 0
+        assert seconds_of(ns("text")).len() == 0
+    }
+}
+
+test "every row that is drawn shows whether it is picked" {
+    provide { Rt, MenuRt } {
+        let me = menu_app(30, 0)
+        let t = my(me, c"tableLarge")
+        for i in 0..30i64 { let _ = Rt.view_at(t, Rt.sel(c"viewAtColumn:row:makeIfNecessary:"), 0, i, true) }
+        let some: Vec<Vec<i64>> = [[3], [3, 4, 5, 29], first_rows(30), [0], []]
+        for picks in some {
+            pick_rows(t, picks)
+            on_picked(me, Rt.sel(c"picked:"), moo(cls(c"NSNotification"), c"notificationWithName:object:", k(c"x"), t))
+            let drawn: i64 = 0
+            for i in 0..30i64 {
+                let cell = Rt.view_at(t, Rt.sel(c"viewAtColumn:row:makeIfNecessary:"), 0, i, false)
+                if cell.ok() {
+                    drawn += 1
+                    assert same(m(m(cell, c"layer"), c"backgroundColor"), m(if picks.contains(i) { lift() } else { clear() }, c"CGColor"))
+                }
+            }
+            assert drawn > 0
+        }
+    }
+}

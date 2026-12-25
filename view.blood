@@ -1006,20 +1006,35 @@ fn tools(me: Obj) -> Obj needs { Rt } {
     row
 }
 
+/// How long each row is, 0 for one that doesn't say. It runs at every pick, so the names are looked up once for the whole list.
+fn seconds_of(rows: Obj) -> Vec<f64> needs { Rt } {
+    let out: Vec<f64> = []
+    let secs = k(c"secs")
+    let kind = Rt.sel(c"isKindOfClass:")
+    let songs = cls(c"NSDictionary")
+    let numbers = cls(c"NSNumber")
+    for i in 0..count(rows) {
+        let row = Rt.send_i(rows, Rt.sel(c"objectAtIndex:"), i)
+        let n = if Rt.get_bo(row, kind, songs) { Rt.send_o(row, Rt.sel(c"objectForKey:"), secs) } else { nil() }
+        out.push(if n.ok() && Rt.get_bo(n, kind, numbers) { Rt.get_f(n, Rt.sel(c"doubleValue")) } else { 0.0 })
+    }
+    out
+}
 fn head_line(me: Obj) needs { Rt } {
     let names = [c"Discover", c"On this Mac", c"Favourites", c"Queue", c"Search", c"Liked songs", c"Playlists", c"", c"", c"", c"Home", c"", c"Podcasts", c"", c"Your top music"]
     let here = my_n(me, c"section")
     let mixed = here == 6 || here == 12 || here == 10 || (here == 11 && opens(item(my(me, c"rowsLarge"), 0)))
     write(my(me, c"head"), if here >= 7 && here != 10 && here != 12 && here != 14 { my(me, c"openTitle") } else { k(names[here.to_u64()]) })
     let rows = my(me, c"rowsLarge")
+    let each = seconds_of(rows)
     let secs = 0.0
-    for i in 0..count(rows) { secs += number(at(item(rows, i), c"secs")) }
+    for one in each { secs += one }
     let picks: i64 = 0
     let picked_secs = 0.0
-    for i in 0..count(rows) { if is_picked(my(me, c"tableLarge"), i) {
+    for i in picked_rows(my(me, c"tableLarge"), count(rows)) {
         picks += 1
-        picked_secs += number(at(item(rows, i), c"secs"))
-    } }
+        picked_secs += each[i.to_u64()]
+    }
     write(my(me, c"tally"), if picks > 1 { join(k(c"Picked: "), ns(tally(picks, picked_secs, "song"))) } else if count(rows) == 0 { k(c" ") } else if mixed { ns(tally(count(rows), 0.0, if here == 6 { "playlist" } else if here == 12 { "podcast" } else { "item" })) } else { ns(tally(count(rows), secs, if here == 13 { "episode" } else { "song" })) })
     for name in [c"playAll", c"mixAll"] { let _ = mb(my(me, name), c"setHidden:", (count(rows) == 0 && !(here == 7 && my_n(me, c"closed") == 1)) || mixed) }
     let sorts = (here == 1 || here == 2 || here == 5 || here == 7) && count(my(me, c"rowsAll")) > 1
