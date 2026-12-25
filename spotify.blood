@@ -890,7 +890,7 @@ fn spotify_lists(rows: Obj) -> Obj needs { Rt } {
     out
 }
 
-/// Asks for a Spotify section's first page; the rest follow by themselves. Lists of songs are kept, in `lists.blood`.
+/// Asks for a Spotify section's first page; the rest follow by themselves. Lists of songs and episodes are kept, in `lists.blood`.
 fn spotify_section(me: Obj, section: i64) needs { Rt } {
     if !my(me, c"refresh").ok() {
         status(me, k(c"Choose Connect Spotify to see this."))
@@ -910,7 +910,7 @@ fn spotify_section(me: Obj, section: i64) needs { Rt } {
     let n = my_n(me, c"asked") + 1
     keep_n(me, c"asked", n)
     let what = keep(me, c"wantPage", join(k(c"page "), m(num(n), c"stringValue")))
-    let path = if section == 12 { k(c"/me/shows?limit=50") } else if section == 13 { join(join(k(c"/shows/"), my(me, c"openList")), k(c"/episodes?limit=50")) } else if section == 9 { songs_by(my(me, c"openTitle")) } else { top_path(me, c"tracks") }
+    let path = if section == 12 { k(c"/me/shows?limit=50") } else if section == 9 { songs_by(my(me, c"openTitle")) } else { top_path(me, c"tracks") }
     if section == 12 { api(me, k(c"/me/episodes?limit=50"), join(k(c"strip "), what)) }
     if section == 14 { api(me, top_path(me, c"artists"), join(k(c"strip "), what)) }
     if section == 9 {
@@ -938,10 +938,8 @@ fn spotify_page(me: Obj, what: Obj, json: Obj, code: i64) needs { Rt } {
     }
     let section = my_n(me, c"section")
     let part = if section == 9 { at(json, c"tracks") } else { json }
-    let more = if section == 12 { show_rows(at(part, c"items")) } else if section == 13 { episode_rows(at(part, c"items"), my(me, c"openTitle")) } else { spotify_tracks(at(part, c"items"), number(at(part, c"offset")).to_i64()) }
+    let more = if section == 12 { show_rows(at(part, c"items")) } else { spotify_tracks(at(part, c"items"), number(at(part, c"offset")).to_i64()) }
     if section == 9 { more = by_artist(more, my(me, c"openTitle")) }
-    // A podcast's own episodes come without the podcast.
-    if section == 13 { for i in 0..count(more) { put(item(more, i), c"showId", my(me, c"openList")) } }
     let _ = mo(rows, c"addObjectsFromArray:", more)
     keep_n(me, c"loaded", if text_of(at(part, c"next")) || ended == Ended.Refused { 0 } else { 1 })
     status(me, if ended == Ended.Refused { excuse(json, code) } else if count(rows) == 0 { k(c"Nothing here yet.") } else { k(c"") })
