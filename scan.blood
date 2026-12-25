@@ -226,6 +226,8 @@ pub fn on_scanned(this: Obj, cmd: Sel, news: Obj) needs { Rt } {
     let before = count(local)
     // The same list as before, so a page or a search that holds it has the new songs too.
     let _ = mo(local, c"setArray:", at(news, c"songs"))
+    // The search folds these anew at its next letter.
+    let _ = keep(this, c"finder", nil())
     if my_n(this, c"section") != 1 { return }
     if count(local) == 0 { status(this, k(c"No music found in your folders yet.")) } else if before == 0 { status(this, k(c"")) }
     tidy(this)
