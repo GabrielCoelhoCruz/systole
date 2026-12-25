@@ -94,15 +94,13 @@ fn lyrics_arrived(me: Obj, id: Obj, json: Obj, code: i64) needs { Rt } {
     // The same song at the same length, so the lines fall where they are sung.
     let best = nil()
     let off = 4.0
-    if is_a(json, c"NSArray") {
-        for i in 0..count(json) {
-            let one = item(json, i)
-            let gap = number(at(one, c"duration")) - number(at(current(me), c"secs"))
-            let far = if gap < 0.0 { 0.0 - gap } else { gap }
-            if text_of(at(one, c"syncedLyrics")) && far < off {
-                best = at(one, c"syncedLyrics")
-                off = far
-            }
+    for i in 0..count(json) {
+        let one = item(json, i)
+        let gap = number(at(one, c"duration")) - number(at(current(me), c"secs"))
+        let far = if gap < 0.0 { 0.0 - gap } else { gap }
+        if text_of(at(one, c"syncedLyrics")) && far < off {
+            best = at(one, c"syncedLyrics")
+            off = far
         }
     }
     if !best.ok() {

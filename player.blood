@@ -106,7 +106,6 @@ fn local_matches(me: Obj, text: Obj) -> Obj needs { Rt } {
 fn catalogue_tracks(json: Obj) -> Obj needs { Rt } {
     let out = list()
     let rows = at(json, c"data")
-    if !is_a(rows, c"NSArray") { return out }
     for i in 0..count(rows) {
         let row = item(rows, i)
         let id = at(row, c"id")
@@ -538,7 +537,6 @@ fn reorder(me: Obj, from: i64, to: i64) needs { Rt } {
     let base = my_n(me, c"index") + 1
     let track = item(queue, base + from)
     if !track.ok() || my_n(me, c"follow") == 1 { return }
-    let _ = m(m(track, c"retain"), c"autorelease")
     let _ = mi(queue, c"removeObjectAtIndex:", base + from)
     let _ = Rt.send_oi(queue, Rt.sel(c"insertObject:atIndex:"), track, base + landing(from, to))
     save_list(me, c"queue")
