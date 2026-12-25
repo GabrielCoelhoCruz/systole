@@ -763,7 +763,7 @@ fn tick_again(me: Obj) needs { Rt } {
     let all = my(me, c"again")
     // One at a time, or the same pause would be asked for once more.
     if count(all) == 0 || number(at(item(all, 0), c"at")) > Rt.now() { return }
-    let first = m(m(item(all, 0), c"retain"), c"autorelease")
+    let first = item(all, 0)
     let _ = mi(all, c"removeObjectAtIndex:", 0)
     api(me, at(first, c"path"), at(first, c"what"))
 }
@@ -837,7 +837,6 @@ fn tick_missed(me: Obj) needs { Rt } {
 /// Songs out of a search, the likes or a playlist; each has its song one level deeper.
 fn spotify_tracks(rows: Obj, first: i64 = 0) -> Obj needs { Rt } {
     let out = list()
-    if !is_a(rows, c"NSArray") { return out }
     for i in 0..count(rows) {
         let row = item(rows, i)
         let song = if is_a(at(row, c"item"), c"NSDictionary") { at(row, c"item") } else if is_a(at(row, c"track"), c"NSDictionary") { at(row, c"track") } else { row }
@@ -868,7 +867,6 @@ fn spotify_tracks(rows: Obj, first: i64 = 0) -> Obj needs { Rt } {
 
 fn spotify_lists(rows: Obj) -> Obj needs { Rt } {
     let out = list()
-    if !is_a(rows, c"NSArray") { return out }
     for i in 0..count(rows) {
         let row = item(rows, i)
         if text_of(at(row, c"id")) && text_of(at(row, c"name")) {

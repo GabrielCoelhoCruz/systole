@@ -76,8 +76,8 @@ fn demo_row(me: Obj, n: i64, title: std.ffi.CStr, who: std.ffi.CStr, kind: std.f
     if song {
         put(t, c"albumName", k(title))
         put(t, c"albumId", number)
+        put(t, c"secs", num(148 + n * 41 % 120))
     }
-    if song { put(t, c"secs", num(148 + n * 41 % 120)) }
     t
 }
 

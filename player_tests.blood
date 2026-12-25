@@ -254,8 +254,9 @@ test "the shuffle button changes which song waits, both ways" {
         shuffle(me)
         assert behind(me) == -1
         assert next_up(me) == 3
+        // The song that plays is the same one in both orders.
         let straight = list()
-        for i in [0i64, 2i64, 3i64] { let _ = mo(straight, c"addObject:", tune(i)) }
+        for one in [current(me), tune(2), tune(3)] { let _ = mo(straight, c"addObject:", one) }
         let _ = keep(me, c"straight", straight)
         shuffle(me)
         assert next_up(me) == 2

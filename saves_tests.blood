@@ -206,14 +206,14 @@ test "whenever the app stops, the file has a queue and the place that belongs to
             let _ = keep(me, c"queue", some_songs(0, n))
             keep_n(me, c"index", n - 1)
             save_list(me, c"queue")
-            // Asked first, as the file can appear in between.
+            // Another launch would find just this now. The first file can come between the two lines, so its being there is asked first.
             let there = exists(path)
-            // Another launch would find just this now.
             let all = read_list(path, c"queue")
+            assert all.ok() || !there
             if all.ok() {
                 seen += 1
                 assert number(at(all, c"index")).to_i64() == count(at(all, c"queue")) - 1
-            } else { assert !there }
+            }
         }
         finish_saves(me)
         assert seen > 0
