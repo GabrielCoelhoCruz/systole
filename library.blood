@@ -422,6 +422,79 @@ fn keep_going(me: Obj) -> bool needs { Rt } {
 
 // ---- Sorting and filtering the list on screen.
 
+/// Every character but those that lose accents and capitals one for one, so that comparing folded text finds what `CONTAINS[cd]` does.
+/// Latin letters and usual punctuation are left out of it. A letter that becomes two, a mark on its own, a space that doesn't break and
+/// a hyphen that doesn't show are in it.
+fn odd_letters() -> Obj needs { Rt } {
+    let usual = m(new(c"NSMutableCharacterSet"), c"autorelease")
+    for range in [(32i64, 95i64), (160i64, 224i64), (8208i64, 24i64)] { let _ = Rt.send_ii(usual, Rt.sel(c"addCharactersInRange:"), range.0, range.1) }
+    let _ = mo(usual, c"removeCharactersInString:", k(c"\u{a0}\u{ad}\u{b9}\u{b2}\u{b3}\u{df}\u{149}"))
+    m(usual, c"invertedSet")
+}
+fn has_any(text: Obj, letters: Obj) -> bool needs { Rt } { Rt.get_io(text, Rt.sel(c"rangeOfCharacterFromSet:"), letters) != std.i64.MAX }
+fn folded(text: Obj) -> Obj needs { Rt } {
+    // 129 is "no capitals, no accents".
+    Rt.send_io(text, Rt.sel(c"stringByFoldingWithOptions:locale:"), 129, nil())
+}
+/// What the filter compares for each song: its title and artist, folded. A song with odd letters has null here, one without words an empty text.
+fn folded_songs(all: Obj, odd: Obj) -> Obj needs { Rt } {
+    let out = list()
+    let null = m(cls(c"NSNull"), c"null")
+    let none = k(c"")
+    let line = k(c"\n")
+    let names = [k(c"title"), k(c"artist")]
+    let kinds = [cls(c"NSDictionary"), cls(c"NSString")]
+    let kind = Rt.sel(c"isKindOfClass:")
+    let get = Rt.sel(c"objectForKey:")
+    let glue = Rt.sel(c"stringByAppendingString:")
+    let nth = Rt.sel(c"objectAtIndex:")
+    let add = Rt.sel(c"addObject:")
+    for i in 0..count(all) {
+        let pool = new(c"NSAutoreleasePool")
+        let song = Rt.send_i(all, nth, i)
+        // A list read from disk can have anything in it.
+        let title = none
+        let artist = none
+        if Rt.get_bo(song, kind, kinds[0]) {
+            let a = Rt.send_o(song, get, names[0])
+            let b = Rt.send_o(song, get, names[1])
+            if a.ok() && Rt.get_bo(a, kind, kinds[1]) { title = a }
+            if b.ok() && Rt.get_bo(b, kind, kinds[1]) { artist = b }
+        }
+        let _ = Rt.send_o(out, add, if has_any(title, odd) || has_any(artist, odd) { null } else { folded(Rt.send_o(Rt.send_o(title, glue, line), glue, artist)) })
+        let _ = m(pool, c"drain")
+    }
+    out
+}
+fn forget_folded(me: Obj) needs { Rt } { for name in [c"foldedOf", c"folded"] { let _ = keep(me, name, nil()) } }
+/// The songs whose title or artist has the words. The folded text is made once for a list, as every letter typed asks again; `tidy` lets go
+/// of it when the filter is empty.
+fn with_words(me: Obj, all: Obj, words: Obj) -> Obj needs { Rt } {
+    let twice = mo(mo(cls(c"NSArray"), c"arrayWithObject:", words), c"arrayByAddingObject:", words)
+    let rule = moo(cls(c"NSPredicate"), c"predicateWithFormat:argumentArray:", k(c"title CONTAINS[cd] %@ OR artist CONTAINS[cd] %@"), twice)
+    let odd = odd_letters()
+    // With a digit in the words `CONTAINS[cd]` is less strict: "80's" finds "80’s" too. Folded text can't tell, so the rule itself answers.
+    if has_any(words, odd) || has_any(words, m(cls(c"NSCharacterSet"), c"decimalDigitCharacterSet")) { return copy_list(mo(all, c"filteredArrayUsingPredicate:", rule)) }
+    // The copy has the same songs, not copies of them, so a title or artist changed inside a song would go unnoticed. Put another song in its place.
+    if !same(my(me, c"foldedOf"), all) {
+        let _ = keep(me, c"folded", folded_songs(all, odd))
+        let _ = keep(me, c"foldedOf", copy_list(all))
+    }
+    let out = list()
+    let texts = my(me, c"folded")
+    let null = m(cls(c"NSNull"), c"null")
+    let wanted = folded(words)
+    let nth = Rt.sel(c"objectAtIndex:")
+    let has_it = Rt.sel(c"containsString:")
+    let add = Rt.sel(c"addObject:")
+    for i in 0..count(all) {
+        let text = Rt.send_i(texts, nth, i)
+        let song = Rt.send_i(all, nth, i)
+        let found = if text.raw == null.raw { Rt.get_bo(rule, Rt.sel(c"evaluateWithObject:"), song) } else { Rt.get_bo(text, has_it, wanted) }
+        if found { let _ = Rt.send_o(out, add, song) }
+    }
+    out
+}
 /// Shows `rowsAll` the way the filter and the order ask for.
 fn tidy(me: Obj) needs { Rt } {
     let all = my(me, c"rowsAll")
@@ -429,9 +502,8 @@ fn tidy(me: Obj) needs { Rt } {
     let order = my_n(me, c"order")
     let rows = all
     if gi(words, c"length") > 0 {
-        let twice = mo(mo(cls(c"NSArray"), c"arrayWithObject:", words), c"arrayByAddingObject:", words)
-        rows = copy_list(mo(all, c"filteredArrayUsingPredicate:", moo(cls(c"NSPredicate"), c"predicateWithFormat:argumentArray:", k(c"title CONTAINS[cd] %@ OR artist CONTAINS[cd] %@"), twice)))
-    }
+        rows = with_words(me, all, words)
+    } else { forget_folded(me) }
     if order > 0 {
         // The dates are written so that their letters sort by time. A song without one is older than any that has it.
         let by = if order > 3 { Rt.send_ob(cls(c"NSSortDescriptor"), Rt.sel(c"sortDescriptorWithKey:ascending:"), k(c"added"), order == 5) } else if order == 3 { Rt.send_ob(cls(c"NSSortDescriptor"), Rt.sel(c"sortDescriptorWithKey:ascending:"), k(c"secs"), true) } else {

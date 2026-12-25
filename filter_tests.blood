@@ -1,0 +1,161 @@
+/// The filter above a list finds what `CONTAINS[cd]` finds, also when it goes by text it folded before.
+namespace systole
+
+fn tuned(title: Obj, artist: Obj) -> Obj needs { Rt } {
+    let t = dict()
+    put(t, c"title", title)
+    put(t, c"artist", artist)
+    t
+}
+/// What the filter found before it kept folded text.
+fn by_rule(all: Obj, words: Obj) -> Obj needs { Rt } {
+    let twice = mo(mo(cls(c"NSArray"), c"arrayWithObject:", words), c"arrayByAddingObject:", words)
+    mo(all, c"filteredArrayUsingPredicate:", moo(cls(c"NSPredicate"), c"predicateWithFormat:argumentArray:", k(c"title CONTAINS[cd] %@ OR artist CONTAINS[cd] %@"), twice))
+}
+fn letters() -> Obj needs { Rt } {
+    let all = k(c"a,A,9,0,',\u{2019}, ,\u{a0},\u{ad},o,\u{f8},\u{aa},b,e,E,\u{e9},\u{c9},e\u{301},\u{301},\u{e3},\u{c3},\u{e7},n,\u{f1},o,\u{f8},s,S,\u{df},\u{1e9e},\u{17f},i,I,\u{130},\u{131},f,\u{fb01},\u{fb03},1,2,\u{b9},\u{2460},\u{e6},\u{b7},-,\u{2019},%,*,\\,\", ,\n,\r,\u{ff21},\u{30ab},\u{3099},\u{304c},\u{d55c},\u{65e5},\u{416},\u{439},\u{3c3},\u{3c2},\u{ac},\u{1f3a7},\u{149},\u{200d}")
+    mo(all, c"componentsSeparatedByString:", k(c","))
+}
+fn one_letter(code: i64) -> Obj needs { Rt } {
+    // 2483028224 is UTF-16, low byte first.
+    m(Rt.send_bytes(m(cls(c"NSString"), c"alloc"), Rt.sel(c"initWithBytes:length:encoding:"), [(code % 256).to_u8(), (code / 256).to_u8()], 2483028224), c"autorelease")
+}
+/// Up to `most` letters, from the first `kinds` of them.
+fn any_text(from: Obj, kinds: i64, most: u32) -> Obj needs { Rt } {
+    let out = k(c"")
+    for _ in 0..Rt.random(most + 1) { out = join(out, item(from, Rt.random(kinds.to_u32()).to_i64())) }
+    out
+}
+fn any_songs(from: Obj, kinds: i64, n: i64) -> Obj needs { Rt } {
+    let out = list()
+    for _ in 0..n { let _ = mo(out, c"addObject:", tuned(any_text(from, kinds, 7), if Rt.random(9) == 0 { nil() } else { any_text(from, kinds, 5) })) }
+    out
+}
+
+test "the filter finds what it always found, for any letters" {
+    provide { Rt } {
+        let me = m(new(c"NSObject"), c"autorelease")
+        let from = letters()
+        for round in 0..40i64 {
+            // Half of the lists have few letters, so the digits often stand next to the ones that they change the meaning of.
+            let kinds = if round % 2 == 0 { 17 } else { count(from) }
+            let songs = any_songs(from, kinds, 60)
+            for _ in 0..25i64 {
+                let words = join(item(from, Rt.random(kinds.to_u32()).to_i64()), any_text(from, kinds, 2))
+                assert same(with_words(me, songs, words), by_rule(songs, words))
+            }
+        }
+    }
+}
+
+test "text with a digit in it is found by the looser rules it always had" {
+    provide { Rt } {
+        let me = m(new(c"NSObject"), c"autorelease")
+        let songs = list()
+        for title in [c"99\u{a0}Red Balloons", c"99 Red Balloons", c"24k\u{a0}Magic", c"1979", c"80\u{2019}s", c"80's", c"9\u{aa}", c"4\u{f8}", c"Red\u{a0}99", c"Re\u{ad}d 9"] { let _ = mo(songs, c"addObject:", tuned(k(title), nil())) }
+        for pair in [(c"99 red", 2i64), (c"99\u{a0}red", 2), (c"24k magic", 1), (c"1\u{ad}", 1), (c"80's", 2), (c"80\u{2019}s", 2), (c"9a", 1), (c"4o", 1)] {
+            let found = with_words(me, songs, k(pair.0))
+            assert same(found, by_rule(songs, k(pair.0)))
+            assert count(found) == pair.1
+        }
+        for words in [c"red 9", c"red\u{a0}", c"red ", c"d 9", c"\u{ad}", c"\u{a0}", c"'s", c"\u{2019}s"] { assert same(with_words(me, songs, k(words)), by_rule(songs, k(words))) }
+    }
+}
+
+test "every usual letter is found in the same letters as before" {
+    provide { Rt } {
+        let me = m(new(c"NSObject"), c"autorelease")
+        let odd = odd_letters()
+        let songs = list()
+        for range in [(32i64, 127i64), (160i64, 384i64), (8208i64, 8232i64)] {
+            for code in range.0..range.1 {
+                let letter = one_letter(code)
+                if !has_any(letter, odd) { let _ = mo(songs, c"addObject:", tuned(letter, nil())) }
+            }
+        }
+        assert count(songs) == 336
+        for i in 0..count(songs) {
+            let words = at(item(songs, i), c"title")
+            assert same(with_words(me, songs, words), by_rule(songs, words))
+        }
+    }
+}
+
+test "songs without a title, and rows that are no songs, are passed over" {
+    provide { Rt } {
+        let me = m(new(c"NSObject"), c"autorelease")
+        let rows = list()
+        let good = tuned(k(c"Caf\u{e9} x"), k(c"Vela"))
+        let null = m(cls(c"NSNull"), c"null")
+        for row in [dict(), tuned(null, k(c"bx")), good, tuned(k(c"cx"), nil())] { let _ = mo(rows, c"addObject:", row) }
+        assert same(with_words(me, rows, k(c"x")), by_rule(rows, k(c"x")))
+        for row in [ns("text x"), null, list(), num(5), tuned(num(5), list())] { let _ = mo(rows, c"addObject:", row) }
+        assert count(with_words(me, rows, k(c"x"))) == 3
+        assert count(with_words(me, rows, k(c"CAFE"))) == 1
+        assert count(with_words(me, list(), k(c"a"))) == 0
+    }
+}
+
+test "the filter sees songs that came, went or changed places since the last letter" {
+    provide { Rt } {
+        let me = m(new(c"NSObject"), c"autorelease")
+        let rows = list()
+        for title in [c"One", c"Two", c"Three"] { let _ = mo(rows, c"addObject:", tuned(k(title), k(c"Vela"))) }
+        assert count(with_words(me, rows, k(c"t"))) == 2
+        let kept = my(me, c"folded")
+        assert count(with_words(me, rows, k(c"tw"))) == 1
+        // The same text serves the next letter.
+        assert my(me, c"folded").raw == kept.raw
+        // The list on screen changes in place.
+        let _ = mo(rows, c"addObject:", tuned(k(c"Twelve"), nil()))
+        assert count(with_words(me, rows, k(c"tw"))) == 2
+        let _ = mi(rows, c"removeObjectAtIndex:", 1)
+        assert same(at(item(with_words(me, rows, k(c"tw")), 0), c"title"), k(c"Twelve"))
+        let _ = Rt.send_io(rows, Rt.sel(c"replaceObjectAtIndex:withObject:"), 0, tuned(k(c"Twin"), nil()))
+        assert count(with_words(me, rows, k(c"tw"))) == 2
+        let other = list()
+        assert count(with_words(me, other, k(c"tw"))) == 0
+    }
+}
+
+test "the folded text goes when the filter is cleared and at a sign-out" {
+    provide { Rt } {
+        let me = page_app()
+        let sift = keep(me, c"filter", m(new(c"NSSearchField"), c"autorelease"))
+        let rows = my(me, c"rowsAll")
+        for title in [c"One", c"Two", c"Three"] { let _ = mo(rows, c"addObject:", tuned(k(title), k(c"Vela"))) }
+        write(sift, k(c"t"))
+        tidy(me)
+        assert count(my(me, c"rowsLarge")) == 2
+        assert count(my(me, c"folded")) == 3
+        write(sift, k(c""))
+        tidy(me)
+        assert my(me, c"rowsLarge").raw == rows.raw
+        assert !my(me, c"folded").ok() && !my(me, c"foldedOf").ok()
+        write(sift, k(c"o"))
+        tidy(me)
+        assert count(my(me, c"folded")) == 3
+        forget_lists(me)
+        assert !my(me, c"folded").ok() && !my(me, c"foldedOf").ok()
+        // The page still finds its songs.
+        tidy(me)
+        assert count(my(me, c"rowsLarge")) == 2
+    }
+}
+
+test "Up next has the songs behind the one that plays" {
+    provide { Rt } {
+        let me = page_app()
+        for at_song in [0i64, 4, 8, 9, 12] {
+            let _ = keep(me, c"queue", mix_songs(0, 10))
+            keep_n(me, c"index", at_song)
+            reload(me)
+            let left: Vec<i64> = []
+            for i in at_song + 1..10 { left.push(i) }
+            assert numbers(my(me, c"rowsNext")) == left
+        }
+        let _ = keep(me, c"queue", nil())
+        reload(me)
+        assert count(my(me, c"rowsNext")) == 0
+    }
+}

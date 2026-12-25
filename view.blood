@@ -598,9 +598,9 @@ fn watch_pointer(me: Obj, v: Obj) needs { Rt } {
 
 fn reload(me: Obj) needs { Rt } {
     let queue = my(me, c"queue")
-    let next = list()
-    for i in my_n(me, c"index") + 1..count(queue) { let _ = mo(next, c"addObject:", item(queue, i)) }
-    let _ = keep(me, c"rowsNext", next)
+    let first = my_n(me, c"index") + 1
+    let left = count(queue) - first
+    let _ = keep(me, c"rowsNext", if left > 0 { Rt.send_ii(queue, Rt.sel(c"subarrayWithRange:"), first, left) } else { list() })
     for name in [c"tableNext", c"tableLarge", c"tableSmall"] { renew(me, my(me, name)) }
     head_line(me)
 }

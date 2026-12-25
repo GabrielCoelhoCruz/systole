@@ -36,6 +36,7 @@ fn for_hearts(me: Obj, one: Obj) -> bool needs { Rt } { my_n(me, c"heartsWanted"
 /// Nothing of the account that was signed in stays. Answers still on their way find no list that waits for them.
 fn forget_lists(me: Obj) needs { Rt } {
     let _ = keep(me, c"lists", nil())
+    forget_folded(me)
     keep_n(me, c"heartsWanted", 0)
 }
 fn forget_list(me: Obj, one: Obj) needs { Rt } { let _ = mo(my(me, c"lists"), c"removeObjectIdenticalTo:", one) }
