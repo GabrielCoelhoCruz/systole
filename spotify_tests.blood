@@ -20,3 +20,14 @@ test "the quick look for Soloist's port ends when Soloist is gone, has stopped, 
         }
     }
 }
+
+test "nothing is asked of Soloist before it has signed in, since it would only refuse" {
+    provide { Rt } {
+        let me = m(new(c"NSObject"), c"autorelease")
+        // A list has no way to send, so a try would end the test here.
+        let _ = keep(me, c"wire", list())
+        say(me, c"play")
+        tell(me, c"seek", c"position_ms", num(0))
+        assert my(me, c"wire").ok()
+    }
+}

@@ -219,7 +219,8 @@ pub fn on_hear(block: Obj, message: Obj, problem: Obj) needs { Rt } {
 }
 
 fn tell(me: Obj, what: std.ffi.CStr, field: std.ffi.CStr, v: Obj) needs { Rt } {
-    if !my(me, c"wire").ok() { return }
+    // Before the sign-in Soloist refuses everything, and its refusal would show as a message.
+    if !my(me, c"wire").ok() || my_n(me, c"linked") == 0 { return }
     let d = dict()
     put(d, c"type", k(c"command"))
     put(d, c"command", k(what))
