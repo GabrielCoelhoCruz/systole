@@ -1,0 +1,216 @@
+/// Covers of songs from Spotify take turns: which are asked for, which are skipped, and which row gets which picture.
+namespace systole
+
+/// An app whose session tells nobody about its answers: the tests give those. `asking` tells what is on its way.
+fn cover_app() -> Obj needs { Rt } {
+    let me = m(new(c"NSObject"), c"autorelease")
+    for name in [c"waiting", c"covers"] { let _ = keep(me, name, dict()) }
+    let _ = keep(me, c"asking", m(cls(c"NSMutableSet"), c"set"))
+    let _ = keep(me, c"net", mo(cls(c"NSURLSession"), c"sessionWithConfiguration:", m(cls(c"NSURLSessionConfiguration"), c"ephemeralSessionConfiguration")))
+    me
+}
+/// Addresses that hold their own data, so nothing goes out to the network.
+fn address_of(n: i64) -> Obj needs { Rt } { join(k(c"data:,"), number_word(n)) }
+/// The place for a cover in a row of a song list.
+fn row_art() -> Obj needs { Rt } {
+    let art = picture(36.0, 6.0)
+    keep_n(art, c"little", 1)
+    keep_n(art, c"song", 1)
+    art
+}
+fn row_arts(n: i64) -> Obj needs { Rt } {
+    let out = list()
+    for _ in 0..n { let _ = mo(out, c"addObject:", row_art()) }
+    out
+}
+fn show(me: Obj, view: Obj, n: i64) needs { Rt } { cover(me, view, json_of(c"art", address_of(n))) }
+/// Scrolls: the same few rows show the songs `from..to`, one after another.
+fn scroll(me: Obj, rows: Obj, from: i64, to: i64) needs { Rt } { for n in from..to { show(me, item(rows, n % count(rows)), n) } }
+fn is_asked(me: Obj, n: i64) -> bool needs { Rt } { Rt.get_bo(my(me, c"asking"), Rt.sel(c"containsObject:"), address_of(n)) }
+fn is_waiting(me: Obj, n: i64) -> bool needs { Rt } { mo(my(me, c"waiting"), c"objectForKey:", address_of(n)).ok() }
+fn asking(me: Obj) -> i64 needs { Rt } { gi(my(me, c"asking"), c"count") }
+/// A picture of its own for each cover.
+fn arrive(me: Obj, n: i64) -> Obj needs { Rt } {
+    let image = m(Rt.send_ff(m(cls(c"NSImage"), c"alloc"), Rt.sel(c"initWithSize:"), 72.0, 72.0), c"autorelease")
+    keep_n(image, c"small", 1)
+    end_turn(me, address_of(n))
+    art_arrived(me, address_of(n), image)
+    image
+}
+fn break_off(me: Obj, n: i64) needs { Rt } {
+    end_turn(me, address_of(n))
+    art_failed(me, address_of(n))
+}
+fn pictured(view: Obj) -> Obj needs { Rt } { m(m(view, c"layer"), c"contents") }
+/// Answers whatever is on its way until nothing is, and gives how many that were.
+fn answer_all(me: Obj, below: i64) -> i64 needs { Rt } {
+    let answered: i64 = 0
+    while asking(me) > 0 {
+        for n in 0..below {
+            if is_asked(me, n) {
+                let _ = arrive(me, n)
+                answered += 1
+            }
+        }
+    }
+    answered
+}
+
+test "a list that opens asks for every cover in sight at once" {
+    provide { Rt } {
+        let me = cover_app()
+        scroll(me, row_arts(ROWS_ASKED), 0, ROWS_ASKED)
+        for n in 0..ROWS_ASKED { assert is_asked(me, n) }
+    }
+}
+
+test "songs scrolled past before their turn are never asked for" {
+    provide { Rt } {
+        let me = cover_app()
+        let rows = row_arts(10)
+        scroll(me, rows, 0, 600)
+        assert asking(me) == ROWS_ASKED
+        assert answer_all(me, 600) == ROWS_ASKED + 10
+        for n in 590i64..600 { assert pictured(item(rows, n % 10)).ok() }
+        assert count(m(my(me, c"waiting"), c"allKeys")) == 0
+    }
+}
+
+test "the first free turn goes to a row in sight" {
+    provide { Rt } {
+        let me = cover_app()
+        scroll(me, row_arts(10), 0, 300)
+        let _ = arrive(me, 0)
+        assert asking(me) == ROWS_ASKED
+        let now: i64 = 0
+        for n in 290i64..300 { if is_asked(me, n) { now += 1 } }
+        assert now == 1
+    }
+}
+
+test "a row reused for another song never shows the first song's cover" {
+    provide { Rt } {
+        let me = cover_app()
+        let art = row_art()
+        show(me, art, 1)
+        show(me, art, 2)
+        assert !pictured(art).ok()
+        let _ = arrive(me, 1)
+        assert !pictured(art).ok()
+        let second = arrive(me, 2)
+        assert pictured(art).raw == second.raw
+        // A cover that is there already gives way at once.
+        show(me, art, 3)
+        assert !pictured(art).ok()
+        // The first one was kept when it came.
+        show(me, art, 1)
+        assert pictured(art).ok()
+        assert !is_asked(me, 1)
+    }
+}
+
+test "rows of one album share one request and all get the cover" {
+    provide { Rt } {
+        let me = cover_app()
+        let rows = row_arts(8)
+        for i in 0i64..8 { show(me, item(rows, i), 5) }
+        assert asking(me) == 1
+        let image = arrive(me, 5)
+        assert asking(me) == 0
+        for i in 0i64..8 { assert pictured(item(rows, i)).raw == image.raw }
+    }
+}
+
+test "a song scrolled back into view gets its cover after all" {
+    provide { Rt } {
+        let me = cover_app()
+        let rows = row_arts(10)
+        scroll(me, rows, 0, 300)
+        let _ = answer_all(me, 300)
+        assert !is_waiting(me, 100)
+        show(me, item(rows, 0), 100)
+        assert is_asked(me, 100)
+        let image = arrive(me, 100)
+        assert pictured(item(rows, 0)).raw == image.raw
+    }
+}
+
+test "a cover that failed frees its turn and is asked for again while in sight" {
+    provide { Rt } {
+        let me = cover_app()
+        let art = row_art()
+        // Only a row in a window is asked for again.
+        let window = m(new(c"NSWindow"), c"autorelease")
+        let _ = mb(window, c"setReleasedWhenClosed:", false)
+        let _ = mo(m(window, c"contentView"), c"addSubview:", art)
+        show(me, art, 1)
+        break_off(me, 1)
+        assert asking(me) == 0
+        // Drawing it again doesn't ask before the pause is over.
+        show(me, art, 1)
+        tick_covers(me)
+        assert asking(me) == 0
+        let views = mo(my(me, c"waiting"), c"objectForKey:", address_of(1))
+        let _ = keep(views, c"askAt", num(0))
+        tick_covers(me)
+        assert is_asked(me, 1)
+        let image = arrive(me, 1)
+        assert pictured(art).raw == image.raw
+    }
+}
+
+test "a cover that failed after its row moved on is let go" {
+    provide { Rt } {
+        let me = cover_app()
+        let art = row_art()
+        show(me, art, 1)
+        show(me, art, 2)
+        break_off(me, 1)
+        let _ = keep(mo(my(me, c"waiting"), c"objectForKey:", address_of(1)), c"askAt", num(0))
+        tick_covers(me)
+        assert !is_waiting(me, 1)
+        assert !is_asked(me, 1)
+        show(me, art, 1)
+        assert is_asked(me, 1)
+    }
+}
+
+test "another list opened in the middle of a scroll goes before what is left of the first" {
+    provide { Rt } {
+        let me = cover_app()
+        let rows = row_arts(10)
+        scroll(me, rows, 0, 200)
+        scroll(me, rows, 1000, 1010)
+        // Only what was on its way comes first; nothing else of the old list is asked for.
+        assert answer_all(me, 1010) == ROWS_ASKED + 10
+        for i in 0i64..10 { assert same(my(item(rows, i), c"shows"), address_of(1000 + i)) && pictured(item(rows, i)).ok() }
+    }
+}
+
+test "cards and headers don't wait for songs, nor take their turns" {
+    provide { Rt } {
+        let me = cover_app()
+        let rows = row_arts(ROWS_ASKED + 1)
+        scroll(me, rows, 0, ROWS_ASKED + 1)
+        assert asking(me) == ROWS_ASKED
+        let views = mo(my(me, c"waiting"), c"objectForKey:", address_of(ROWS_ASKED))
+        assert my_n(views, c"asked") == 0
+        // The same cover on a card is asked for at once, and the row gets it too.
+        let card = picture(140.0, 8.0)
+        show(me, card, ROWS_ASKED)
+        assert my_n(views, c"asked") == 1
+        show(me, card, 500)
+        assert my_n(mo(my(me, c"waiting"), c"objectForKey:", address_of(500)), c"asked") == 1
+        assert asking(me) == ROWS_ASKED
+        let image = arrive(me, ROWS_ASKED)
+        assert pictured(item(rows, ROWS_ASKED)).raw == image.raw
+    }
+}
+
+test "an address that is no address takes no turn" {
+    provide { Rt } {
+        let me = cover_app()
+        cover(me, row_art(), json_of(c"art", k(c"http://[")))
+        assert asking(me) == 0
+    }
+}
