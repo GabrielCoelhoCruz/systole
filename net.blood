@@ -208,7 +208,8 @@ fn it_counts(me: Obj, task: Obj, code: i64, now: f64) -> bool needs { Rt } {
 /// A server answered, so what is still silent there is asked again, unless it asked for a pause.
 fn heard_from(me: Obj, task: Obj, code: i64, now: f64) needs { Rt } {
     let server = my(my(task, c"question"), c"server")
-    let _ = keep(server, c"patience", amount(next_patience(number(my(server, c"patience")), longest_gap(task, now))))
+    // How long a song takes says nothing about the rest: `songPatience` learns that.
+    if !is_taste(my(task, c"question")) { let _ = keep(server, c"patience", amount(next_patience(number(my(server, c"patience")), longest_gap(task, now)))) }
     if code == 429 {
         let _ = keep(server, c"restsUntil", amount(now + pause_asked(m(task, c"response"))))
         return
@@ -224,7 +225,8 @@ fn heard_from(me: Obj, task: Obj, code: i64, now: f64) needs { Rt } {
 fn trying_words() -> Obj needs { Rt } { k(c"No answer yet. Still trying…") }
 /// Says so while something you wait for is asked again, and puts back what was there before.
 fn say_trying(me: Obj, now: f64) needs { Rt } {
-    let trying = my_n(me, c"stuckTries") > 0
+    // The first look for a song says nothing yet: its server may only be slow.
+    let trying = my_n(me, c"stuckTries") > 0 || my_n(me, c"stuckLooks") > 1
     let all = my(me, c"flying")
     for i in 0..count(all) {
         let q = item(all, i)

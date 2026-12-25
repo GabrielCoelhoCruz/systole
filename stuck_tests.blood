@@ -337,6 +337,7 @@ test "a server that asks for a pause is left alone until it is over, for a stuck
 test "a server that answers but takes long for a song gets no second copy and no word about it" {
     provide { Rt } {
         let me = stuck_app(42.0)
+        let _ = keep(me, c"status", m(new(c"NSTextField"), c"autorelease"))
         pass_stuck(me, 0.0, 4.0)
         // The network is there at once, and the song takes six seconds.
         check_answered(me, 4.1)
@@ -351,6 +352,8 @@ test "a server that answers but takes long for a song gets no second copy and no
         sound_checked(me, 206, 10.5)
         pass_stuck(me, 10.5, 11.5)
         assert my_n(me, c"stuckTries") == 0
+        // A song is slower than a search, which is still asked again after four seconds.
+        assert number(my(my(taste, c"server"), c"patience")) <= 4.0
         // Its connection was dead as well.
         pass_stuck(me, 12.0, 12.0)
         assert my_n(me, c"stuckTries") == 1
@@ -362,21 +365,23 @@ test "a quick taste of the song brings the second copy at once, also when the se
     provide { Rt } {
         for whole in [false, true] {
             let me = stuck_app(42.0)
-            pass_stuck(me, 0.0, 4.0)
-            check_answered(me, 4.1)
-            sound_checked(me, 200, 4.1)
+            // `on_data` looks at the clock.
+            let now = Rt.media_time()
+            pass_stuck(me, now - 4.0, now)
+            check_answered(me, now)
+            sound_checked(me, 200, now)
             assert my_n(me, c"stuckTries") == 0
             let task = item(my(my(me, c"soundCheck"), c"tasks"), 0)
             if whole {
-                let _ = mi(my(task, c"bytes"), c"setLength:", 16384)
-                taste_came(me, task, 4.2)
-                assert !it_counts(me, task, 0, 4.3)
+                answers(task, 200)
+                on_data(me, Rt.sel(c"x"), nil(), task, mi(cls(c"NSMutableData"), c"dataWithLength:", 16384))
+                assert !it_counts(me, task, 0, now)
             } else {
                 let _ = mi(my(task, c"bytes"), c"setLength:", 2)
-                taste_came(me, task, 4.2)
+                taste_came(me, task, now)
                 assert my_n(me, c"stuckTries") == 0
-                assert it_counts(me, task, 206, 4.2)
-                sound_checked(me, 206, 4.2)
+                assert it_counts(me, task, 206, now)
+                sound_checked(me, 206, now)
             }
             assert my_n(me, c"stuckTries") == 1
             assert number(my(me, c"songPatience")) == 4.0
@@ -408,6 +413,50 @@ test "a taste that never comes, or that the server refuses for now, starts the s
         assert my_n(me, c"stuckTries") == 0
         pass_stuck(me, 40.0, 40.0)
         assert my_n(me, c"stuckLooks") == 3
+        close_app(me)
+    }
+}
+
+/// The task gets the first line of an answer.
+fn answers(task: Obj, code: i64) needs { Rt } {
+    let one = Rt.send_plist(m(cls(c"NSHTTPURLResponse"), c"alloc"), Rt.sel(c"initWithURL:statusCode:HTTPVersion:headerFields:"), m(m(task, c"originalRequest"), c"URL"), code, 0, nil())
+    let _ = moo(task, c"setValue:forKey:", m(one, c"autorelease"), k(c"response"))
+    assert gi(m(task, c"response"), c"statusCode") == code
+}
+
+test "a refusal with words in it is no taste of the song" {
+    provide { Rt } {
+        for code in [429i64, 503i64] {
+            let me = stuck_app(42.0)
+            let now = Rt.media_time()
+            pass_stuck(me, now - 4.0, now)
+            check_answered(me, now)
+            tick_stuck(me, now)
+            let task = item(my(my(me, c"soundCheck"), c"tasks"), 0)
+            answers(task, code)
+            on_data(me, Rt.sel(c"x"), nil(), task, mi(cls(c"NSMutableData"), c"dataWithLength:", 300))
+            assert my_n(me, c"stuckTries") == 0
+            on_done(me, Rt.sel(c"x"), nil(), task, nil())
+            if code == 429 {
+                assert my_n(me, c"stuckTries") == 0
+                assert number(my(server_at(me, m(m(task, c"originalRequest"), c"URL")), c"restsUntil")) > now
+            }
+            close_app(me)
+        }
+    }
+}
+
+test "with no network at all the window says that it is still trying" {
+    provide { Rt } {
+        let me = stuck_app(42.0)
+        let _ = keep(me, c"status", m(new(c"NSTextField"), c"autorelease"))
+        let now: f64 = 0.0
+        while now < 12.0 {
+            pass_stuck(me, now, now)
+            check_fails(me, now + 0.01)
+            now += 0.5
+        }
+        assert same(m(my(me, c"status"), c"stringValue"), trying_words())
         close_app(me)
     }
 }

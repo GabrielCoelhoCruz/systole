@@ -65,9 +65,12 @@ fn is_taste(check: Obj) -> bool needs { Rt } { check.ok() && has_start(my(check,
 /// A server that sends the whole song instead of two bytes is stopped at once. It answered.
 fn taste_came(me: Obj, task: Obj, now: f64) needs { Rt } {
     if !is_taste(my(task, c"question")) || gi(my(task, c"bytes"), c"length") <= 2 { return }
-    let counts = it_counts(me, task, 200, now)
+    // A refusal has words of its own, and is read when it is complete.
+    let code = gi(m(task, c"response"), c"statusCode")
+    if code != 200 && code != 206 { return }
+    let counts = it_counts(me, task, code, now)
     let _ = m(task, c"cancel")
-    if counts { sound_checked(me, 200, now) }
+    if counts { sound_checked(me, code, now) }
 }
 /// A song that got going tells how long this server can take.
 fn song_goes(me: Obj, now: f64) needs { Rt } {
