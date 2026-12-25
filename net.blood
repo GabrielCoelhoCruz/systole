@@ -50,6 +50,8 @@ fn ask_net(me: Obj, request: Obj, what: Obj, now: f64) -> Obj needs { Rt } {
     let _ = keep(q, c"what", what)
     let _ = keep(q, c"server", server_of(me, request))
     let _ = keep(q, c"tasks", list())
+    // The number of the change, if it is the only one. Two that waited for the same sign-in go out together, in no sure order.
+    if my_n(me, c"changesOut") == 1 { let _ = keep(q, c"change", num(my_n(me, c"changesMade"))) }
     for name in [c"first", c"heard"] { let _ = keep(q, name, amount(now)) }
     let _ = mo(my(me, c"flying"), c"addObject:", q)
     send_copy(me, q, now)
@@ -97,8 +99,8 @@ fn can_repeat(me: Obj, q: Obj, now: f64) -> bool needs { Rt } {
     let who = mo(my(q, c"request"), c"valueForHTTPHeaderField:", k(c"Authorization"))
     // The token has changed since, or it is over.
     if who.ok() && (!same(who, join(k(c"Bearer "), my(me, c"token"))) || number(my(me, c"tokenEnds")) < Rt.now()) { return false }
-    // Saving a song that is saved changes nothing. With another change under way the order could matter.
-    if !is_get(q) { return has_start(what, c"did like ") && my_n(me, c"changesOut") == 1 }
+    // Saving a song that is saved changes nothing. But a change made since, done or not, may have taken this one back.
+    if !is_get(q) { return has_start(what, c"did like ") && my(q, c"change").ok() && my_n(q, c"change") == my_n(me, c"changesMade") }
     is_wanted(me, what)
 }
 /// Whether an answer would still be used. The player is a large download, and lyrics come from a small free server.
