@@ -289,6 +289,13 @@ fn spin(me: Obj, on: bool) needs { Rt } {
         }
     }
 }
+/// The records turn while music plays and Systole is in use. Behind another app they rest, as each turn makes macOS redraw the window.
+fn turn_records(me: Obj) needs { Rt } { spin(me, is_playing(me) && in_use(me)) }
+/// The menu bar player counts as well: it can be open before Systole is the active app.
+fn in_use(me: Obj) -> bool needs { Rt } { gb(m(cls(c"NSApplication"), c"sharedApplication"), c"isActive") || gb(my(me, c"popover"), c"isShown") }
+/// Systole became the active app, or another one did.
+@c_fn("systole_came_or_went")
+pub fn on_came_or_went(this: Obj, cmd: Sel, note: Obj) needs { Rt } { turn_records(this) }
 
 fn cover(me: Obj, view: Obj, track: Obj) needs { Rt } {
     // Titles show in more places than covers and backdrops do.
@@ -1260,7 +1267,7 @@ fn refresh(me: Obj) needs { Rt } {
         show_in_bar(me)
         announce(me)
     }
-    spin(me, playing == 1)
+    turn_records(me)
     let tier = my(me, c"tier")
     let grade = if !is_spotify(current(me)) { k(c"") } else if same(tier, k(c"lossless")) { k(c"Lossless") } else if same(tier, k(c"very_high")) { k(c"Very high quality") } else if same(tier, k(c"high")) { k(c"High quality") } else { k(c"") }
     // Said when asked: the pointer over the song's name shows it.

@@ -252,6 +252,7 @@ fn delegate() -> Obj needs { Rt } {
     let _ = Rt.method_o(c, Rt.sel(c"applicationDidFinishLaunching:"), Rt.ready_cb(), c"v@:@")
     let _ = Rt.method_o(c, Rt.sel(c"act:"), Rt.act_cb(), c"v@:@")
     let _ = Rt.method_o(c, Rt.sel(c"tick:"), Rt.tick_cb(), c"v@:@")
+    for name in [c"applicationDidBecomeActive:", c"applicationDidResignActive:"] { let _ = Rt.method_o(c, Rt.sel(name), Rt.came_or_went_cb(), c"v@:@") }
     let _ = Rt.method_o(c, Rt.sel(c"windowDidResize:"), Rt.resized_cb(), c"v@:@")
     let _ = Rt.method_o(c, Rt.sel(c"scrolled:"), Rt.scrolled_cb(), c"v@:@")
     let _ = Rt.method_o(c, Rt.sel(c"scan:"), Rt.scan_cb(), c"v@:@")

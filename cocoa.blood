@@ -124,6 +124,7 @@ pub extern service Rt {
     @c_symbol("systole_ready") fn ready_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>
     @c_symbol("systole_act") fn act_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>
     @c_symbol("systole_tick") fn tick_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>
+    @c_symbol("systole_came_or_went") fn came_or_went_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>
     @c_symbol("systole_resized") fn resized_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>
     @c_symbol("systole_scrolled") fn scrolled_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>
     @c_symbol("systole_scan") fn scan_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>
