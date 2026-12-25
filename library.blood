@@ -189,7 +189,6 @@ fn show_kept(me: Obj, on: bool) needs { Rt } {
 }
 /// Runs for each page that opens; your own playlists have nothing to keep.
 fn ask_kept(me: Obj) needs { Rt } {
-    let _ = mb(my(me, c"keepPage"), c"setHidden:", true)
     let uri = page_uri(me)
     if uri.ok() && !is_mine(me, my(me, c"openList")) { api(me, join(k(c"/me/library/contains?uris="), escaped(uri)), join(k(c"has "), uri)) }
 }
@@ -334,7 +333,6 @@ fn link_arrived(me: Obj, what: Obj, json: Obj) needs { Rt } {
 
 fn show_rows(from: Obj) -> Obj needs { Rt } {
     let out = list()
-    if !is_a(from, c"NSArray") { return out }
     for i in 0..count(from) {
         let one = item(from, i)
         let show = if is_a(at(one, c"show"), c"NSDictionary") { at(one, c"show") } else { one }
@@ -352,7 +350,6 @@ fn show_rows(from: Obj) -> Obj needs { Rt } {
 }
 fn episode_rows(from: Obj, show_name: Obj) -> Obj needs { Rt } {
     let out = list()
-    if !is_a(from, c"NSArray") { return out }
     for i in 0..count(from) {
         let one = item(from, i)
         let e = if is_a(at(one, c"episode"), c"NSDictionary") { at(one, c"episode") } else { one }
@@ -379,17 +376,15 @@ fn episode_rows(from: Obj, show_name: Obj) -> Obj needs { Rt } {
 fn devices_arrived(me: Obj, json: Obj) needs { Rt } {
     let all = at(json, c"devices")
     let menu = m(new(c"NSMenu"), c"autorelease")
-    if is_a(all, c"NSArray") {
-        for i in 0..count(all) {
-            let one = item(all, i)
-            if text_of(at(one, c"id")) && text_of(at(one, c"name")) {
-                let line = menu_item(menu, c"", c"act:", c"")
-                let _ = mo(line, c"setTitle:", if same(at(one, c"name"), k(c"Systole")) { k(c"This Mac (Systole)") } else { at(one, c"name") })
-                wire(me, line, 91)
-                // This Mac takes over by itself; Spotify's servers can miss it just after it starts.
-                if !same(at(one, c"name"), k(c"Systole")) { let _ = keep(line, c"device", at(one, c"id")) }
-                if number(at(one, c"is_active")) > 0.0 { let _ = mi(line, c"setState:", 1) }
-            }
+    for i in 0..count(all) {
+        let one = item(all, i)
+        if text_of(at(one, c"id")) && text_of(at(one, c"name")) {
+            let line = menu_item(menu, c"", c"act:", c"")
+            let _ = mo(line, c"setTitle:", if same(at(one, c"name"), k(c"Systole")) { k(c"This Mac (Systole)") } else { at(one, c"name") })
+            wire(me, line, 91)
+            // This Mac takes over by itself; Spotify's servers can miss it just after it starts.
+            if !same(at(one, c"name"), k(c"Systole")) { let _ = keep(line, c"device", at(one, c"id")) }
+            if number(at(one, c"is_active")) > 0.0 { let _ = mi(line, c"setState:", 1) }
         }
     }
     if gi(menu, c"numberOfItems") == 0 { let _ = menu_item(menu, c"No Spotify devices are on right now", c"", c"") }

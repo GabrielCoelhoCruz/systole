@@ -47,7 +47,6 @@ fn add_new(rows: Obj, row: Obj) needs { Rt } {
 }
 fn each_row(from: Obj, inner: std.ffi.CStr, artists: bool) -> Obj needs { Rt } {
     let out = list()
-    if !is_a(from, c"NSArray") { return out }
     for i in 0..count(from) {
         let one = item(from, i)
         if is_a(at(one, inner), c"NSDictionary") { one = at(one, inner) }
@@ -143,7 +142,6 @@ fn load_home(me: Obj) needs { Rt } {
 /// The album or playlist each recent song came from, newest first.
 fn recent_rows(me: Obj, plays: Obj) -> Obj needs { Rt } {
     let out = list()
-    if !is_a(plays, c"NSArray") { return out }
     // Until the sidebar is whole, a playlist it doesn't have yet is taken from the Home that is showing.
     let lists = copy_list(my(me, c"rowsLists"))
     if my_n(me, c"railWhole") == 0 { let _ = mo(lists, c"addObjectsFromArray:", copy_list(at(my(me, c"home"), c"recent"))) }

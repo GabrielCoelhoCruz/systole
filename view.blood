@@ -938,7 +938,6 @@ fn rail(me: Obj) -> Obj needs { Rt } {
 fn chip(me: Obj, text: Obj, tag: i64) -> Obj needs { Rt } {
     let b = words(me, c"", tag)
     let _ = mo(b, c"setTitle:", text)
-    let _ = mo(b, c"setFont:", Rt.send_ff(cls(c"NSFont"), Rt.sel(c"systemFontOfSize:weight:"), 13.0, 0.23))
     let _ = mi(b, c"setAlignment:", 1)
     size(b, c"widthAnchor", part(mo(b, c"valueForKey:", k(c"intrinsicContentSize")), 0) + 26.0)
     size(b, c"heightAnchor", 30.0)
@@ -1144,8 +1143,7 @@ fn build_popover(me: Obj) needs { Rt } {
     add(all, songs)
     let foot = stack(false, 8.0)
     add(foot, words(me, c"Open Systole", 23))
-    let gap = m(new(c"NSView"), c"autorelease")
-    add(foot, gap)
+    add(foot, spacer())
     add(foot, words(me, c"Quit", 24))
     add(all, foot)
     for v in [top, search, songs, foot] { track_width(v, all, 28.0) }
