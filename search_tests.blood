@@ -48,18 +48,16 @@ test "a list that was still loading when a search began loads whole after it" {
     provide { Rt } {
         let me = page_app()
         show_section(me, 6)
-        spotify_page(me, my(me, c"wantPage"), playlists(0, 50, true), 200)
+        rail_page(me, my(me, c"wantRail"), playlists(0, 50, true), 200)
         assert count(my(me, c"rowsAll")) == 50
         look_for(me, c"moon")
         // The second page comes while the search shows.
-        spotify_page(me, my(me, c"wantPage"), playlists(50, 10, false), 200)
-        let asked = questions(me, c"page ")
+        rail_page(me, my(me, c"wantRail"), playlists(50, 10, false), 200)
+        let asked = questions(me, c"rail ")
         look_for(me, c"")
         assert my_n(me, c"section") == 6
-        assert questions(me, c"page ") == asked + 1
-        spotify_page(me, my(me, c"wantPage"), playlists(0, 50, true), 200)
-        spotify_page(me, my(me, c"wantPage"), playlists(50, 10, false), 200)
-        assert count(my(me, c"rowsAll")) == 60
+        assert on_screen(me) == up_to(60)
+        assert questions(me, c"rail ") == asked
     }
 }
 
@@ -67,12 +65,12 @@ test "a list that was whole before a search is there at once after it" {
     provide { Rt } {
         let me = page_app()
         show_section(me, 6)
-        spotify_page(me, my(me, c"wantPage"), playlists(0, 10, false), 200)
-        let asked = questions(me, c"page ")
+        rail_page(me, my(me, c"wantRail"), playlists(0, 10, false), 200)
+        let asked = questions(me, c"rail ")
         look_for(me, c"moon")
         look_for(me, c"")
         assert count(my(me, c"rowsAll")) == 10
-        assert questions(me, c"page ") == asked
+        assert questions(me, c"rail ") == asked
     }
 }
 

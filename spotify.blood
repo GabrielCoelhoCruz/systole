@@ -617,6 +617,7 @@ fn token_arrived(me: Obj, json: Obj, signing: bool) needs { Rt } {
     if !text_of(token) {
         let waited = my(me, c"later")
         let _ = keep(me, c"later", list())
+        keep_n(me, c"railAsked", 0)
         let refused = same(at(json, c"error"), k(c"invalid_grant"))
         // Refusing a new sign-in doesn't end the saved one.
         let out = refused && !signing
@@ -883,11 +884,17 @@ fn spotify_section(me: Obj, section: i64) needs { Rt } {
         list_open(me)
         return
     }
+    if section == 6 {
+        // Nothing tells whether a playlist far down has a new name, so all of them are read again.
+        if my_n(me, c"railAsked") == 0 { load_rail(me) }
+        show_lists(me)
+        return
+    }
     status(me, k(c"Loading…"))
     let n = my_n(me, c"asked") + 1
     keep_n(me, c"asked", n)
     let what = keep(me, c"wantPage", join(k(c"page "), m(num(n), c"stringValue")))
-    let path = if section == 6 { k(c"/me/playlists?limit=50") } else if section == 12 { k(c"/me/shows?limit=50") } else if section == 13 { join(join(k(c"/shows/"), my(me, c"openList")), k(c"/episodes?limit=50")) } else if section == 9 { songs_by(my(me, c"openTitle")) } else { top_path(me, c"tracks") }
+    let path = if section == 12 { k(c"/me/shows?limit=50") } else if section == 13 { join(join(k(c"/shows/"), my(me, c"openList")), k(c"/episodes?limit=50")) } else if section == 9 { songs_by(my(me, c"openTitle")) } else { top_path(me, c"tracks") }
     if section == 12 { api(me, k(c"/me/episodes?limit=50"), join(k(c"strip "), what)) }
     if section == 14 { api(me, top_path(me, c"artists"), join(k(c"strip "), what)) }
     if section == 9 {
@@ -915,7 +922,7 @@ fn spotify_page(me: Obj, what: Obj, json: Obj, code: i64) needs { Rt } {
     }
     let section = my_n(me, c"section")
     let part = if section == 9 { at(json, c"tracks") } else { json }
-    let more = if section == 6 { spotify_lists(at(part, c"items")) } else if section == 12 { show_rows(at(part, c"items")) } else if section == 13 { episode_rows(at(part, c"items"), my(me, c"openTitle")) } else { spotify_tracks(at(part, c"items"), number(at(part, c"offset")).to_i64()) }
+    let more = if section == 12 { show_rows(at(part, c"items")) } else if section == 13 { episode_rows(at(part, c"items"), my(me, c"openTitle")) } else { spotify_tracks(at(part, c"items"), number(at(part, c"offset")).to_i64()) }
     if section == 9 { more = by_artist(more, my(me, c"openTitle")) }
     // A podcast's own episodes come without the podcast.
     if section == 13 { for i in 0..count(more) { put(item(more, i), c"showId", my(me, c"openList")) } }
@@ -928,7 +935,7 @@ fn spotify_page(me: Obj, what: Obj, json: Obj, code: i64) needs { Rt } {
     if text_of(at(part, c"next")) && !enough && count(rows) < 2000 { api(me, at(part, c"next"), what) }
 }
 
-/// Your playlists, always at hand in the rail.
+/// Your playlists, always at hand in the rail. The Playlists page shows the same list.
 fn load_rail(me: Obj) needs { Rt } {
     // The old list stays on screen until the new one is whole.
     let _ = keep(me, c"railNew", list())
@@ -938,22 +945,47 @@ fn load_rail(me: Obj) needs { Rt } {
     let n = my_n(me, c"asked") + 1
     keep_n(me, c"asked", n)
     let what = keep(me, c"wantRail", join(k(c"rail "), m(num(n), c"stringValue")))
+    keep_n(me, c"railAsked", 1)
     api(me, k(c"/me/playlists?limit=50"), what)
 }
-fn rail_page(me: Obj, what: Obj, json: Obj) needs { Rt } {
-    if !same(what, my(me, c"wantRail")) || !is_a(at(json, c"items"), c"NSArray") { return }
+fn rail_page(me: Obj, what: Obj, json: Obj, code: i64) needs { Rt } {
+    if !same(what, my(me, c"wantRail")) { return }
+    if !is_a(at(json, c"items"), c"NSArray") {
+        keep_n(me, c"railAsked", 0)
+        if my_n(me, c"section") == 6 { note(me, if unanswered(code) && count(my(me, c"rowsAll")) > 0 { k(c"Spotify didn't answer. Systole will ask again soon.") } else { excuse(json, code) }) }
+        return
+    }
     let rows = my(me, c"railNew")
     let _ = mo(rows, c"addObjectsFromArray:", spotify_lists(at(json, c"items")))
+    // Home names the playlists you played from, and is written down after a change.
+    let news = my_n(me, c"railWhole") == 0 || !same(rows, my(me, c"rowsLists"))
     if !text_of(at(json, c"next")) {
         let _ = keep(me, c"rowsLists", rows)
         keep_n(me, c"railWhole", 1)
+        keep_n(me, c"railAsked", 0)
     }
     let _ = m(my(me, c"tableLists"), c"reloadData")
+    show_lists(me)
     if text_of(at(json, c"next")) { api(me, at(json, c"next"), what) } else { fill_adders(me) }
-    if !text_of(at(json, c"next")) && at(my(me, c"home"), c"recentRaw").ok() {
+    if !text_of(at(json, c"next")) && news && at(my(me, c"home"), c"recentRaw").ok() {
         show_home(me)
         save_home_soon(me)
     }
+}
+/// Puts the sidebar's playlists on the Playlists page, when that is open.
+fn show_lists(me: Obj) needs { Rt } {
+    if my_n(me, c"section") != 6 { return }
+    let rows = copy_list(my(me, c"rowsLists"))
+    status(me, if count(rows) > 0 { k(c"") } else if my_n(me, c"railAsked") == 1 { k(c"Loading…") } else { k(c"Nothing here yet.") })
+    show_list(me, rows)
+}
+/// Another account may come next. An answer still on its way finds nobody who waits for it.
+fn forget_rail(me: Obj) needs { Rt } {
+    for name in [c"rowsLists", c"wantRail"] { let _ = keep(me, name, nil()) }
+    for name in [c"railWhole", c"railAsked"] { keep_n(me, name, 0) }
+    if my_n(me, c"section") == 6 { show_list(me, list()) }
+    let _ = m(my(me, c"tableLists"), c"reloadData")
+    fill_adders(me)
 }
 
 // ---- Connecting.
