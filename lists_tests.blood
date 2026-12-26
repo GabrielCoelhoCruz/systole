@@ -1241,9 +1241,16 @@ test "a playlist isn't read again before the pause that Spotify asked for is ove
         let one = Rt.send_plist(m(cls(c"NSHTTPURLResponse"), c"alloc"), Rt.sel(c"initWithURL:statusCode:HTTPVersion:headerFields:"), m(m(proof, c"originalRequest"), c"URL"), 429, 0, json_of(c"Retry-After", k(c"300")))
         let _ = keep(proof, c"sentResponse", m(one, c"autorelease"))
         on_done(me, Rt.sel(c"done:"), nil(), proof, nil())
-        let wait = number(my(grown(me), c"askAt")) - Rt.now()
-        assert wait > 290.0 && wait < 301.0
-        assert drag_up(me, 3) == -1
+        assert my(grown(me), c"askAt").ok()
+        let asked = times_asked(sent, c"list ")
+        try_now(me)
+        assert times_asked(sent, c"list ") == asked && drag_up(me, 3) == -1
+        // Any answer can ask for it, also after the next reading was planned.
+        let server = server_at(me, m(m(proof, c"originalRequest"), c"URL"))
+        assert number(my(server, c"restsUntil")) > Rt.media_time() + 290.0
+        let _ = keep(server, c"restsUntil", nil())
+        try_now(me)
+        assert times_asked(sent, c"list ") == asked + 1
     }
 }
 
