@@ -289,6 +289,9 @@ fn put_off_list(me: Obj, what: Obj) needs { Rt } {
 }
 fn tick_lists(me: Obj) needs { Rt } {
     if my_n(me, c"changesOut") > 0 || number(my(me, c"missedAt")) > Rt.now() { return }
+    // Nor before a pause that Spotify asked for is over, whichever answer it came with.
+    let server = server_at(me, mo(cls(c"NSURL"), c"URLWithString:", site(c"spotifyApi", c"https://api.spotify.com/v1")))
+    if Rt.media_time() < number(my(server, c"restsUntil")) { return }
     let all = copy_list(my(me, c"lists"))
     for i in 0..count(all) {
         let one = item(all, i)
@@ -496,10 +499,6 @@ fn proof_came(me: Obj, one: Obj, mark: Obj) needs { Rt } {
     if misses > 3 { return }
     keep_n(one, c"tries", misses - 1)
     put_off(one)
-    // Not before Spotify allows it, when it asked for a pause instead of an answer.
-    let server = server_at(me, mo(cls(c"NSURL"), c"URLWithString:", site(c"spotifyApi", c"https://api.spotify.com/v1")))
-    let free = Rt.now() + number(my(server, c"restsUntil")) - Rt.media_time()
-    if free > number(my(one, c"askAt")) { let _ = keep(one, c"askAt", amount(free)) }
 }
 fn first_page(me: Obj, one: Obj, json: Obj) needs { Rt } {
     let page = list_rows(one, json, 0)
