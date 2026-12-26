@@ -391,3 +391,48 @@ test "of two changes that waited for the same sign-in none is sent again" {
         assert sent(liked) == 1
     }
 }
+
+test "a like goes out again a second after the server is back, also while pages keep coming" {
+    provide { Rt } {
+        let me = net_app()
+        let q = send_like(me, 0.0)
+        pass(me, 0.0, 9.0)
+        for i in 0..3i64 {
+            let now = 9.1 + i.to_f64() * 0.5
+            assert sent(q) == 1
+            let page = get_it(me, c"me", now - 0.05)
+            assert it_counts(me, copy_at(page, 0), 200, now)
+            tick_net(me, now + 0.1)
+        }
+        // 1.1 seconds after the first answer, with the last one just in.
+        assert sent(q) == 2
+        // Once is enough while the pages go on.
+        for i in 3..9i64 {
+            let now = 9.1 + i.to_f64() * 0.5
+            let page = get_it(me, c"me", now - 0.05)
+            assert it_counts(me, copy_at(page, 0), 200, now)
+            tick_net(me, now + 0.1)
+        }
+        assert sent(q) == 2
+    }
+}
+
+test "a shorter pause that comes later doesn't end a longer one" {
+    provide { Rt } {
+        let me = net_app()
+        let (long, short) = (get_it(me, c"me", 0.0), get_it(me, c"devices", 0.0))
+        let other = get_it(me, c"home a", 0.0)
+        assert it_counts(me, copy_at(long, 0), 429, 0.1)
+        let server = my(long, c"server")
+        // It asked for sixty seconds, and the second answer for the three that go without a number.
+        let _ = keep(server, c"restsUntil", amount(60.1))
+        assert it_counts(me, copy_at(short, 0), 429, 0.2)
+        assert number(my(server, c"restsUntil")) == 60.1
+        pass(me, 0.5, 30.0)
+        assert sent(other) == 1
+        // One that is longer counts.
+        let last = get_it(me, c"home b", 59.0)
+        assert it_counts(me, copy_at(last, 0), 429, 59.1)
+        assert number(my(server, c"restsUntil")) > 62.0
+    }
+}
