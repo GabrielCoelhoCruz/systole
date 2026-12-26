@@ -1191,19 +1191,23 @@ test "a playlist that never stays the same while it is read isn't read without e
 }
 
 test "a move that had to wait for a new token is dropped, as the playlist can be another by then" {
-    provide { Rt } {
+    provide { Rt, ShelfRt } {
         for late in [true, false] {
-            let me = own_list(up_to(10))
-            let _ = asked_now(me)
-            move_songs(me, [9], 0)
-            // On another page, as there is no window here to draw the playlist in again.
-            keep_n(me, c"section", 10)
-            assert questions(me, c"did order ") == 1
-            if late { put(item(my(me, c"later"), 0), c"since", num(0)) }
-            // Nothing leaves this Mac: the next token is over at once.
-            let one = item(my(me, c"later"), 0)
-            assert is_late_move(one) == late
-            assert !is_late_move(json_of(c"what", k(c"did like x")))
+            for leaves in [true, false] {
+                let me = shelf_network_app()
+                let sent = fake_net(me)
+                let _ = keep(me, c"tokenEnds", num(0))
+                change(me, c"PUT", k(c"/playlists/a/items"), json_of(c"range_start", num(9)), k(c"order a"))
+                like_on_spotify(me, song(42))
+                if late { put(item(my(me, c"later"), 0), c"since", num(0)) }
+                let old = last_asked(sent, c"token")
+                if leaves { signed_out(me) }
+                net_says(me, old, 200, c"{\"access_token\":\"first\"}")
+                assert times_asked(sent, c"did order ") == (if late { 0i64 } else { 1i64 })
+                // Only a move goes by places.
+                assert times_asked(sent, c"did like ") == 1
+                assert my_n(me, c"changesOut") == (if late { 1i64 } else { 2i64 })
+            }
         }
     }
 }
