@@ -230,16 +230,6 @@ test "an open page starts over when the kept lists turn out to be another accoun
     }
 }
 
-/// Stands in for the popover while it is open. A real one opens only from a window.
-fn open_popover() -> Obj needs { Rt } {
-    if !cls(c"SystoleOpenPopover").ok() {
-        let c = Rt.pair(cls(c"NSObject"), c"SystoleOpenPopover", 0)
-        let _ = Rt.method_flip(c, Rt.sel(c"isShown"), Rt.flip_cb(), c"B@:")
-        Rt.register(c)
-    }
-    m(new(c"SystoleOpenPopover"), c"autorelease")
-}
-
 test "a search in the popover is asked again only while the popover is open" {
     provide { Rt } {
         let me = page_app()
