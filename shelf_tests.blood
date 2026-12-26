@@ -1,0 +1,249 @@
+/// A kept shelf when its question or its covers are lost. Every answer is made up here, and nothing leaves this Mac.
+namespace systole
+
+pub extern service ShelfRt {
+    fn add_request(c: Obj, s: Sel, f: std.ffi.CFn<fn(Obj, Sel, Obj) -> Obj>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    @c_symbol("systole_shelf_request") fn request_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> Obj>
+    @c_symbol("systole_shelf_task") fn task_cb() -> std.ffi.CFn<fn(Obj, Sel) -> Obj>
+    fn add_obj(c: Obj, s: Sel, f: std.ffi.CFn<fn(Obj, Sel) -> Obj>, types: std.ffi.CStr) -> bool = "class_addMethod"
+}
+@c_fn("systole_shelf_request")
+pub fn net_asked(this: Obj, cmd: Sel, value: Obj) -> Obj needs { Rt } {
+    if cmd.raw == Rt.sel(c"setTaskDescription:").raw { return keep(this, c"label", value) }
+    let task = m(new(c"SystoleShelfNet"), c"autorelease")
+    let _ = keep(task, c"request", value)
+    let _ = mo(my(this, c"sentRequests"), c"addObject:", task)
+    task
+}
+@c_fn("systole_shelf_task")
+pub fn net_tells(this: Obj, cmd: Sel) -> Obj needs { Rt } {
+    if cmd.raw == Rt.sel(c"taskDescription").raw { return my(this, c"label") }
+    if cmd.raw == Rt.sel(c"response").raw { return my(this, c"sentResponse") }
+    if cmd.raw == Rt.sel(c"originalRequest").raw { return my(this, c"request") }
+    nil()
+}
+fn fake_net(me: Obj) -> Obj needs { Rt, ShelfRt } {
+    if !cls(c"SystoleShelfNet").ok() {
+        let c = Rt.pair(cls(c"NSObject"), c"SystoleShelfNet", 0)
+        for name in [c"dataTaskWithRequest:", c"setTaskDescription:"] {
+            let _ = ShelfRt.add_request(c, Rt.sel(name), ShelfRt.request_cb(), c"@@:@")
+        }
+        for name in [c"taskDescription", c"response", c"cancel", c"resume", c"originalRequest"] {
+            let _ = ShelfRt.add_obj(c, Rt.sel(name), ShelfRt.task_cb(), c"@@:")
+        }
+        Rt.register(c)
+    }
+    let net = keep(me, c"net", m(new(c"SystoleShelfNet"), c"autorelease"))
+    keep(net, c"sentRequests", list())
+}
+
+fn shelves_app() -> Obj needs { Rt } {
+    let me = page_app()
+    let _ = shelf(me, c"strip", c"")
+    for name in shelf_names() { let _ = shelf(me, name, c"") }
+    let _ = keep(me, c"status", m(new(c"NSTextField"), c"autorelease"))
+    keep_n(me, c"tokenAsked", 0)
+    me
+}
+fn net_says(me: Obj, task: Obj, code: i64, body: std.ffi.CStr) needs { Rt } {
+    let one = Rt.send_plist(m(cls(c"NSHTTPURLResponse"), c"alloc"), Rt.sel(c"initWithURL:statusCode:HTTPVersion:headerFields:"), m(m(task, c"originalRequest"), c"URL"), code, 0, json_of(c"Retry-After", k(c"60")))
+    let _ = keep(task, c"sentResponse", m(one, c"autorelease"))
+    let _ = keep(task, c"bytes", mi(k(body), c"dataUsingEncoding:", 4))
+    on_done(me, Rt.sel(c"done:"), nil(), task, nil())
+}
+fn times_asked(sent: Obj, prefix: std.ffi.CStr) -> i64 needs { Rt } {
+    let n: i64 = 0
+    for i in 0..count(sent) { if starts(m(item(sent,i),c"taskDescription"),prefix) { n += 1 } }
+    n
+}
+
+fn last_asked(sent: Obj, prefix: std.ffi.CStr) -> Obj needs { Rt } {
+    let n = count(sent) - 1
+    while n >= 0 {
+        let q = item(sent, n)
+        if starts(m(q, c"taskDescription"), prefix) { return q }
+        n -= 1
+    }
+    nil()
+}
+
+fn net_gives(me: Obj, task: Obj, code: i64, json: Obj) needs { Rt } {
+    assert task.ok()
+    let one = Rt.send_plist(m(cls(c"NSHTTPURLResponse"), c"alloc"), Rt.sel(c"initWithURL:statusCode:HTTPVersion:headerFields:"), m(m(task, c"originalRequest"), c"URL"), code, 0, dict())
+    let _ = keep(task, c"sentResponse", m(one, c"autorelease"))
+    let _ = keep(task, c"bytes", Rt.send_oio(cls(c"NSJSONSerialization"), Rt.sel(c"dataWithJSONObject:options:error:"), json, 0, nil()))
+    on_done(me, Rt.sel(c"done:"), nil(), task, nil())
+}
+
+fn shelf_network_app() -> Obj needs { Rt } {
+    let me = shelves_app()
+    let _ = keep(me,c"token",k(c"fixture"))
+    let _ = keep(me,c"tokenEnds",amount(Rt.now()+2000.0))
+    let _ = keep(me,c"waiting",dict())
+    let _ = keep(me,c"asking",m(cls(c"NSMutableSet"),c"set"))
+    let _ = mi(keep(me,c"covers",m(new(c"NSCache"),c"autorelease")),c"setCountLimit:",80)
+    me
+}
+
+fn shelf_network_open(me: Obj, sent: Obj) needs { Rt } {
+    open_place(me,14)
+    net_gives(me,last_asked(sent,c"list "),200,answer([1,2,3],0))
+    net_gives(me,last_asked(sent,c"strip "),200,things(0,10,10))
+    assert shelf_ids(me) == up_to(10) && on_screen(me) == [1,2,3]
+    open_place(me,2)
+}
+
+fn shelf_network_renewal(me: Obj, sent: Obj, bad: i64) needs { Rt } {
+    let _ = keep(me,c"tokenEnds",num(0))
+    open_place(me,14)
+    assert questions(me,c"strip ") == 1
+    net_says(me,last_asked(sent,c"token"),bad,c"{}")
+    assert my(me,c"refresh").ok()
+    let renewed = times_asked(sent,c"token")
+    ask_again_now(me)
+    assert times_asked(sent,c"token") == renewed + 1
+    net_says(me,last_asked(sent,c"token"),200,c"{\"access_token\":\"fixture\"}")
+    net_gives(me,last_asked(sent,c"list "),200,answer([4,5,6],0))
+    assert on_screen(me) == [4,5,6]
+    for _ in 0..4 {
+        ask_again_now(me)
+        tick_again(me)
+    }
+    if times_asked(sent,c"strip ") > 1 {
+        net_gives(me,last_asked(sent,c"strip "),200,things(30,10,10))
+    }
+    let strip = my(me,c"strip")
+    let old = shelf_ids(me) == up_to(10)
+    assert !old || gb(strip,c"isHidden")
+}
+
+test "temporary 503 during renewal recovers both the list and the shelf" {
+    provide { Rt, ShelfRt } {
+        let me = shelf_network_app()
+        let sent = fake_net(me)
+        shelf_network_open(me,sent)
+        shelf_network_renewal(me,sent,503)
+        assert shelf_ids(me)[0] == 30 && !gb(my(my(me,c"strip"),c"all"),c"isHidden")
+    }
+}
+
+test "after a forbidden renewal then successful retry no old artists remain beside fresh tracks" {
+    provide { Rt, ShelfRt } {
+        let me = shelf_network_app()
+        let sent = fake_net(me)
+        shelf_network_open(me,sent)
+        shelf_network_renewal(me,sent,403)
+    }
+}
+
+test "after an incomplete renewal then successful retry no old artists remain beside fresh tracks" {
+    provide { Rt, ShelfRt } {
+        let me = shelf_network_app()
+        let sent = fake_net(me)
+        shelf_network_open(me,sent)
+        shelf_network_renewal(me,sent,200)
+    }
+}
+
+fn waiting_art_count(me: Obj) -> i64 needs { Rt } {
+    let waiting = my(me, c"waiting")
+    let keys = m(waiting,c"allKeys")
+    let retained: i64 = 0
+    for i in 0..count(keys) { retained += count(mo(waiting,c"objectForKey:",item(keys,i))) }
+    retained
+}
+
+test "switching to Your top music offline does not retain extra image views after the page is closed" {
+    provide { Rt, ShelfRt } {
+        let me = shelf_network_app()
+        let sent = fake_net(me)
+        let strip = my(me, c"strip")
+        let window = m(new(c"NSWindow"),c"autorelease")
+        let _ = mb(window,c"setReleasedWhenClosed:",false)
+        let middle = keep(me,c"middle",m(new(c"NSView"),c"autorelease"))
+        let _ = mo(m(window,c"contentView"),c"addSubview:",middle)
+        let _ = Rt.send_ff(middle,Rt.sel(c"setFrameSize:"),960.0,500.0)
+        let _ = mo(middle,c"addSubview:",strip)
+        open_place(me,14)
+        net_gives(me,last_asked(sent,c"list "),200,answer([1,2,3],0))
+        let artists = things(0,10,10)
+        for i in 0..10i64 {
+            let path = join(k(c"https://covers.invalid/"),number_word(i))
+            put(item(at(artists,c"items"),i), c"images",mo(cls(c"NSArray"), c"arrayWithObject:", json_of(c"url",path)))
+        }
+        net_gives(me,last_asked(sent,c"strip "),200,artists)
+        let cards = cards_across(me)
+        assert cards == 6 && times_asked(sent,c"art ") == cards
+        for i in 0..count(sent) {
+            let task = item(sent,i)
+            if starts(m(task,c"taskDescription"),c"art ") { net_says(me,task,503,c"{}") }
+        }
+        open_place(me,2)
+        assert waiting_art_count(me) <= cards
+        for i in 0..40i64 {
+            let pool = new(c"NSAutoreleasePool")
+            open_place(me,14)
+            tick_covers(me)
+            for j in 0..count(sent) {
+                let task = item(sent,j)
+                if starts(m(task,c"taskDescription"),c"art ") && my_n(my(task,c"question"),c"over") == 0 {
+                    net_says(me,task,503,c"{}")
+                }
+            }
+            net_says(me,last_asked(sent,c"list "),503,c"{}")
+            net_says(me,last_asked(sent,c"strip "),503,c"{}")
+            assert on_screen(me) == [1,2,3]
+            open_place(me,2)
+            assert count(m(my(strip,c"cards"),c"views")) == 0
+            let waiting = my(me,c"waiting")
+            let all = m(waiting,c"allValues")
+            for j in 0..count(all) {
+                let pics = item(all,j)
+                let _ = keep(pics,c"askAt",num(0))
+                assert !is_shown(pics,my(item(pics,0),c"shows"),true)
+            }
+            tick_covers(me)
+            ask_again_now(me)
+            let _ = m(pool,c"drain")
+            if i == 0 || i == 9 || i == 39 { dbg(waiting_art_count(me)) }
+        }
+        assert count(my(me,c"trail")) == 0 && count(my(me,c"flying")) == 0
+        signed_out(me)
+        assert count(my(me,c"lists")) == 0
+        tick_covers(me)
+        let left = waiting_art_count(me)
+        assert left <= cards
+    }
+}
+
+test "Back to an artist after renewal failure does not leave stale records over new songs" {
+    provide { Rt, ShelfRt } {
+        let me = shelf_network_app()
+        let sent = fake_net(me)
+        open_page(me,9,k(c"a"),k(c"A"),nil())
+        net_gives(me,last_asked(sent,c"list "),200,found([0,1],0,c"A"))
+        net_gives(me,last_asked(sent,c"strip "),200,things(0,10,30))
+        let strip = my(me,c"strip")
+        assert shelf_ids(me) == up_to(10)
+        choose(me,my(strip,c"rows"),0)
+        assert my_n(me,c"section") == 8
+        net_gives(me,last_asked(sent,c"list "),200,answer([0,1],0))
+        let _ = keep(me,c"tokenEnds",num(0))
+        go_back(me)
+        assert my_n(me,c"section") == 9 && questions(me,c"strip ") == 1
+        net_says(me,last_asked(sent,c"token"),403,c"{}")
+        ask_again_now(me)
+        assert times_asked(sent,c"token") == 2
+        net_says(me,last_asked(sent,c"token"),200,c"{\"access_token\":\"fixture\"}")
+        net_gives(me,last_asked(sent,c"list "),200,found([99,0,1],0,c"A"))
+        for _ in 0..4 {
+            ask_again_now(me)
+            tick_again(me)
+        }
+        if times_asked(sent,c"strip ") > 1 {
+            net_gives(me,last_asked(sent,c"strip "),200,things(1,10,31))
+        }
+        assert on_screen(me) == [99,0,1]
+        assert gb(strip,c"isHidden") || shelf_ids(me) != up_to(10)
+    }
+}

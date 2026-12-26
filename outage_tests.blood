@@ -533,3 +533,43 @@ test "a sign-out on a playlist takes its name and cover along with its songs" {
         assert !same(m(head, c"stringValue"), k(c"Private")) && gb(art, c"isHidden")
     }
 }
+
+test "a kept shelf stays while an outage holds up the new one, and goes at a sign-out with its late answer" {
+    provide { Rt } {
+        for out in [false, true] {
+            let me = visiting_app()
+            visit_artist(me, c"a", c"A")
+            let _ = serve_artist(me, up_to(60), c"A")
+            serve_shelf(me, 0, 10, 10)
+            show_section(me, 1)
+            visit_artist(me, c"a", c"A")
+            assert shelf_ids(me).len() == 10
+            // Its question fails, and is asked again.
+            let shelf = take_question(me, c"strip ")
+            assert miss(me, at(shelf, c"what"), at(shelf, c"path"))
+            told_to_wait(me, shelf)
+            assert shelf_ids(me).len() == 10
+            if out { signed_out(me) } else {
+                // The songs changed meanwhile, and the page of them that failed starts over.
+                assert serve_artist(me, swapped(60, 3, 50), c"A", 1) == 1
+                lose_page(me)
+                let _ = serve_artist(me, swapped(60, 3, 50), c"A")
+                assert on_screen(me) == swapped(60, 3, 50).slice(0, 50)
+                assert shelf_ids(me).len() == 10
+                assert questions(me, c"strip ") == 1
+                serve_shelf(me, 0, 7, 7)
+                assert shelf_ids(me).len() == 7
+            }
+            if out {
+                let _ = keep(me, c"refresh", k(c"second"))
+                ask_again_now(me)
+                tick_again(me)
+                assert !page_waits(me, at(shelf, c"what"))
+                assert questions(me, c"strip ") == 0 && questions(me, c"list ") == 0
+                assert shelf_ids(me).len() == 0
+                visit_artist(me, c"a", c"A")
+                assert shelf_ids(me).len() == 0 && count(my(me, c"rowsAll")) == 0
+            }
+        }
+    }
+}

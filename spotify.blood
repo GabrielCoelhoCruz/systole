@@ -585,16 +585,15 @@ fn signed_out(me: Obj) needs { Rt } {
     forget_home(me)
     forget_likes(me)
     let _ = keep(me, c"savedIds", dict())
-    // All of a shelf can't be asked for again, so Home takes its place.
-    let section = my_n(me, c"section")
-    if section >= 5 && section != 10 { show_section(me, if section == 11 { 10 } else { section }) }
+    // Home says how to connect again. A search still has this Mac's songs, and the open catalogue's.
+    if my_n(me, c"section") > 4 { show_section(me, 10) }
     reload(me)
     if my_n(me, c"unsaved") == 1 {
         keep_n(me, c"unsaved", 0)
         status(me, k(c""))
     }
 }
-/// Another account may come next, so nothing asked for this one is asked again or answered, and no way leads back to its pages.
+/// Another account may come next, so nothing asked for this one is asked again or answered. `forget_pages` ends the ways back.
 /// A sign-in on its way, what the open catalogue is asked, and changes go on.
 fn forget_questions(me: Obj) needs { Rt } {
     keep_n(me, c"accountTurn", my_n(me, c"accountTurn") + 1)
@@ -623,13 +622,6 @@ fn forget_questions(me: Obj) needs { Rt } {
     }
     let _ = keep(me, c"doubts", nil())
     keep_n(me, c"quietly", 0)
-    let _ = keep(me, c"trail", list())
-    for name in [c"openShelf", c"nextShelf"] { let _ = keep(me, name, nil()) }
-    // A search that is cleared goes back to Home instead of to a page that belongs to the account.
-    let before = my_n(me, c"before")
-    if before >= 5 { let _ = keep(me, c"beforeRows", nil()) }
-    for section in [7i64, 8, 9, 11, 13] { if before == section { keep_n(me, c"before", 10) } }
-    let _ = keep(me, c"beforeOpen", nil())
 }
 /// Keeps the sign-in for the next launch.
 fn store_token(me: Obj, token: Obj) needs { Rt } {
@@ -1130,7 +1122,7 @@ fn spotify_section(me: Obj, section: i64) needs { Rt } {
         return
     }
 }
-/// Asks for the shelf above the open list.
+/// Asks for the shelf above the open list. The one from the last visit fills its place until the answer comes.
 fn ask_shelf(me: Obj) needs { Rt } {
     let path = shelf_path(me)
     if !path.ok() { return }
@@ -1139,6 +1131,8 @@ fn ask_shelf(me: Obj) needs { Rt } {
     let what = keep(me, c"wantPage", join(k(c"page "), number_word(n)))
     // Only an artist's records go on under Show all.
     if my_n(me, c"section") == 9 { let _ = keep(my(me, c"strip"), c"next", pages(path)) }
+    let before = my(kept_list(me, list_path(me)), c"shelf")
+    if count(before) > 0 { show_strip(me, before, true) }
     api(me, path, join(k(c"strip "), what))
 }
 

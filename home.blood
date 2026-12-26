@@ -359,18 +359,24 @@ fn shelf(me: Obj, name: std.ffi.CStr, title: std.ffi.CStr) -> Obj needs { Rt } {
     s
 }
 
+/// Whether two rows look the same on a card, and its names lead to the same place.
+fn same_card(old: Obj, new: Obj) -> bool needs { Rt } {
+    for name in [c"id", c"title", c"artist", c"art", c"singerName", c"singerId"] { if (at(old, name).ok() || at(new, name).ok()) && !same(at(old, name), at(new, name)) { return false } }
+    true
+}
 fn fill_shelf(me: Obj, s: Obj, rows: Obj) needs { Rt } {
     let _ = keep(s, c"rows", rows)
     let _ = mb(s, c"setHidden:", count(rows) == 0)
     let cards = my(s, c"cards")
     let old = copy_list(m(cards, c"views"))
     let n = std.num.min(count(rows), cards_across(me))
-    // Only the cards that fit; `refill` adds more to a wider window. The same row in the same place keeps its card, so covers don't blink as shelves fill.
+    // Only the cards that fit; `refill` adds more to a wider window. A row that looks the same in the same place keeps its card, so covers don't blink as shelves fill.
     for i in 0..count(old) {
         let card = item(old, i)
-        if i >= n || !same(at(my(card, c"row"), c"id"), at(item(rows, i), c"id")) {
+        if i >= n || !same_card(my(card, c"row"), item(rows, i)) {
             for j in i..count(old) {
                 let _ = mo(cards, c"removeView:", item(old, j))
+                stop_waiting(me, my(item(old, j), c"pic"))
             }
             break
         }
@@ -407,8 +413,8 @@ fn refill(me: Obj, s: Obj) needs { Rt } { if count(m(my(s, c"cards"), c"views"))
 fn fit_shelf(me: Obj, s: Obj) needs { Rt } {
     let cards = m(my(s, c"cards"), c"views")
     for i in 0..count(cards) { fit_card(me, item(cards, i)) }
-    // Nothing more to show, nothing to press.
-    let _ = mb(my(s, c"all"), c"setHidden:", count(my(s, c"rows")) <= cards_across(me) && !my(s, c"next").ok())
+    // Nothing more to show, nothing to press. A shelf from before gets its button with the new answer, as the next pages go on after that.
+    let _ = mb(my(s, c"all"), c"setHidden:", my_n(s, c"before") == 1 || count(my(s, c"rows")) <= cards_across(me) && !my(s, c"next").ok())
     hang_shelf(me, s)
     keep_n(me, c"moved", 1)
 }
@@ -564,6 +570,18 @@ fn here(me: Obj) -> Obj needs { Rt } {
         for name in [c"before", c"beforeOpen"] { put(d, name, my(me, name)) }
     }
     d
+}
+/// The shelf above a list, the way back, what a search covers and what is under Show all may be of another account, so they go. Without
+/// `wantPage`, a shelf that was asked for before finds no page to show it.
+fn forget_pages(me: Obj) needs { Rt } {
+    if my(me, c"strip").ok() && my_n(me, c"section") != 4 { fill_shelf(me, my(me, c"strip"), list()) }
+    let _ = keep(me, c"trail", list())
+    let _ = mb(my(me, c"back"), c"setHidden:", true)
+    for name in [c"openShelf", c"nextShelf", c"nextPages", c"wantPage", c"beforeOpen"] { let _ = keep(me, name, nil()) }
+    if my_n(me, c"before") > 4 {
+        keep_n(me, c"before", 10)
+        let _ = keep(me, c"beforeRows", nil())
+    }
 }
 /// Takes up what `here` wrote down; showing it is left to the caller.
 fn go_to(me: Obj, spot: Obj) needs { Rt } {
@@ -799,8 +817,16 @@ fn strip_arrived(me: Obj, json: Obj) needs { Rt } {
     let section = my_n(me, c"section")
     let strip = my(me, c"strip")
     let rows = if section == 14 { each_row(at(json, c"items"), c"none", true) } else if section == 12 { episode_rows(at(json, c"items"), nil()) } else if section == 9 { record_rows(at(json, c"items")) } else { found_rows(json) }
-    write(my(strip, c"head"), if section == 14 { k(c"Top artists") } else if section == 9 { k(c"Albums and singles") } else if section == 12 { k(c"Your episodes") } else { k(c"Artists, albums and more") })
     let _ = keep(strip, c"next", next_pages(my(strip, c"next"), json))
+    show_strip(me, rows, false)
+    keep_shelf(me, rows)
+}
+/// `before` is whether these are from an earlier visit, with the new ones on their way.
+fn show_strip(me: Obj, rows: Obj, before: bool) needs { Rt } {
+    let section = my_n(me, c"section")
+    let strip = my(me, c"strip")
+    keep_n(strip, c"before", if before { 1 } else { 0 })
+    write(my(strip, c"head"), if section == 14 { k(c"Top artists") } else if section == 9 { k(c"Albums and singles") } else if section == 12 { k(c"Your episodes") } else { k(c"Artists, albums and more") })
     fill_shelf(me, strip, rows)
 }
 
