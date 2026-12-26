@@ -37,6 +37,11 @@ fn fetch_request(me: Obj, request: Obj, what: Obj) -> Obj needs { Rt } {
 }
 /// Marks a question to Spotify with the sign-in it was asked for. The marks start at one, as other questions have none.
 fn for_account(me: Obj, task: Obj) needs { Rt } { if task.ok() { keep_n(task, c"signIn", my_n(me, c"signIns") + 1) } }
+/// Shows a question to answer with a button. True for the first one, unless the account changed while it was open.
+fn agreed(me: Obj, alert: Obj) -> bool needs { Rt } {
+    let turn = my_n(me, c"signIns")
+    gi(alert, c"runModal") == 1000 && my_n(me, c"signIns") == turn
+}
 /// Whether this was asked before signing out, or in as somebody else. Its answer is about that account.
 fn is_from_before(me: Obj, task: Obj) -> bool needs { Rt } { my(task, c"signIn").ok() && my_n(task, c"signIn") != my_n(me, c"signIns") + 1 }
 
@@ -194,9 +199,14 @@ pub fn on_done(this: Obj, cmd: Sel, session: Obj, task: Obj, problem: Obj) needs
     let art = if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"art ")) { mi(what, c"substringFromIndex:", 4) } else { nil() }
     // Before anything else, as a cover that has to come later doesn't hold up the others.
     if art.ok() { end_turn(this, art) }
-    if is_from_before(this, task) {
+    // A new sign-in is of no earlier account, so it counts also when the old one ends meanwhile, unless another was begun since.
+    if if same(what, k(c"token new")) { !same(my(task, c"login"), my(this, c"loginState")) } else { is_from_before(this, task) } {
         // Lists and moves wait until every change is through.
-        if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"did ")) { change_ended(this, what) }
+        if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"did ")) {
+            change_ended(this, what)
+            // The last one through lets the changes of this sign-in be checked.
+            settle_doubts(this)
+        }
         return
     }
     if asked_too_fast(this, task, what) { return }

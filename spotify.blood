@@ -556,8 +556,9 @@ fn drop_token(me: Obj) needs { Rt } {
 /// All that signing out does apart from the keychain, so a test can do it too. Nothing of the account stays on this Mac.
 fn signed_out(me: Obj) needs { Rt } {
     for name in [c"refresh", c"token"] { let _ = keep(me, name, nil()) }
-    forget_account(me)
+    let _ = forget_account(me)
     let _ = keep(me, c"savedIds", dict())
+    let _ = keep(me, c"coverLater", nil())
     // Home says how to connect again. A search still has this Mac's songs, and the open catalogue's.
     if my_n(me, c"section") > 4 { show_section(me, 10) }
     reload(me)
@@ -566,9 +567,19 @@ fn signed_out(me: Obj) needs { Rt } {
         status(me, k(c""))
     }
 }
-/// Everything seen with the account that was signed in goes, and answers still on their way no longer count.
-fn forget_account(me: Obj) needs { Rt } {
+/// Everything seen with the account that was signed in goes, and answers still on their way no longer count. What still waits to be
+/// sent goes here too, in the same step as the new number, so none of it can go out with the next account's token.
+/// True when a change was among it.
+fn forget_account(me: Obj) -> bool needs { Rt } {
     keep_n(me, c"signIns", my_n(me, c"signIns") + 1)
+    let lost = drop_changes(me, my(me, c"later"))
+    let _ = keep(me, c"later", list())
+    for name in [c"again", c"doubts", c"likedAt"] { let _ = keep(me, name, nil()) }
+    // The open catalogue knows no accounts, so its questions stay.
+    let missed = my(me, c"missed")
+    let names = m(missed, c"allKeys")
+    for i in 0..count(names) { if !is_for_catalogue(item(names, i)) { let _ = mo(missed, c"removeObjectForKey:", item(names, i)) } }
+    keep_n(me, c"quietly", 0)
     // That goes for a token as well, and the next question has to ask for one.
     keep_n(me, c"tokenAsked", 0)
     forget_home(me)
@@ -577,7 +588,21 @@ fn forget_account(me: Obj) needs { Rt } {
     empty_strip(me)
     for name in [c"openNext", c"wantMore"] { let _ = keep(me, name, nil()) }
     forget_found(me)
+    lost
 }
+/// Ends the changes among these questions, which were never sent. True when there was one.
+fn drop_changes(me: Obj, asks: Obj) -> bool needs { Rt } {
+    let any = false
+    for i in 0..count(asks) {
+        let what = at(item(asks, i), c"what")
+        if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"did ")) {
+            change_ended(me, what)
+            any = true
+        }
+    }
+    any
+}
+fn is_for_catalogue(what: Obj) -> bool needs { Rt } { Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"large ")) || Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"small ")) }
 /// Keeps the sign-in for the next launch.
 fn store_token(me: Obj, token: Obj) needs { Rt } {
     // The old one is changed in place, so stopping halfway never leaves nothing.
@@ -721,7 +746,10 @@ fn ask_token(me: Obj, form: Obj, what: Obj) needs { Rt } {
     let body = join(join(form, k(c"&client_id=")), saved(c"spotifyClient"))
     let _ = mo(r, c"setHTTPBody:", mi(body, c"dataUsingEncoding:", 4))
     keep_n(me, c"tokenAsked", 1)
-    for_account(me, fetch_request(me, r, what))
+    let task = fetch_request(me, r, what)
+    for_account(me, task)
+    // A new sign-in is told by its own mark.
+    if task.ok() { let _ = keep(task, c"login", my(me, c"loginState")) }
 }
 
 fn token_arrived(me: Obj, json: Obj, signing: bool) needs { Rt } {
@@ -734,14 +762,12 @@ fn token_arrived(me: Obj, json: Obj, signing: bool) needs { Rt } {
         let refused = same(at(json, c"error"), k(c"invalid_grant"))
         // Refusing a new sign-in doesn't end the saved one.
         let out = refused && !signing
-        if out { drop_token(me) }
         let lost = false
-        for i in 0..count(waited) { if never_sent(me, at(item(waited, i), c"what")) { lost = true } }
         if out {
-            // Again after the lost changes, as each of those turns its heart back.
-            let _ = keep(me, c"savedIds", dict())
-            reload(me)
-        }
+            // Nothing of the account stays, so there are no hearts to turn back.
+            lost = drop_changes(me, waited)
+            drop_token(me)
+        } else { for i in 0..count(waited) { if never_sent(me, at(item(waited, i), c"what")) { lost = true } } }
         // Taking a change back can ask for a list, which fails the same way and mustn't hide that the change was lost.
         if lost { keep_n(me, c"lostChange", 1) }
         let words = if my_n(me, c"lostChange") == 1 {
@@ -774,7 +800,7 @@ fn token_arrived(me: Obj, json: Obj, signing: bool) needs { Rt } {
     if text_of(at(json, c"refresh_token")) {
         // Signing in again also counts: it may have allowed more than before.
         let first = !my(me, c"refresh").ok() || signing
-        if first { forget_account(me) }
+        let lost = first && forget_account(me)
         store_token(me, at(json, c"refresh_token"))
         let _ = keep(me, c"refresh", at(json, c"refresh_token"))
         if first {
@@ -783,6 +809,7 @@ fn token_arrived(me: Obj, json: Obj, signing: bool) needs { Rt } {
             load_saved(me)
         }
         if first { show_section(me, 10) }
+        if lost { say_briefly(me, k(c"Your last change wasn't made, as you signed in again first.")) }
     }
     show_link(me)
     let later = my(me, c"later")
@@ -949,7 +976,7 @@ fn tick_missed(me: Obj) needs { Rt } {
         let what = at(item(all, i), c"what")
         let path = at(item(all, i), c"path")
         // The open catalogue needs no sign-in.
-        let open = Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"large ")) || Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"small "))
+        let open = is_for_catalogue(what)
         // Nobody sees a search in a closed popover, but its words are still there when it opens again.
         let unseen = is_for_page(what) && same(what_search(what), my(me, c"wantSmall")) && !gb(my(me, c"popover"), c"isShown")
         if unseen { let _ = miss(me, what, path) } else if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"rail ")) { load_rail(me) } else if !is_for_page(what) || page_waits(me, what) {

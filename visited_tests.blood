@@ -639,3 +639,202 @@ test "an answer to who was signed in before doesn't count, whatever it is" {
         assert !is_from_before(me, open)
     }
 }
+
+/// A question on its way to Spotify, without an answer yet.
+fn mock_request(me: Obj, what: Obj) -> Obj needs { Rt } {
+    let t = mo(my(me, c"net"), c"dataTaskWithURL:", mo(cls(c"NSURL"), c"URLWithString:", k(c"http://127.0.0.1:9/")))
+    let _ = mo(t, c"setTaskDescription:", what)
+    let _ = keep(t, c"bytes", m(cls(c"NSMutableData"), c"data"))
+    for_account(me, t)
+    t
+}
+
+test "a like that waits for the token is never sent after signing out" {
+    provide { Rt } {
+        let me = visiting_app()
+        let old = mock_request(me, k(c"token"))
+        like_on_spotify(me, song(124))
+        assert questions(me, c"did like ") == 1
+        signed_out(me)
+        on_done(me, Rt.sel(c"done:"), nil(), old, nil())
+        assert !my(me, c"refresh").ok()
+        assert questions(me, c"did like ") == 0
+        assert my_n(me, c"changesOut") == 0
+    }
+}
+
+test "Show all goes on when the records that come are the ones it has" {
+    provide { Rt } {
+        let me = waiting_artist()
+        press_all(me)
+        assert on_screen(me) == up_to(10)
+        for i in 0..10i64 { draw_row(me, my(me, c"tableLarge"), m(new(c"NSView"), c"autorelease"), i) }
+        assert questions(me, c"more ") == 0
+        let before = my(me, c"rowsNext")
+        serve_shelf(me, 0, 10, 30)
+        assert !my(me, c"shelfAsk").ok()
+        assert gi(at(my(me, c"openNext"), c"offset"), c"integerValue") == 10
+        for _ in 0..4 { tick_more(me) }
+        assert my(me, c"rowsNext").raw != before.raw || questions(me, c"more ") == 1
+    }
+}
+
+test "Show all goes on when other records come" {
+    provide { Rt } {
+        let me = waiting_artist()
+        press_all(me)
+        for i in 0..10i64 { draw_row(me, my(me, c"tableLarge"), m(new(c"NSView"), c"autorelease"), i) }
+        assert questions(me, c"more ") == 0
+        let before = my(me, c"rowsNext")
+        serve_shelf(me, 1, 10, 29)
+        assert my(me, c"rowsNext").raw != before.raw
+        want_more(me, 9)
+        assert questions(me, c"more ") == 1
+    }
+}
+
+test "Back to a search has this Mac's songs and the hearts as they are now" {
+    provide { Rt } {
+        let me = visiting_app()
+        keep_n(me, c"scanTurn", 1)
+        let _ = keep(me, c"local", named_songs([c"7 moon", c"99 sun"]))
+        look_for(me, c"moon")
+        serve_search(me, [1, 2])
+        assert results(me) == [7, 1, 2, 800]
+        for on in [true, false] {
+            visit_artist(me, c"a", c"A")
+            tick_finder(me)
+            rescan(me, named_songs([c"8 moon", c"7 sun"]))
+            like_on_spotify(me, song(1))
+            did(me, at(take_question(me, c"did like "), c"what"), nil(), 200)
+            assert !back_asks(me)
+            assert results(me) == [8, 1, 2, 800]
+            assert is_liked(me, item(my(me, c"rowsLarge"), 1)) == on
+        }
+    }
+}
+
+test "a playlist stays put until the changes from before and after signing out are both through" {
+    provide { Rt } {
+        for first in [true, false] {
+            let me = own_list(up_to(5))
+            let _ = keep(me, c"home", dict())
+            let app = visiting_app()
+            for name in [c"net", c"tableLarge", c"strip", c"searchLarge"] { let _ = keep(me, name, my(app, name)) }
+            let rail = my(me, c"rowsLists")
+            let pick = pick_up(me, 3)
+            let old = mock_request(me, at(item(add_songs(me, [5000]), 0), c"what"))
+            signed_out(me)
+            let _ = keep(me, c"refresh", k(c"fixture"))
+            keep_n(me, c"tokenAsked", 1)
+            let _ = keep(me, c"rowsLists", rail)
+            let _ = keep(me, c"meId", k(c"you"))
+            open_at(me, 7, c"a")
+            assert !can_move(me)
+            let fresh = add_songs(me, [5000])
+            assert same(at(item(fresh, 0), c"what"), m(old, c"taskDescription"))
+            if first { on_done(me, Rt.sel(c"done:"), nil(), old, nil()) } else { say_yes(me, fresh, 0) }
+            assert under_way(me, k(c"a"), nil())
+            assert my_n(me, c"changesOut") == 1
+            assert !can_move(me)
+            assert read_anew(me, up_to(5)) == 0
+            if !first { on_done(me, Rt.sel(c"done:"), nil(), old, nil()) } else { say_yes(me, fresh, 0) }
+            assert !under_way(me, k(c"a"), nil())
+            assert my_n(me, c"changesOut") == 0
+            assert !can_move(me)
+            assert read_anew(me, [0,1,2,3,4,5000]) == 1
+            assert can_move(me)
+            assert drop_up(me, pick) == -1
+            assert drag_up(me, 3) == 3
+        }
+    }
+}
+
+test "a like whose answer is lost is checked once a change from before signing out is through" {
+    provide { Rt } {
+        let me = visiting_app()
+        let old = mock_request(me, at(item(add_songs(me, [5000]), 0), c"what"))
+        signed_out(me)
+        let _ = keep(me, c"refresh", k(c"fixture"))
+        keep_n(me, c"tokenAsked", 1)
+        load_saved(me)
+        let _ = serve(me, up_to(2), c"")
+        assert my_n(me, c"heartsWanted") == 0
+        like_on_spotify(me, song(360))
+        let change = take_question(me, c"did like ")
+        assert has_heart(me, 360)
+        let fresh = mock_request(me, at(change, c"what"))
+        on_done(me, Rt.sel(c"done:"), nil(), fresh, nil())
+        assert !has_heart(me, 360)
+        assert questions(me, c"has ") == 0
+        assert count(my(me, c"doubts")) == 1
+        on_done(me, Rt.sel(c"done:"), nil(), old, nil())
+        assert my_n(me, c"changesOut") == 0
+        for _ in 0..3 { tick_lists(me) }
+        assert !has_heart(me, 360)
+        assert questions(me, c"has ") == 1
+    }
+}
+
+test "what waits to be sent goes with the account, also when another one signs in over it" {
+    provide { Rt } {
+        let me = visiting_app()
+        visit_artist(me, c"a", c"A")
+        like_on_spotify(me, song(1))
+        let old = json_of(c"what", k(c"has spotify:track:1 1"))
+        put(old, c"path", k(c"/me/library/contains"))
+        let _ = keep(me, c"again", list())
+        let _ = mo(my(me, c"again"), c"addObject:", old)
+        let _ = miss(me, k(c"me"), k(c"/me"))
+        doubt(me, k(c"spotify:track:1"))
+        // The open catalogue knows no accounts.
+        let _ = keep(me, c"wantLarge", k(c"large 1"))
+        let _ = miss(me, k(c"large 1"), k(c"http://127.0.0.1:9/"))
+        assert forget_account(me)
+        assert count(my(me, c"later")) == 0 && count(my(me, c"again")) == 0 && count(my(me, c"doubts")) == 0
+        assert gi(my(me, c"missed"), c"count") == 1
+        assert my_n(me, c"changesOut") == 0 && !under_way(me, k(c"spotify:track:1"), nil())
+        assert !forget_account(me)
+    }
+}
+
+test "a cover that waits for Spotify's OK is only sent for who picked it" {
+    provide { Rt } {
+        for who in [c"me", c"other"] {
+            let me = visiting_app()
+            let _ = keep(me, c"meId", k(c"me"))
+            hold_cover(me, k(c"a"), k(c"picture"))
+            // Signed in again, and Spotify hasn't said yet as whom.
+            let _ = forget_account(me)
+            keep_n(me, c"tokenAsked", 1)
+            keep_n(me, c"covers_ok", 1)
+            cover_goes_on(me)
+            assert questions(me, c"did cover ") == 0
+            i_am(me, k(who))
+            assert (questions(me, c"did cover ") == 1) == same(k(who), k(c"me"))
+            assert !my(me, c"coverLater").ok()
+        }
+        let me = visiting_app()
+        let _ = keep(me, c"meId", k(c"me"))
+        hold_cover(me, k(c"a"), k(c"picture"))
+        signed_out(me)
+        assert !my(me, c"coverLater").ok()
+    }
+}
+
+test "a new sign-in still counts when the old one ends before its answer comes" {
+    provide { Rt } {
+        for again in [false, true] {
+            let me = visiting_app()
+            let _ = keep(me, c"loginState", k(c"first"))
+            let fresh = mock_request(me, k(c"token new"))
+            let _ = keep(fresh, c"login", my(me, c"loginState"))
+            let _ = keep(fresh, c"bytes", mi(k(c"{\"access_token\":\"new\"}"), c"dataUsingEncoding:", 4))
+            signed_out(me)
+            // One that was begun since, maybe with another account, is the one that counts.
+            if again { let _ = keep(me, c"loginState", k(c"second")) }
+            on_done(me, Rt.sel(c"done:"), nil(), fresh, nil())
+            assert same(my(me, c"token"), k(c"new")) == !again
+        }
+    }
+}

@@ -818,7 +818,7 @@ fn shelf_came(me: Obj, what: Obj, json: Obj, code: i64) needs { Rt } {
     let ask = my(me, c"shelfAsk")
     for name in [c"shelfAsk", c"wantPage"] { let _ = keep(me, name, nil()) }
     if how_it_ended(code, is_a(at(json, c"items"), c"NSArray")) != Ended.Answered {
-        // Rows that are drawn again can ask for the next page.
+        // Rows that are drawn again can ask for the next page, which waited for this.
         reload(me)
         return
     }
@@ -828,7 +828,7 @@ fn shelf_came(me: Obj, what: Obj, json: Obj, code: i64) needs { Rt } {
     let next = if section == 9 { next_pages(pages(at(ask, c"path")), json) } else { nil() }
     if my_n(me, c"section") == 11 {
         let _ = keep(me, c"openNext", next)
-        show_list(me, rows)
+        if same(my(me, c"rowsAll"), rows) { reload(me) } else { show_list(me, rows) }
     } else { show_strip(me, rows, next) }
     learn_shelf(me, kept_list(me, at(ask, c"list")), rows, next, total_of(json))
 }

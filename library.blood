@@ -286,7 +286,7 @@ fn take_from_list(me: Obj, songs: Obj) needs { Rt } {
 }
 
 /// Asks for a name; nil when there is none.
-fn ask_name(title: std.ffi.CStr, now: Obj, yes: std.ffi.CStr) -> Obj needs { Rt } {
+fn ask_name(me: Obj, title: std.ffi.CStr, now: Obj, yes: std.ffi.CStr) -> Obj needs { Rt } {
     let alert = m(new(c"NSAlert"), c"autorelease")
     let _ = mo(alert, c"setMessageText:", k(title))
     let name = m(new(c"NSTextField"), c"autorelease")
@@ -296,13 +296,13 @@ fn ask_name(title: std.ffi.CStr, now: Obj, yes: std.ffi.CStr) -> Obj needs { Rt 
     let _ = mo(alert, c"addButtonWithTitle:", k(yes))
     let _ = mo(alert, c"addButtonWithTitle:", k(c"Cancel"))
     let _ = mo(m(alert, c"window"), c"setInitialFirstResponder:", name)
-    if gi(alert, c"runModal") != 1000 { return nil() }
+    if !agreed(me, alert) { return nil() }
     let typed = mo(m(name, c"stringValue"), c"stringByTrimmingCharactersInSet:", m(cls(c"NSCharacterSet"), c"whitespaceAndNewlineCharacterSet"))
     if gi(typed, c"length") > 0 { typed } else { nil() }
 }
 /// Makes a playlist, with these songs in it if there are any.
 fn make_list(me: Obj, uris: Obj) needs { Rt } {
-    let name = ask_name(c"New playlist", nil(), c"Create")
+    let name = ask_name(me, c"New playlist", nil(), c"Create")
     if !name.ok() { return }
     let body = json_of(c"name", name)
     put(body, c"public", flag(false))
@@ -314,7 +314,7 @@ fn drop_list(me: Obj, row: Obj) needs { Rt } {
     let _ = mo(alert, c"setMessageText:", join(join(if own { k(c"Delete “") } else { k(c"Remove “") }, at(row, c"title")), if own { k(c"”?") } else { k(c"” from your library?") }))
     let _ = mo(alert, c"addButtonWithTitle:", if own { k(c"Delete") } else { k(c"Remove") })
     let _ = mo(alert, c"addButtonWithTitle:", k(c"Cancel"))
-    if gi(alert, c"runModal") != 1000 { return }
+    if !agreed(me, alert) { return }
     change(me, c"DELETE", library_path(uri_of(c"playlist", at(row, c"list"))), nil(), k(c"lists"))
     if my_n(me, c"section") == 7 && same(my(me, c"openList"), at(row, c"list")) {
         let _ = keep(me, c"trail", list())
