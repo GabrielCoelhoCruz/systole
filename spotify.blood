@@ -601,7 +601,7 @@ fn signed_out(me: Obj) needs { Rt } {
 /// Another account may come next, so nothing read for this one is asked again or answered. `forget_pages` ends the ways back.
 /// What the open catalogue is asked goes on, and so do changes, with the token they wait for.
 fn forget_questions(me: Obj) needs { Rt } {
-    if part_with_token(me, true) { keep_n(me, c"tokenAsked", 0) }
+    part_with_token(me, true)
     let changes = list()
     let later = my(me, c"later")
     for i in 0..count(later) { if is_change(item(later, i)) { let _ = mo(changes, c"addObject:", item(later, i)) } }
@@ -764,53 +764,64 @@ fn ask_token(me: Obj, form: Obj, what: Obj) needs { Rt } {
     let _ = moo(r, c"setValue:forHTTPHeaderField:", k(c"application/x-www-form-urlencoded"), k(c"Content-Type"))
     let body = join(join(form, k(c"&client_id=")), saved(c"spotifyClient"))
     let _ = mo(r, c"setHTTPBody:", mi(body, c"dataUsingEncoding:", 4))
-    keep_n(me, c"tokenAsked", 1)
+    // Only a renewal: what the saved sign-in is asked meanwhile must not wait for one that may be of another account.
+    if same(what, k(c"token")) { keep_n(me, c"tokenAsked", 1) }
     fetch_request(me, r, what)
 }
 
 fn is_change(one: Obj) -> bool needs { Rt } { has_start(at(one, c"what"), c"did ") }
 /// The account changes, or may, while the token of the one before is still on its way. From here on that token is only for the
-/// changes that wait for it, so they go to the right account and the next one keeps its own token. False when none is on its way.
+/// changes that wait for it, so they go to the right account and the next one keeps its own token.
 /// `left` says that the account signed out, so what is on screen is no longer its own.
-fn part_with_token(me: Obj, left: bool) -> bool needs { Rt } {
+fn part_with_token(me: Obj, left: bool) needs { Rt } {
+    keep_n(me, c"tokenAsked", 0)
     let all = my(me, c"flying")
     for i in 0..count(all) {
         let q = item(all, i)
-        if same(my(q, c"what"), k(c"token")) && !my(q, c"changes").ok() {
-            let changes = keep(q, c"changes", list())
-            keep_n(q, c"left", if left { 1 } else { 0 })
-            let others = list()
-            let later = my(me, c"later")
-            for j in 0..count(later) { let _ = mo(if is_change(item(later, j)) { changes } else { others }, c"addObject:", item(later, j)) }
-            let _ = keep(me, c"later", others)
-            return true
-        }
+        if !same(my(q, c"what"), k(c"token")) { continue }
+        if left { keep_n(q, c"left", 1) }
+        if my(q, c"changes").ok() { continue }
+        let changes = keep(q, c"changes", list())
+        let others = list()
+        let later = my(me, c"later")
+        for j in 0..count(later) { let _ = mo(if is_change(item(later, j)) { changes } else { others }, c"addObject:", item(later, j)) }
+        let _ = keep(me, c"later", others)
     }
-    false
 }
-/// The answer of a token that was handed over.
+/// The answer of a token that was parted with.
 fn last_changes(me: Obj, q: Obj, token: Obj) needs { Rt } {
     let changes = my(q, c"changes")
     for i in 0..count(changes) {
         let one = item(changes, i)
-        if text_of(token) { send_spotify(me, token, at(one, c"how"), at(one, c"path"), at(one, c"body"), at(one, c"what")) } else if my_n(q, c"left") == 1 {
+        let what = at(one, c"what")
+        // The songs of a new playlist are added once it is there, which would be with the next account's token.
+        if text_of(token) && !has_start(what, c"did made ") { send_spotify(me, token, at(one, c"how"), at(one, c"path"), at(one, c"body"), what) } else if my_n(q, c"left") == 1 {
             // The hearts on screen are not that account's, so none turns back.
-            end_change(me, at(one, c"what"))
+            end_change(me, what)
+            settle_doubts(me)
             say_briefly(me, k(c"Your last change before you signed out wasn't made."))
-        } else { let _ = never_sent(me, at(one, c"what")) }
+        } else { let _ = never_sent(me, what) }
     }
+}
+/// The browser's answer led to no token. The saved sign-in, a renewal of it and what waits for that go on.
+fn sign_in_failed(me: Obj, json: Obj) needs { Rt } {
+    status(me, if same(at(json, c"error"), k(c"invalid_grant")) { k(c"Spotify didn't accept that sign-in. Try again.") } else { k(c"Spotify didn't answer the sign-in.") })
+    show_link(me)
 }
 
 fn token_arrived(me: Obj, json: Obj, signing: bool) needs { Rt } {
-    keep_n(me, c"tokenAsked", 0)
     let token = at(json, c"access_token")
+    if signing && !text_of(token) {
+        sign_in_failed(me, json)
+        return
+    }
+    if signing { part_with_token(me, false) }
+    keep_n(me, c"tokenAsked", 0)
     if !text_of(token) {
         let waited = my(me, c"later")
         let _ = keep(me, c"later", list())
         keep_n(me, c"railAsked", 0)
-        let refused = same(at(json, c"error"), k(c"invalid_grant"))
-        // Refusing a new sign-in doesn't end the saved one.
-        let out = refused && !signing
+        let out = same(at(json, c"error"), k(c"invalid_grant"))
         if out { drop_token(me) }
         let lost = false
         for i in 0..count(waited) { if never_sent(me, at(item(waited, i), c"what")) { lost = true } }
@@ -823,7 +834,7 @@ fn token_arrived(me: Obj, json: Obj, signing: bool) needs { Rt } {
         if lost { keep_n(me, c"lostChange", 1) }
         let words = if my_n(me, c"lostChange") == 1 {
             if out { k(c"Spotify signed Systole out before your last change was made. Choose Connect Spotify to sign in again.") } else { k(c"Spotify didn't answer the sign-in, so your last change wasn't made.") }
-        } else if out { k(c"Spotify signed Systole out. Choose Connect Spotify to sign in again.") } else if refused { k(c"Spotify didn't accept that sign-in. Try again.") } else { k(c"Spotify didn't answer the sign-in.") }
+        } else if out { k(c"Spotify signed Systole out. Choose Connect Spotify to sign in again.") } else { k(c"Spotify didn't answer the sign-in.") }
         // A search or a next page that waited for the token goes without an answer too.
         let searched = false
         for i in 0..count(waited) {
@@ -839,7 +850,6 @@ fn token_arrived(me: Obj, json: Obj, signing: bool) needs { Rt } {
         show_link(me)
         return
     }
-    if signing { let _ = part_with_token(me, false) }
     let _ = keep(me, c"token", token)
     keep_n(me, c"lostChange", 0)
     // An older sign-in allowed less than Systole can do now.
