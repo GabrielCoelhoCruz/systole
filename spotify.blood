@@ -856,6 +856,8 @@ fn tick_again(me: Obj) needs { Rt } {
     // One at a time, or the same pause would be asked for once more.
     if count(all) == 0 || number(at(item(all, 0), c"at")) > Rt.now() { return }
     let first = item(all, 0)
+    // Another answer of this server may have asked for a longer pause.
+    if Rt.media_time() < number(my(server_at(me, mo(cls(c"NSURL"), c"URLWithString:", at(first, c"path"))), c"restsUntil")) { return }
     let _ = mi(all, c"removeObjectAtIndex:", 0)
     api(me, at(first, c"path"), at(first, c"what"))
 }

@@ -436,3 +436,34 @@ test "a shorter pause that comes later doesn't end a longer one" {
         assert number(my(server, c"restsUntil")) > 62.0
     }
 }
+
+/// The server asks for a pause of so many seconds.
+fn asks_for_pause(me: Obj, task: Obj, seconds: std.ffi.CStr) needs { Rt } {
+    let one = Rt.send_plist(m(cls(c"NSHTTPURLResponse"), c"alloc"), Rt.sel(c"initWithURL:statusCode:HTTPVersion:headerFields:"), m(m(task, c"originalRequest"), c"URL"), 429, 0, json_of(c"Retry-After", k(seconds)))
+    let _ = moo(task, c"setValue:forKey:", m(one, c"autorelease"), k(c"response"))
+    on_done(me, Rt.sel(c"done:"), nil(), task, nil())
+}
+
+test "a page that was asked to wait shortly also waits for the longer pause of its server" {
+    provide { Rt } {
+        let me = net_app()
+        let _ = keep(me, c"refresh", k(c"r"))
+        let now = Rt.media_time()
+        let like = send_like(me, now - 4.0)
+        pass(me, now - 4.0, now)
+        let page = get_it(me, c"me", now)
+        asks_for_pause(me, copy_at(check_of(like), 0), c"60")
+        asks_for_pause(me, copy_at(page, 0), c"3")
+        // Its own three seconds are over.
+        let all = my(me, c"again")
+        assert count(all) == 1
+        put(item(all, 0), c"at", amount(Rt.now() - 1.0))
+        tick_again(me)
+        assert count(all) == 1
+        assert count(my(me, c"flying")) == 1
+        // And now the server's sixty.
+        let _ = keep(my(like, c"server"), c"restsUntil", amount(Rt.media_time() - 1.0))
+        tick_again(me)
+        assert count(all) == 0
+    }
+}
