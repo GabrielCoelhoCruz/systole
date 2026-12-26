@@ -647,7 +647,12 @@ fn stored_token() -> Obj needs { Rt } {
     if Rt.keychain_get(q, slot) != 0 { return nil() }
     let bytes = Obj { raw: peek(slot) }
     let _ = m(bytes, c"autorelease")
-    m(Rt.send_oi(m(cls(c"NSString"), c"alloc"), Rt.sel(c"initWithData:encoding:"), bytes, 4), c"autorelease")
+    token_in(bytes)
+}
+/// An empty one is no sign-in. Taken for one, it is refused at every launch, and Connect Spotify sees nothing to do.
+fn token_in(bytes: Obj) -> Obj needs { Rt } {
+    let token = m(Rt.send_oi(m(cls(c"NSString"), c"alloc"), Rt.sel(c"initWithData:encoding:"), bytes, 4), c"autorelease")
+    if gi(token, c"length") > 0 { token } else { nil() }
 }
 
 /// Spotify's address, or a stand-in on this Mac when a test names one.
