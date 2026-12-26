@@ -358,6 +358,10 @@ fn rest_after(one: Obj, page: Obj, total: i64) -> i64 needs { Rt } {
     for i in 0..n { if !same(at(item(page, i), c"id"), at(item(rows, i), c"id")) { return -1 } }
     n
 }
+fn comes_again(ids: Obj, rows: Obj) -> bool needs { Rt } {
+    for i in 0..count(rows) { if has(ids, item(rows, i)) { return true } }
+    false
+}
 /// The songs to show. While a changed list loads, the old ones fill in for what hasn't come yet. One that moved up is shown
 /// in its new place only, except in a playlist, which can have a song twice.
 fn shown(one: Obj) -> Obj needs { Rt } {
@@ -434,9 +438,14 @@ fn list_page(me: Obj, what: Obj, answer: Obj, code: i64) needs { Rt } {
         keep_n(one, c"unproved", 1)
         let coming = my(one, c"coming")
         let more = list_rows(one, json, my_n(one, c"from"))
-        let _ = mo(if coming.ok() { coming } else { my(one, c"rows") }, c"addObjectsFromArray:", more)
+        let had = if coming.ok() { coming } else { my(one, c"rows") }
+        // An entry that comes twice moved down since the page before, and another one was missed for it.
+        if my_n(one, c"section") != 7 && comes_again(ids_of(had), more) { keep_n(one, c"shifted", 1) }
+        let _ = mo(had, c"addObjectsFromArray:", more)
         // Changed elsewhere while it loaded: good enough to show, not to keep.
         if number(at(json, c"total")).to_i64() != my_n(one, c"total") {
+            // A search counts its finds anew for each page, so there this says nothing.
+            if my_n(one, c"section") != 9 { keep_n(one, c"shifted", 1) }
             keep_n(one, c"drifted", 1)
             keep_n(one, c"unsure", 1)
         }
@@ -529,7 +538,7 @@ fn first_page(me: Obj, one: Obj, json: Obj) needs { Rt } {
         keep_n(one, c"reached", read)
         keep_n(one, c"unsure", 1)
     }
-    keep_n(one, c"drifted", 0)
+    for name in [c"drifted", c"shifted"] { keep_n(one, name, 0) }
     keep_n(one, c"total", total)
     read_on(me, one, json)
 }
@@ -575,6 +584,12 @@ fn read_on(me: Obj, one: Obj, json: Obj) needs { Rt } {
         show_list(me, shown(one))
     }
     if hearts && enough { hearts_known(me) }
+    // Once in a visit, as some lists change all the time.
+    if done && is_open(me, one) && my_n(one, c"shifted") == 1 && my_n(one, c"misses") == 0 {
+        distrust(one)
+        keep_n(one, c"misses", 1)
+        put_off(one)
+    }
     if done { make_room(me) } else if is_open(me, one) || for_hearts(me, one) { ask_page(me, one, my_n(one, c"reached")) }
 }
 /// Puts these songs on screen. Ones that only came after the others leave a pick alone.
