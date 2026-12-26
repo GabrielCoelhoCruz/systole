@@ -140,11 +140,10 @@ test "answers on their way at a sign-out don't count, and the open catalogue goe
         signed_out(me)
         let going: i64 = 0
         for i in 0..5i64 { if it_counts(me, copy_at(item(all, i), 0), 200, Rt.media_time()) { going += 1 } }
-        // The other half of the search, and the like.
-        assert going == 2
+        // The other half of the search, the like, and the token that other changes can wait for.
+        assert going == 3
         assert my_n(me, c"changesOut") == 1
-        // Or the next account's token would never be asked for.
-        assert my_n(me, c"tokenAsked") == 0
+        assert my_n(me, c"tokenAsked") == 1
     }
 }
 
@@ -293,6 +292,33 @@ test "a kept shelf stays while an outage holds up the new one, and goes at a sig
                 assert shelf_ids(me).len() == 0
                 visit_artist(me, c"a", c"A")
                 assert shelf_ids(me).len() == 0 && count(my(me, c"rowsAll")) == 0
+            }
+        }
+    }
+}
+
+test "a change that waits for a new token at a sign-out is never made with the next account's" {
+    provide { Rt, ShelfRt } {
+        // The old account's token doesn't come, comes, or comes with another sign-in.
+        for how in 0..3i64 {
+            for liked in [false, true] {
+                let me = shelf_network_app()
+                let sent = fake_net(me)
+                let _ = keep(me, c"tokenEnds", num(0))
+                if liked { flip_saved(me, song_uri(42)) }
+                like_on_spotify(me, song(42))
+                let old = last_asked(sent, c"token")
+                assert questions(me, c"did like ") == 1 && times_asked(sent, c"did ") == 0
+                signed_out(me)
+                let words = if how == 0 { c"{}" } else if how == 1 { c"{\"access_token\":\"first\"}" } else { c"{\"access_token\":\"first\",\"refresh_token\":\"\"}" }
+                net_says(me, old, if how == 0 { 503 } else { 200 }, words)
+                assert questions(me, c"did like ") == 0 && my_n(me, c"tokenAsked") == 0
+                let _ = m(sent, c"removeAllObjects")
+                // The next account's token.
+                let _ = keep(me, c"refresh", k(c"second"))
+                let _ = keep(me, c"tokenAsked", num(1))
+                token_arrived(me, json_of(c"access_token", k(c"second")), false)
+                assert times_asked(sent, c"did ") == 0
             }
         }
     }

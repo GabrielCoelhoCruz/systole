@@ -77,15 +77,12 @@ fn heard_some(task: Obj, now: f64) needs { Rt } {
     let _ = keep(my(task, c"question"), c"heard", amount(now))
 }
 fn longest_gap(task: Obj, now: f64) -> f64 needs { Rt } { std.num.max(number(my(task, c"gap")), now - number(my(task, c"heard"))) }
-/// Nothing that still comes for this question counts, though what was sent goes on.
-fn ignore_question(me: Obj, q: Obj) needs { Rt } {
+/// Nothing that still comes for this question counts.
+fn end_question(me: Obj, q: Obj) needs { Rt } {
     keep_n(q, c"over", 1)
     let _ = mo(my(me, c"flying"), c"removeObjectIdenticalTo:", q)
     // The next look at this server needs a new one.
     if my(my(q, c"server"), c"check").raw == q.raw { let _ = keep(my(q, c"server"), c"check", nil()) }
-}
-fn end_question(me: Obj, q: Obj) needs { Rt } {
-    ignore_question(me, q)
     let left = copy_list(my(q, c"tasks"))
     for i in 0..count(left) { let _ = m(item(left, i), c"cancel") }
 }

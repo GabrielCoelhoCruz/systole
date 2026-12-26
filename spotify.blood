@@ -593,8 +593,9 @@ fn signed_out(me: Obj) needs { Rt } {
         status(me, k(c""))
     }
 }
-/// Another account may come next, so nothing asked for this one is asked again or answered. `forget_pages` ends the ways back.
-/// A sign-in on its way, what the open catalogue is asked, and changes go on.
+/// Another account may come next, so nothing read for this one is asked again or answered. `forget_pages` ends the ways back.
+/// What the open catalogue is asked goes on, and so do changes and the token they can wait for: without that token's answer
+/// a change would be made with the next account's.
 fn forget_questions(me: Obj) needs { Rt } {
     let later = my(me, c"later")
     let changes = list()
@@ -612,14 +613,9 @@ fn forget_questions(me: Obj) needs { Rt } {
     let all = copy_list(my(me, c"flying"))
     for i in 0..count(all) {
         let q = item(all, i)
-        let what = my(q, c"what")
-        if same(what, k(c"token")) {
-            ignore_question(me, q)
-            keep_n(me, c"tokenAsked", 0)
-        } else if is_get(q) && is_api(m(m(my(q, c"request"), c"URL"), c"absoluteString")) { end_question(me, q) }
+        if is_get(q) && is_api(m(m(my(q, c"request"), c"URL"), c"absoluteString")) { end_question(me, q) }
     }
     let _ = keep(me, c"doubts", nil())
-    keep_n(me, c"quietly", 0)
 }
 /// Keeps the sign-in for the next launch.
 fn store_token(me: Obj, token: Obj) needs { Rt } {
@@ -818,7 +814,6 @@ fn token_arrived(me: Obj, json: Obj, signing: bool) needs { Rt } {
         // Signing in again also counts: it may have allowed more than before.
         let first = !my(me, c"refresh").ok() || signing
         if first {
-            forget_questions(me)
             forget_home(me)
             forget_likes(me)
         }
