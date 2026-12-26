@@ -511,7 +511,7 @@ fn start(me: Obj) needs { Rt } {
     }
     if my_n(me, c"spPlaying") == 1 { say(me, c"pause") }
     keep_n(me, c"spRested", 1 - my_n(me, c"spPlaying"))
-    let _ = keep(me, c"hereAt", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.media_time()))
+    keep_n(me, c"spResumed", 0)
     keep_n(me, c"follow", 0)
     put_on(me, at(track, c"url"))
     let _ = m(my(me, c"player"), c"play")
@@ -538,8 +538,8 @@ fn toggle(me: Obj) needs { Rt } {
 }
 
 fn advance(me: Obj, ended: bool) needs { Rt } {
-    drop_early(me)
     if my_n(me, c"follow") == 1 {
+        drop_early(me)
         say(me, c"skip_next")
         return
     }
@@ -551,14 +551,15 @@ fn advance(me: Obj, ended: bool) needs { Rt } {
 }
 
 fn back(me: Obj) needs { Rt } {
-    drop_early(me)
     if my_n(me, c"follow") == 1 {
+        drop_early(me)
         say(me, c"skip_prev")
         return
     }
     let now = my_n(me, c"index")
     let to = previous_index(now, position(me))
-    if to == now { seek(me, 0.0) } else {
+    // A song that waits for Spotify starts at its beginning anyway.
+    if to == now { if !my(me, c"pickBy").ok() { seek(me, 0.0) } } else {
         keep_n(me, c"index", to)
         start_or_wait(me)
     }

@@ -308,7 +308,10 @@ fn soloist_says(me: Obj, json: Obj) needs { Rt } {
         let idle = same(state, k(c"idle"))
         keep_n(me, c"spIdle", if idle { 1 } else { 0 })
         keep_n(me, c"spPlaying", if same(state, k(c"playing")) || same(state, k(c"buffering")) { 1 } else { 0 })
-        if my_n(me, c"spPlaying") == 0 { keep_n(me, c"spRested", 1) }
+        if my_n(me, c"spPlaying") == 0 {
+            keep_n(me, c"spRested", 1)
+            keep_n(me, c"spResumed", 0)
+        } else if my_n(me, c"spResumed") == 1 && same(kind, k(c"playback_state")) { keep_n(me, c"spResumed", 2) }
         hold_position(me, at(json, c"position"))
         spotify_item(me, at(json, c"item"))
         follow_options(me, at(json, c"options"))
@@ -429,12 +432,14 @@ fn spotify_item(me: Obj, entity: Obj) needs { Rt } {
 }
 
 /// Whether another Spotify app went on with the song Spotify had before a song of this Mac or of Audius was started here.
-/// Word that it plays can also be from before that start. So Spotify has to have rested since, and for three seconds it is only asked again.
+/// Word that it plays can be from before that start, also after word that it rests. So Soloist is asked, and only its answer counts.
 fn is_resumed(me: Obj) -> bool needs { Rt } {
     if my_n(me, c"follow") == 1 || !current(me).ok() || is_spotify(current(me)) || my_n(me, c"spPlaying") == 0 || my_n(me, c"spRested") == 0 { return false }
-    let late = Rt.media_time() - number(my(me, c"hereAt")) < 3.0
-    if late { keep_n(me, c"doubt", 1) }
-    !late
+    if my_n(me, c"spResumed") == 0 {
+        keep_n(me, c"spResumed", 1)
+        say(me, c"get_state")
+    }
+    my_n(me, c"spResumed") == 2
 }
 /// Another queue in place of this one, also where its songs are shown.
 fn swap_queue(me: Obj, queue: Obj) needs { Rt } {
