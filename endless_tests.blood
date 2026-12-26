@@ -1,0 +1,145 @@
+/// The songs that follow when the queue ends: from Home, new to the queue, each once, and no more than 30. The slow way they
+/// were first picked is kept here to compare with.
+namespace systole
+
+/// `keep_going` as it first was: each song of Home compared with the whole queue.
+fn go_on_by_search(me: Obj) -> bool needs { Rt } {
+    if !is_endless() || !is_spotify(current(me)) { return false }
+    let queue = my(me, c"queue")
+    let first = count(queue)
+    let fresh = list()
+    for name in [c"more", c"loved", c"faded", c"tops"] {
+        let rows = mo(my(me, c"home"), c"objectForKey:", k(name))
+        for i in 0..count(rows) {
+            let song = item(rows, i)
+            if place(queue, at(song, c"id")) < 0 && place(fresh, at(song, c"id")) < 0 && !heard_lately(me, song) && count(fresh) < 30 { let _ = mo(fresh, c"addObject:", song) }
+        }
+    }
+    if count(fresh) == 0 { return false }
+    enqueue(me, fresh, false)
+    settle(me, queue, first)
+    reload(me)
+    true
+}
+/// An app at the last of these songs, with these on each shelf of Home and these heard an hour ago.
+fn ending_app(songs: Vec<i64>, shelves: Vec<Vec<i64>>, heard: Vec<i64>) -> Obj needs { Rt } {
+    let me = list_app()
+    let _ = keep(me, c"queue", by_artists(songs))
+    keep_n(me, c"index", songs.len().to_i64() - 1)
+    let home = keep(me, c"home", dict())
+    let names = [c"more", c"loved", c"faded", c"tops"]
+    for i in 0..shelves.len() { put(home, names[i], by_artists(shelves[i])) }
+    let times = keep(me, c"heard", dict())
+    for n in heard { let _ = moo(times, c"setObject:forKey:", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.now() - 3600.0), song_uri(n)) }
+    me
+}
+fn by_artists(songs: Vec<i64>) -> Obj needs { Rt } {
+    let out = list()
+    for n in songs {
+        let row = song(n)
+        put(row, c"artist", number_word(n % 4))
+        let _ = mo(out, c"addObject:", row)
+    }
+    out
+}
+/// The songs that followed, by number and in number order, as `settle` moves them so that no artist comes twice in a row.
+fn followed(me: Obj, had: i64) -> Vec<i64> needs { Rt } {
+    let out = numbers(some_of(my(me, c"queue"), had, 1000))
+    out.sort()
+    out
+}
+fn same_end(songs: Vec<i64>, shelves: Vec<Vec<i64>>, heard: Vec<i64>) -> bool needs { Rt } {
+    let old = ending_app(songs, shelves, heard)
+    let new = ending_app(songs, shelves, heard)
+    go_on_by_search(old) == keep_going(new) && same(my(old, c"queue"), my(new, c"queue")) && same(my(old, c"rowsNext"), my(new, c"rowsNext"))
+}
+
+test "only songs that are new to the queue follow, each once" {
+    provide { Rt } {
+        // 2 and 3 are in the queue, 11 comes twice on one shelf and 12 on two.
+        let me = ending_app([1, 2, 3], [[2, 11, 11, 12], [12, 13], [3], [14, 11]], [])
+        assert keep_going(me)
+        assert followed(me, 3) == [11, 12, 13, 14]
+        for i in 0..3i64 { assert same(at(item(my(me, c"queue"), i), c"id"), song_uri(i + 1)) }
+    }
+}
+
+test "a song heard lately doesn't follow" {
+    provide { Rt } {
+        let me = ending_app([1], [[11, 12], [13]], [12, 13])
+        assert keep_going(me)
+        assert followed(me, 1) == [11]
+    }
+}
+
+test "nothing follows when Home has nothing new, or nothing at all" {
+    provide { Rt } {
+        let nothing_new: Vec<Vec<Vec<i64>>> = [[[1, 2], [2]], [[], []], []]
+        for shelves in nothing_new {
+            let me = ending_app([1, 2], shelves, [])
+            assert !keep_going(me)
+            assert numbers(my(me, c"queue")) == [1, 2]
+        }
+        let me = ending_app([1, 2], [], [])
+        let _ = keep(me, c"home", nil())
+        assert !keep_going(me)
+    }
+}
+
+test "thirty songs follow at most, the first ones of Home" {
+    provide { Rt } {
+        // 29, 30 and 31 new ones, over two shelves.
+        for n in [29i64, 30, 31] {
+            let me = ending_app([1], [from_to(100, 120), from_to(120, 100 + n)], [])
+            assert keep_going(me)
+            assert followed(me, 1) == from_to(100, 100 + std.num.min(n, 30))
+        }
+        // Those that don't count come first and don't use up the thirty.
+        let me = ending_app(from_to(0, 50), [from_to(0, 50), from_to(40, 90)], [55])
+        assert keep_going(me)
+        let wanted = from_to(50, 81)
+        let _ = wanted.try_remove(5)
+        assert followed(me, 50) == wanted
+    }
+}
+
+test "songs without an id never follow, and one in the queue does no harm" {
+    provide { Rt } {
+        let me = ending_app([1, 2], [[11, 12]], [])
+        let _ = mo(item(my(me, c"queue"), 0), c"removeObjectForKey:", k(c"id"))
+        let more = at(my(me, c"home"), c"more")
+        let null = m(cls(c"NSNull"), c"null")
+        // No id, an id that is null, and something that is no song at all.
+        let _ = Rt.send_oi(more, Rt.sel(c"insertObject:atIndex:"), json_of(c"title", k(c"nameless")), 0)
+        let _ = Rt.send_oi(more, Rt.sel(c"insertObject:atIndex:"), json_of(c"id", null), 1)
+        let _ = Rt.send_oi(more, Rt.sel(c"insertObject:atIndex:"), null, 2)
+        assert keep_going(me)
+        assert followed(me, 2) == [11, 12]
+        let bare = ending_app([1], [], [])
+        put(my(bare, c"home"), c"more", list())
+        let _ = mo(at(my(bare, c"home"), c"more"), c"addObject:", json_of(c"title", k(c"nameless")))
+        assert !keep_going(bare)
+        assert count(my(bare, c"queue")) == 1
+    }
+}
+
+test "any mix of queued, new, repeated and heard songs goes on as the search did" {
+    provide { Rt } {
+        let seed: i64 = 4242
+        for round in 0..150i64 {
+            let pool = new(c"NSAutoreleasePool")
+            let lists: Vec<Vec<i64>> = []
+            for part in 0..6i64 {
+                let some: Vec<i64> = []
+                seed = next_random(seed)
+                for _ in 0..(if part == 0 { 1i64 } else { 0i64 }) + seed / 256 % 40 {
+                    seed = next_random(seed)
+                    some.push(seed / 256 % (40 + round))
+                }
+                lists.push(some)
+            }
+            assert same_end(lists[0], [lists[1].clone(), lists[2].clone(), lists[3].clone(), lists[4].clone()], lists[5])
+            let _ = m(pool, c"drain")
+        }
+    }
+}

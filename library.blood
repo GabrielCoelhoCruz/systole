@@ -11,10 +11,24 @@ fn change(me: Obj, how: std.ffi.CStr, path: Obj, body: Obj, what: Obj) needs { R
     }
     keep_n(me, c"changesMade", my_n(me, c"changesMade") + 1)
     keep_n(me, c"changesOut", my_n(me, c"changesOut") + 1)
-    ask_spotify(me, k(how), path, body, join(k(c"did "), what))
+    let asked = join(k(c"did "), what)
+    if !my(me, c"underWay").ok() { let _ = keep(me, c"underWay", list()) }
+    let _ = mo(my(me, c"underWay"), c"addObject:", asked)
+    ask_spotify(me, k(how), path, body, asked)
+}
+/// Whether Spotify hasn't answered yet about a change to this playlist, of this kind or, without one, of any.
+fn under_way(me: Obj, id: Obj, kind: Obj) -> bool needs { Rt } {
+    let all = my(me, c"underWay")
+    for i in 0..count(all) {
+        let words = mo(item(all, i), c"componentsSeparatedByString:", k(c" "))
+        if same(item(words, 2), id) && (!kind.ok() || same(item(words, 1), kind)) { return true }
+    }
+    false
 }
 /// Ends a request that never left this Mac. True when it was a change, which has to be taken back on screen.
 fn never_sent(me: Obj, what: Obj) -> bool needs { Rt } {
+    // A first page can be waiting for the snapshot that this would have told.
+    if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"about ")) { learn_mark(me, mi(what, c"substringFromIndex:", 6), nil()) }
     if !Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"did ")) { return false }
     did(me, what, nil(), -1)
     true
@@ -24,6 +38,14 @@ fn never_sent(me: Obj, what: Obj) -> bool needs { Rt } {
 fn did(me: Obj, what: Obj, json: Obj, code: i64) needs { Rt } {
     let kind = item(mo(what, c"componentsSeparatedByString:", k(c" ")), 1)
     keep_n(me, c"changesOut", my_n(me, c"changesOut") - 1)
+    let waits = my(me, c"underWay")
+    // Two parts can have the same words, and each has an answer of its own.
+    for i in 0..count(waits) {
+        if same(item(waits, i), what) {
+            let _ = mi(waits, c"removeObjectAtIndex:", i)
+            break
+        }
+    }
     let good = code >= 200 && code < 300
     if !good {
         let about = item(mo(what, c"componentsSeparatedByString:", k(c" ")), 2)
@@ -35,7 +57,8 @@ fn did(me: Obj, what: Obj, json: Obj, code: i64) needs { Rt } {
             list_liked(me, about, mo(my(me, c"savedIds"), c"objectForKey:", first).ok())
             distrust(liked_list(me))
         }
-        if same(kind, k(c"add")) { distrust(kept_list(me, songs_path(about))) }
+        // One that was refused or never sent added nothing.
+        if same(kind, k(c"add")) && unanswered(code) { read_anew_soon(me, kept_list(me, songs_path(about))) }
         if page && !gb(my(me, c"keepPage"), c"isHidden") { show_kept(me, my_n(me, c"kept") == 0) }
         // Spotify may have made the change and only its answer was lost.
         if code >= 0 && (page || same(kind, k(c"like"))) { doubt(me, about) }
@@ -52,6 +75,7 @@ fn did(me: Obj, what: Obj, json: Obj, code: i64) needs { Rt } {
     }
     settle_doubts(me)
     if same(kind, k(c"add")) { list_grew(me, item(mo(what, c"componentsSeparatedByString:", k(c" ")), 2), item(mo(what, c"componentsSeparatedByString:", k(c" ")), 3)) }
+    if same(kind, k(c"take")) { read_anew_soon(me, kept_list(me, songs_path(item(mo(what, c"componentsSeparatedByString:", k(c" ")), 2)))) }
     if same(kind, k(c"made")) {
         let song = item(mo(what, c"componentsSeparatedByString:", k(c" ")), 2)
         if text_of(song) && gi(song, c"length") > 0 { add_to_list(me, at(json, c"id"), mo(song, c"componentsSeparatedByString:", k(c",")), at(json, c"name")) }
@@ -225,6 +249,11 @@ fn add_to_list(me: Obj, list_id: Obj, uris: Obj, title: Obj) needs { Rt } {
 fn take_from_list(me: Obj, songs: Obj) needs { Rt } {
     let uris = uris_of(songs)
     if my_n(me, c"section") != 7 || count(uris) == 0 { return }
+    // Spotify could take them out before it makes the move, which goes by place, and move another song.
+    if under_way(me, my(me, c"openList"), k(c"order")) {
+        say_briefly(me, k(c"Spotify is still moving a song. Try again in a moment."))
+        return
+    }
     let from: i64 = 0
     while from < count(uris) {
         let some = list()
@@ -406,11 +435,17 @@ fn keep_going(me: Obj) -> bool needs { Rt } {
     let queue = my(me, c"queue")
     let first = count(queue)
     let fresh = list()
+    let there = ids_of(queue)
     for name in [c"more", c"loved", c"faded", c"tops"] {
         let rows = mo(my(me, c"home"), c"objectForKey:", k(name))
-        for i in 0..count(rows) {
+        let i: i64 = 0
+        while count(fresh) < 30 && i < count(rows) {
             let song = item(rows, i)
-            if place(queue, at(song, c"id")) < 0 && place(fresh, at(song, c"id")) < 0 && !heard_lately(me, song) && count(fresh) < 30 { let _ = mo(fresh, c"addObject:", song) }
+            if at(song, c"id").ok() && !has(there, song) && !heard_lately(me, song) {
+                let _ = mo(fresh, c"addObject:", song)
+                let _ = mo(there, c"addObject:", at(song, c"id"))
+            }
+            i += 1
         }
     }
     if count(fresh) == 0 { return false }

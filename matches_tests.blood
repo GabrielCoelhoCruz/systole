@@ -1,0 +1,200 @@
+/// The search over this Mac's songs finds what `CONTAINS[cd]` finds, also when the songs change between two letters, and lets go of its text.
+namespace systole
+
+/// What the search found before it kept folded text.
+fn as_before(me: Obj, words: Obj) -> bool needs { Rt } { same(local_matches(me, words), copy_list(by_rule(my(me, c"local"), words))) }
+/// An app with these songs on this Mac.
+fn finder_app(songs: Obj) -> Obj needs { Rt } {
+    let me = page_app()
+    let _ = keep(me, c"local", songs)
+    keep_n(me, c"scanTurn", 1)
+    let _ = keep(me, c"tableSmall", m(new(c"NSTableView"), c"autorelease"))
+    me
+}
+fn named_songs(titles: Vec<std.ffi.CStr>) -> Obj needs { Rt } {
+    let out = list()
+    for title in titles { let _ = mo(out, c"addObject:", tuned(k(title), k(c"Vela"))) }
+    out
+}
+/// A scan hands over the songs it has.
+fn rescan(me: Obj, songs: Obj) needs { Rt } {
+    let news = dict()
+    put(news, c"turn", my(me, c"scanTurn"))
+    put(news, c"songs", songs)
+    on_scanned(me, Rt.sel(c"scanned:"), news)
+}
+
+test "search on this Mac finds what it always found, while typing and deleting any letters" {
+    provide { Rt } {
+        let from = letters()
+        for kinds in [6i64, 24, count(from)] {
+            let me = finder_app(any_songs(from, kinds, 40))
+            for _ in 0..60 {
+                let words = any_text(from, kinds, 4)
+                // A letter can be two in UTF-16, so this also cuts one in half.
+                let n = gi(words, c"length")
+                for i in 0..n + 1 { assert as_before(me, mi(words, c"substringToIndex:", i)) }
+                for i in 0..n + 1 { assert as_before(me, mi(words, c"substringToIndex:", n - i)) }
+            }
+        }
+    }
+}
+
+test "accents, capitals, digits and odd letters are found as before" {
+    provide { Rt } {
+        let me = finder_app(named_songs([c"Blue Caf\u{e9}", c"BLUE CAFE\u{301}", c"99\u{a0}Red Balloons", c"80\u{2019}s", c"80's", c"Stra\u{df}e", c"\u{fb01}re", c"\u{416}ar", c"\u{65e5}\u{672c}", c"\u{1f3a7} Mix", c""]))
+        for pair in [(c"blue", 2i64), (c"CAFE", 2), (c"caf\u{e9}", 2), (c"99 red", 1), (c"80's", 2), (c"vela", 11), (c"\u{436}", 1), (c"\u{65e5}", 1), (c"\u{1f3a7}", 1), (c"zzz", 0)] {
+            assert as_before(me, k(pair.0))
+            assert count(local_matches(me, k(pair.0))) == pair.1
+        }
+        for words in [c"", c" ", c"\n", c"strasse", c"\u{df}", c"fi", c"\u{fb01}", c"%@", c"*", c"\\", c"\"", c"'", c"\u{301}", c"\u{ad}"] { assert as_before(me, k(words)) }
+    }
+}
+
+test "a search before the first scan finds nothing" {
+    provide { Rt } {
+        let me = page_app()
+        for words in [c"", c"b", c"9"] { assert count(local_matches(me, k(words))) == 0 }
+        let _ = keep(me, c"local", named_songs([c"Blue"]))
+        assert count(local_matches(me, k(c"b"))) == 1
+    }
+}
+
+test "the next letter sees songs a scan added, took out, renamed or moved" {
+    provide { Rt } {
+        let me = finder_app(named_songs([c"Blue", c"Black", c"Red"]))
+        look_for(me, c"b")
+        assert count(my(me, c"rowsLarge")) == 2
+        rescan(me, named_songs([c"Blue", c"Black", c"Red", c"Blunt"]))
+        look_for(me, c"bl")
+        assert count(my(me, c"rowsLarge")) == 3
+        rescan(me, named_songs([c"Black", c"Red"]))
+        look_for(me, c"blu")
+        assert count(my(me, c"rowsLarge")) == 0
+        // As many songs as before, one with another name.
+        rescan(me, named_songs([c"Black", c"Blue"]))
+        look_for(me, c"blue")
+        assert count(my(me, c"rowsLarge")) == 1
+        rescan(me, named_songs([c"Blue", c"Black"]))
+        look_for(me, c"bl")
+        assert same(at(item(my(me, c"rowsLarge"), 0), c"title"), k(c"Blue"))
+        rescan(me, list())
+        look_for(me, c"b")
+        assert count(my(me, c"rowsLarge")) == 0
+        // A list that changed with no word of it is noticed as well.
+        let _ = mo(my(me, c"local"), c"addObject:", tuned(k(c"Bolt"), nil()))
+        assert count(local_matches(me, k(c"bo"))) == 1
+        let _ = keep(me, c"local", named_songs([c"Boat", c"Bond"]))
+        assert count(local_matches(me, k(c"bo"))) == 2
+    }
+}
+
+test "after a scan that changed nothing the songs found are the ones in the list" {
+    provide { Rt } {
+        let me = finder_app(named_songs([c"Blue", c"Red"]))
+        assert count(local_matches(me, k(c"blue"))) == 1
+        rescan(me, named_songs([c"Blue", c"Red"]))
+        assert item(local_matches(me, k(c"blue")), 0).raw == item(my(me, c"local"), 0).raw
+    }
+}
+
+test "both searches and the filter above a list keep out of each other's way" {
+    provide { Rt } {
+        let me = finder_app(named_songs([c"Blue", c"Black", c"Red"]))
+        let sift = keep(me, c"filter", m(new(c"NSSearchField"), c"autorelease"))
+        let _ = keep(me, c"rowsAll", named_songs([c"Moon", c"Blur"]))
+        write(sift, k(c"b"))
+        tidy(me)
+        let filtered = my(me, c"folded")
+        typed(me, k(c"bl"), true)
+        let text = my(my(me, c"finder"), c"folded")
+        assert count(text) == 3
+        assert my(me, c"folded").raw == filtered.raw
+        write(sift, k(c""))
+        tidy(me)
+        assert !my(me, c"folded").ok()
+        // The same text serves the next letter, in either search.
+        look_for(me, c"red")
+        assert my(my(me, c"finder"), c"folded").raw == text.raw
+        assert count(my(me, c"rowsLarge")) == 1 && count(my(me, c"rowsSmall")) == 2
+    }
+}
+
+test "the search lets go of its text when it closes and when the songs change" {
+    provide { Rt } {
+        let me = finder_app(named_songs([c"Blue", c"Black", c"Red"]))
+        look_for(me, c"b")
+        tick_finder(me)
+        // Results on screen, so more letters can come.
+        assert my(me, c"finder").ok()
+        rescan(me, named_songs([c"Blue"]))
+        assert !my(me, c"finder").ok()
+        look_for(me, c"bl")
+        assert my(me, c"finder").ok()
+        look_for(me, c"")
+        tick_finder(me)
+        assert !my(me, c"finder").ok()
+        // Left for another page, with the words still in the field.
+        look_for(me, c"b")
+        show_section(me, 2)
+        tick_finder(me)
+        assert !my(me, c"finder").ok()
+        // The mini player isn't open.
+        typed(me, k(c"b"), true)
+        tick_finder(me)
+        assert !my(me, c"finder").ok()
+        look_for(me, c"blue")
+        assert count(my(me, c"rowsLarge")) == 1
+    }
+}
+
+/// Something that says it is shown, as an open popover does. A real one opens only from a window.
+fn open_popover() -> Obj needs { Rt } {
+    let kind = cls(c"SystoleOpenPopover")
+    if !kind.ok() {
+        kind = Rt.pair(cls(c"NSObject"), c"SystoleOpenPopover", 0)
+        // This one answers yes to anything.
+        let _ = Rt.method_flip(kind, Rt.sel(c"isShown"), Rt.flip_cb(), c"B@:")
+        Rt.register(kind)
+    }
+    m(m(kind, c"new"), c"autorelease")
+}
+
+test "the app's own tick lets go of the search's text once the search is closed" {
+    provide { Rt } {
+        let me = finder_app(named_songs([c"Blue", c"Red"]))
+        look_for(me, c"b")
+        on_tick(me, Rt.sel(c"tick:"), nil())
+        assert my(me, c"finder").ok()
+        look_for(me, c"")
+        assert my(me, c"finder").ok()
+        on_tick(me, Rt.sel(c"tick:"), nil())
+        assert !my(me, c"finder").ok()
+    }
+}
+
+test "the mini player keeps the search's text while it is open with words in its field" {
+    provide { Rt } {
+        let me = finder_app(named_songs([c"Blue", c"Red"]))
+        let field = keep(me, c"searchSmall", m(new(c"NSTextFieldCell"), c"autorelease"))
+        let _ = keep(me, c"popover", open_popover())
+        write(field, k(c"b"))
+        typed(me, k(c"b"), true)
+        let text = my(my(me, c"finder"), c"folded")
+        tick_finder(me)
+        assert my(my(me, c"finder"), c"folded").raw == text.raw
+        // Open, but its field was cleared.
+        write(field, k(c""))
+        typed(me, k(c""), true)
+        tick_finder(me)
+        assert !my(me, c"finder").ok()
+        // Closed, with the words still in the field.
+        write(field, k(c"b"))
+        typed(me, k(c"b"), true)
+        tick_finder(me)
+        assert my(me, c"finder").ok()
+        let _ = keep(me, c"popover", m(new(c"NSPopover"), c"autorelease"))
+        tick_finder(me)
+        assert !my(me, c"finder").ok()
+    }
+}

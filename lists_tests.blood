@@ -501,3 +501,571 @@ test "an episode that can't be shown doesn't shift a podcast's pages" {
         assert my_n(one, c"from") == 50
     }
 }
+
+/// Any song this app has at hand, by its id, looked for in each list from the start.
+fn known_song(me: Obj, uri: Obj) -> Obj needs { Rt } {
+    for name in [c"rowsLarge", c"rowsAll", c"queue", c"rowsSmall"] {
+        let where = place(my(me, name), uri)
+        if where >= 0 { return started_from(item(my(me, name), where), nil()) }
+    }
+    nil()
+}
+/// `list_grew` as it first was, with each song looked up by itself. Kept to compare with; only when the playlist is read again is new.
+fn grew_one_by_one(me: Obj, id: Obj, uris: Obj) needs { Rt } {
+    let one = kept_list(me, songs_path(id))
+    if !one.ok() { return }
+    let whole = my_n(one, c"reached") >= my_n(one, c"total") && !my(one, c"coming").ok()
+    read_anew_soon(me, one)
+    let all = mo(uris, c"componentsSeparatedByString:", k(c","))
+    let rows = copy_list(my(one, c"rows"))
+    for i in 0..count(all) {
+        let fresh = known_song(me, item(all, i))
+        if !whole || !fresh.ok() || count(rows) >= LONGEST { return }
+        put(fresh, c"spot", num(my_n(one, c"total") + i))
+        let _ = mo(fresh, c"removeObjectForKey:", k(c"added"))
+        let _ = mo(rows, c"addObject:", fresh)
+    }
+    let _ = keep(one, c"rows", rows)
+    if is_open(me, one) { show_list(me, rows) }
+}
+/// An app whose playlist "a" has the first `read` of `total` songs, open or not, with 500 to 599 in the queue.
+fn growing_app(read: i64, total: i64, open: bool) -> Obj needs { Rt } {
+    let me = list_app()
+    let one = take_list(me, songs_path(k(c"a")), 7)
+    let _ = mo(my(one, c"rows"), c"addObjectsFromArray:", rows_for(from_to(0, read)))
+    keep_n(one, c"reached", read)
+    keep_n(one, c"total", total)
+    keep_n(me, c"section", if open { 7 } else { 10 })
+    let _ = keep(me, c"openList", k(c"a"))
+    if open { for name in [c"rowsAll", c"rowsLarge"] { let _ = keep(me, name, copy_list(my(one, c"rows"))) } }
+    let queue = keep(me, c"queue", rows_for(from_to(500, 600)))
+    for i in 0..count(queue) { put(item(queue, i), c"added", k(c"long ago")) }
+    me
+}
+fn grown(me: Obj) -> Obj needs { Rt } { kept_list(me, songs_path(k(c"a"))) }
+fn uris_for(picks: Vec<i64>) -> Obj needs { Rt } {
+    let out = list()
+    for n in picks { let _ = mo(out, c"addObject:", song_uri(n)) }
+    mo(out, c"componentsJoinedByString:", k(c","))
+}
+/// All that adding songs to a playlist can change, to compare.
+fn after_growing(me: Obj) -> Obj needs { Rt } {
+    let one = grown(me)
+    let out = list()
+    for name in [c"total", c"reached", c"unsure", c"from"] { let _ = mo(out, c"addObject:", num(my_n(one, name))) }
+    for name in [c"what", c"held", c"coming", c"askAt"] { let _ = mo(out, c"addObject:", flag(my(one, name).ok())) }
+    for part in [my(one, c"rows"), my(me, c"rowsAll"), my(me, c"rowsLarge"), my(me, c"queue"), my(me, c"later")] { let _ = mo(out, c"addObject:", copy_list(part)) }
+    out
+}
+fn same_growth(read: i64, total: i64, open: bool, picks: Vec<i64>) -> bool needs { Rt } {
+    let old = growing_app(read, total, open)
+    let new = growing_app(read, total, open)
+    grew_one_by_one(old, k(c"a"), uris_for(picks))
+    list_grew(new, k(c"a"), uris_for(picks))
+    same(after_growing(old), after_growing(new))
+}
+
+test "songs added to a playlist come last, in order, without their old date and source" {
+    provide { Rt } {
+        for open in [true, false] {
+            let me = growing_app(5, 5, open)
+            list_grew(me, k(c"a"), uris_for([502, 500, 501]))
+            let rows = my(grown(me), c"rows")
+            assert numbers(rows) == [0, 1, 2, 3, 4, 502, 500, 501]
+            for i in 5..8i64 {
+                assert spot_of(item(rows, i)) == i
+                assert !at(item(rows, i), c"added").ok()
+                assert !at(item(rows, i), c"from").ok()
+            }
+            assert my_n(grown(me), c"unsure") == 1
+            assert my(grown(me), c"askAt").ok() == open
+            assert on_screen(me) == if open { numbers(rows) } else { [] }
+            // The songs in the queue stay as they were.
+            let source = item(my(me, c"queue"), 0)
+            assert at(source, c"added").ok() && at(source, c"from").ok() && spot_of(source) == 0
+        }
+    }
+}
+
+test "a song added twice has a place of its own each time" {
+    provide { Rt } {
+        let me = growing_app(5, 5, true)
+        // 3 is in the playlist already.
+        list_grew(me, k(c"a"), uris_for([500, 3, 500, 3]))
+        let rows = my(grown(me), c"rows")
+        assert numbers(rows) == [0, 1, 2, 3, 4, 500, 3, 500, 3]
+        for i in 0..count(rows) {
+            assert spot_of(item(rows, i)) == i
+            for j in 0..i { assert item(rows, i).raw != item(rows, j).raw }
+        }
+    }
+}
+
+test "a playlist grows to the longest a list gets, and not past it" {
+    provide { Rt } {
+        for start in [LONGEST - 3, LONGEST - 2, LONGEST - 1, LONGEST] {
+            let me = growing_app(start, start, true)
+            list_grew(me, k(c"a"), uris_for([500, 501]))
+            // All of them or none.
+            assert count(my(grown(me), c"rows")) == if start + 2 <= LONGEST { start + 2 } else { start }
+            assert count(my(me, c"rowsAll")) == count(my(grown(me), c"rows"))
+            assert my_n(grown(me), c"unsure") == 1
+            assert same_growth(start, start, true, [500, 501])
+        }
+    }
+}
+
+test "a playlist that isn't loaded, or a song this app doesn't have, adds nothing but is checked again" {
+    provide { Rt } {
+        let half = growing_app(50, 80, true)
+        list_grew(half, k(c"a"), uris_for([500]))
+        let loading = growing_app(50, 50, true)
+        let _ = keep(grown(loading), c"coming", list())
+        list_grew(loading, k(c"a"), uris_for([500]))
+        let strange = growing_app(50, 50, true)
+        list_grew(strange, k(c"a"), uris_for([500, 900, 501]))
+        for me in [half, loading, strange] {
+            assert numbers(my(grown(me), c"rows")) == from_to(0, 50)
+            assert on_screen(me) == from_to(0, 50)
+            assert my_n(grown(me), c"unsure") == 1
+        }
+        // One that was never opened stays unknown.
+        list_grew(half, k(c"b"), uris_for([500]))
+        assert count(my(half, c"lists")) == 1
+    }
+}
+
+test "any songs added to a playlist leave what one at a time did" {
+    provide { Rt } {
+        let seed: i64 = 99
+        for round in 0..150i64 {
+            let pool = new(c"NSAutoreleasePool")
+            let picks: Vec<i64> = []
+            seed = next_random(seed)
+            for _ in 0..1 + seed / 256 % 100 {
+                seed = next_random(seed)
+                // Some rounds also have songs that no list has.
+                let n = seed / 256 % (if round % 5 == 0 { 103 } else { 100 })
+                picks.push(if n < 20 { n } else { if n >= 100 { 800 + n } else { 480 + n } })
+            }
+            assert same_growth(30, 30 + (if round % 7 == 0 { 10 } else { 0 }), round % 2 == 0, picks)
+            let _ = m(pool, c"drain")
+        }
+        // Which copy counts when two lists have the song under other names.
+        let old = growing_app(5, 5, true)
+        let new = growing_app(5, 5, true)
+        for me in [old, new] {
+            put(item(my(me, c"queue"), 0), c"title", k(c"from the queue"))
+            let small = keep(me, c"rowsSmall", rows_for([500, 700]))
+            put(item(small, 0), c"title", k(c"from the small list"))
+        }
+        grew_one_by_one(old, k(c"a"), uris_for([500, 700]))
+        list_grew(new, k(c"a"), uris_for([500, 700]))
+        assert same(after_growing(old), after_growing(new))
+        assert same(at(item(my(grown(new), c"rows"), 5), c"title"), k(c"from the queue"))
+        assert count(my(grown(new), c"rows")) == 7
+    }
+}
+
+/// An app with the open playlist "a" of your own, read to its end, and songs 5000 to 5100 in the queue.
+fn own_list(ids: Vec<i64>) -> Obj needs { Rt } {
+    let me = list_app()
+    let row = json_of(c"id", k(c"list:a"))
+    put(row, c"ownerId", k(c"you"))
+    let _ = mo(keep(me, c"rowsLists", list()), c"addObject:", row)
+    let _ = keep(me, c"meId", k(c"you"))
+    open_at(me, 7, c"a")
+    let _ = serve(me, ids, c"one")
+    let _ = keep(me, c"queue", rows_for(from_to(5000, 5101)))
+    me
+}
+/// What Spotify was asked since the last time, in order.
+fn asked_now(me: Obj) -> Obj needs { Rt } {
+    let out = my(me, c"later")
+    let _ = keep(me, c"later", list())
+    out
+}
+fn add_songs(me: Obj, picks: Vec<i64>) -> Obj needs { Rt } {
+    let _ = asked_now(me)
+    add_to_list(me, k(c"a"), mo(uris_for(picks), c"componentsSeparatedByString:", k(c",")), k(c"A"))
+    asked_now(me)
+}
+fn take_row(me: Obj, row: i64) -> Obj needs { Rt } {
+    let _ = asked_now(me)
+    take_from_list(me, mo(cls(c"NSArray"), c"arrayWithObject:", item(my(me, c"rowsAll"), row)))
+    asked_now(me)
+}
+fn say_yes(me: Obj, asked: Obj, i: i64) needs { Rt } { did(me, at(item(asked, i), c"what"), nil(), 200) }
+/// Drags a row to the top. Gives the place that Spotify is asked to move, or -1 when it is asked nothing.
+fn drag_up(me: Obj, row: i64) -> i64 needs { Rt } {
+    drop_up(me, pick_up(me, row))
+}
+/// What the pasteboard has once this row is picked up.
+fn pick_up(me: Obj, row: i64) -> Obj needs { Rt } { mo(cls(c"NSArray"), c"arrayWithObject:", drag_note(me, row)) }
+/// Lets go of it at the top.
+fn drop_up(me: Obj, picked: Obj) -> i64 needs { Rt } {
+    let _ = asked_now(me)
+    let _ = drop_songs(me, picked, 0)
+    let asked = asked_now(me)
+    if count(asked) == 0 { -1 } else { number(at(at(item(asked, 0), c"body"), c"range_start")).to_i64() }
+}
+/// Half a second passes, and Spotify answers with these songs.
+fn read_anew(me: Obj, ids: Vec<i64>) -> i64 needs { Rt } {
+    let _ = asked_now(me)
+    tick_lists(me)
+    serve(me, ids, c"two")
+}
+
+test "songs added in parts can't be moved until the playlist is read again, whichever answer comes first" {
+    provide { Rt } {
+        for order in [[0i64, 1i64], [1i64, 0i64]] {
+            let me = own_list(up_to(1500))
+            let asked = add_songs(me, from_to(5000, 5101))
+            assert count(asked) == 2
+            assert drag_up(me, 1499) == -1
+            say_yes(me, asked, order[0])
+            assert drag_up(me, count(my(me, c"rowsAll")) - 1) == -1
+            say_yes(me, asked, order[1])
+            assert count(my(me, c"rowsAll")) == 1601
+            assert drag_up(me, 1600) == -1
+            // Spotify has them in the order they were asked for.
+            let now = up_to(1500)
+            for n in 5000..5101i64 { now.push(n) }
+            assert read_anew(me, now) > 0
+            assert on_screen(me) == now
+            assert drag_up(me, 1600) == 1600
+            assert on_screen(me)[0] == 5100
+        }
+    }
+}
+
+test "nothing moves while a song is being taken out, nor before the playlist is read again" {
+    provide { Rt } {
+        for taken_first in [true, false] {
+            let me = own_list(up_to(10))
+            let taken = take_row(me, 0)
+            assert drag_up(me, 8) == -1
+            let added = add_songs(me, [5000])
+            say_yes(me, if taken_first { taken } else { added }, 0)
+            assert drag_up(me, 8) == -1
+            // Nor is it read while Spotify could still answer from before.
+            assert read_anew(me, up_to(10)) == 0
+            say_yes(me, if taken_first { added } else { taken }, 0)
+            assert drag_up(me, 9) == -1
+            let now = from_to(1, 10)
+            now.push(5000)
+            assert read_anew(me, now) > 0
+            assert on_screen(me) == now
+            assert drag_up(me, 9) == 9
+        }
+    }
+}
+
+test "a playlist that songs were only taken out of is read again too" {
+    provide { Rt } {
+        let me = own_list(up_to(120))
+        say_yes(me, take_row(me, 3), 0)
+        assert drag_up(me, 5) == -1
+        let now = up_to(120)
+        let _ = now.try_remove(3)
+        assert read_anew(me, now) == 3
+        assert on_screen(me) == now
+        assert drag_up(me, 5) == 5
+    }
+}
+
+test "songs added past the longest a list gets, or that this app doesn't know, make it read the playlist again" {
+    provide { Rt } {
+        let long = own_list(up_to(1950))
+        let asked = add_songs(long, from_to(5000, 5101))
+        for i in 0..2i64 { say_yes(long, asked, i) }
+        let now = up_to(1950)
+        for n in 5000..5101i64 { now.push(n) }
+        assert read_anew(long, now) > 0
+        assert on_screen(long) == now.slice(0, 2000)
+        // It isn't whole, so its songs stay where they are.
+        assert drag_up(long, 1999) == -1
+
+        // The cap alone, without a second part that could still ask.
+        let full = own_list(up_to(1950))
+        say_yes(full, add_songs(full, from_to(5000, 5060)), 0)
+        assert read_anew(full, now.slice(0, 2010)) > 0
+        assert count(my(full, c"rowsAll")) == 2000
+
+        let strange = own_list(up_to(10))
+        say_yes(strange, add_songs(strange, [900]), 0)
+        assert drag_up(strange, 9) == -1
+        let with_it = up_to(10)
+        with_it.push(900)
+        assert read_anew(strange, with_it) > 0
+        assert on_screen(strange) == with_it
+    }
+}
+
+test "when Spotify's answer about an added song is lost, the playlist is read again before anything moves" {
+    provide { Rt } {
+        for code in [0i64, 500] {
+            let me = own_list(up_to(10))
+            did(me, at(item(add_songs(me, [5000]), 0), c"what"), nil(), code)
+            assert drag_up(me, 9) == -1
+            // It was added all the same.
+            let now = up_to(10)
+            now.push(5000)
+            assert read_anew(me, now) > 0
+            assert on_screen(me) == now
+            assert drag_up(me, 10) == 10
+        }
+    }
+}
+
+test "one move after another needs no reading in between, only Spotify's answer" {
+    provide { Rt } {
+        let me = own_list(up_to(10))
+        let _ = asked_now(me)
+        move_songs(me, [9], 0)
+        let asked = asked_now(me)
+        assert count(asked) == 1
+        assert drag_up(me, 9) == -1
+        say_yes(me, asked, 0)
+        assert drag_up(me, 9) == 9
+        assert on_screen(me) == [8, 9, 0, 1, 2, 3, 4, 5, 6, 7]
+    }
+}
+
+test "a playlist changed while another page is open is read before anything moves" {
+    provide { Rt } {
+        let me = own_list(up_to(10))
+        let asked = add_songs(me, [5000])
+        keep_n(me, c"section", 10)
+        say_yes(me, asked, 0)
+        open_at(me, 7, c"a")
+        assert drag_up(me, 9) == -1
+        let now = up_to(10)
+        now.push(5000)
+        let _ = keep(grown(me), c"askAt", num(0))
+        assert read_anew(me, now) > 0
+        assert drag_up(me, 10) == 10
+    }
+}
+
+test "no song is taken out while a move is on its way" {
+    provide { Rt } {
+        for code in [200i64, 500] {
+            let me = own_list(up_to(10))
+            let _ = asked_now(me)
+            move_songs(me, [9], 0)
+            let asked = asked_now(me)
+            // Spotify could take the song out first, and then move another one than was dragged.
+            assert count(take_row(me, 3)) == 0
+            assert on_screen(me) == [9, 0, 1, 2, 3, 4, 5, 6, 7, 8]
+            // On another page, as there is no window here to draw the playlist in again after a refusal.
+            keep_n(me, c"section", 10)
+            did(me, at(item(asked, 0), c"what"), nil(), code)
+            open_at(me, 7, c"a")
+            let _ = serve(me, up_to(10), c"two")
+            assert count(take_row(me, 3)) == 1
+        }
+    }
+}
+
+test "a song picked up while the playlist is read again isn't swapped for the one that takes its row" {
+    provide { Rt } {
+        let me = own_list(up_to(10))
+        let asked = add_songs(me, from_to(5000, 5101))
+        say_yes(me, asked, 1)
+        say_yes(me, asked, 0)
+        let picked = pick_up(me, 110)
+        assert on_screen(me)[110] == 5099
+        let now = up_to(10)
+        for n in 5000..5101i64 { now.push(n) }
+        assert read_anew(me, now) > 0
+        assert on_screen(me)[110] == 5100
+        assert drop_up(me, picked) == -1
+        assert on_screen(me) == now
+        // Picked up again, it moves.
+        assert drag_up(me, 109) == 109
+        assert on_screen(me)[0] == 5099
+    }
+}
+
+test "a song picked up before a removal is refused isn't swapped for another" {
+    provide { Rt } {
+        let me = own_list(up_to(10))
+        let taken = take_row(me, 0)
+        let picked = pick_up(me, 8)
+        assert on_screen(me)[8] == 9
+        // On another page, as there is no window here to draw the playlist in again after a refusal.
+        keep_n(me, c"section", 10)
+        did(me, at(item(taken, 0), c"what"), nil(), 500)
+        open_at(me, 7, c"a")
+        assert serve(me, up_to(10), c"two") > 0
+        assert on_screen(me)[8] == 8
+        assert drop_up(me, picked) == -1
+    }
+}
+
+test "a drag ends without a move when its playlist, its reading, its song or one of its rows is another by then" {
+    provide { Rt } {
+        let me = own_list(up_to(10))
+        let picked = pick_up(me, 4)
+        // The same songs, read again.
+        open_at(me, 7, c"a")
+        let _ = serve(me, up_to(10), c"two")
+        assert drop_up(me, picked) == -1
+        // Another playlist of yours with the same songs in it.
+        let other = json_of(c"id", k(c"list:b"))
+        put(other, c"ownerId", k(c"you"))
+        let _ = mo(my(me, c"rowsLists"), c"addObject:", other)
+        picked = pick_up(me, 4)
+        open_at(me, 7, c"b")
+        let _ = serve(me, up_to(10), c"one")
+        assert drop_up(me, picked) == -1
+        // Another song in the row, and nothing else that tells.
+        picked = pick_up(me, 4)
+        put(item(my(me, c"rowsAll"), 4), c"id", song_uri(77))
+        assert drop_up(me, picked) == -1
+        // One good row doesn't make up for one that isn't.
+        let two = copy_list(pick_up(me, 3))
+        let _ = mo(two, c"addObjectsFromArray:", picked)
+        assert drop_up(me, two) == -1
+        assert drop_up(me, list()) == -1
+        // A filter had another copy of the same song in this row, and is empty at the drop.
+        put(item(my(me, c"rowsAll"), 7), c"id", song_uri(0))
+        let all = my(me, c"rowsLarge")
+        let _ = keep(me, c"rowsLarge", some_of(all, 7, 1))
+        picked = pick_up(me, 0)
+        let _ = keep(me, c"rowsLarge", all)
+        let _ = asked_now(me)
+        assert !drop_songs(me, picked, 5)
+        assert count(asked_now(me)) == 0
+        assert drop_songs(me, pick_up(me, 0), 5)
+    }
+}
+
+test "changes elsewhere don't hold up a playlist, only its own do" {
+    provide { Rt } {
+        let me = own_list(up_to(10))
+        let _ = asked_now(me)
+        like_all(me, keep(me, c"rowsSmall", rows_for([700, 701])))
+        add_to_list(me, k(c"b"), mo(uris_for([5000]), c"componentsSeparatedByString:", k(c",")), k(c"B"))
+        let elsewhere = asked_now(me)
+        assert count(elsewhere) == 2
+        assert drag_up(me, 9) == 9
+        // Its own move holds up another, and a removal.
+        assert drag_up(me, 9) == -1
+        assert count(take_row(me, 2)) == 0
+        for i in 0..2i64 { say_yes(me, elsewhere, i) }
+        assert drag_up(me, 9) == -1
+        did(me, k(c"did order a"), nil(), 200)
+        assert drag_up(me, 9) == 9
+        // A move in one playlist, a removal in another.
+        open_at(me, 7, c"b")
+        let _ = keep(me, c"rowsAll", rows_for(from_to(0, 5)))
+        assert count(take_row(me, 1)) == 1
+    }
+}
+
+test "a page that waits for the playlist's snapshot is let go when that question can't be sent" {
+    provide { Rt } {
+        for signed_in in [true, false] {
+            let me = own_list(up_to(10))
+            say_yes(me, take_row(me, 0), 0)
+            let _ = asked_now(me)
+            tick_lists(me)
+            let asked = asked_now(me)
+            assert count(asked) == 2
+            list_page(me, at(item(asked, 1), c"what"), answer(from_to(1, 10), 0), 200)
+            assert my(grown(me), c"held").ok()
+            assert drag_up(me, 8) == -1
+            // Spotify said to ask later, and by then there is no token, or no sign-in at all.
+            let again = dict()
+            for name in [c"path", c"what"] { put(again, name, at(item(asked, 0), name)) }
+            put(again, c"at", num(0))
+            let _ = mo(keep(me, c"again", list()), c"addObject:", again)
+            if !signed_in { let _ = keep(me, c"refresh", nil()) }
+            tick_again(me)
+            if signed_in { token_arrived(me, dict(), false) }
+            // What is asked from here on waits for the next token, as there is no network here.
+            keep_n(me, c"tokenAsked", 1)
+            assert !my(grown(me), c"held").ok()
+            assert on_screen(me) == from_to(1, 10)
+            if signed_in { assert drag_up(me, 8) == 8 }
+        }
+    }
+}
+
+test "a playlist is read once when one part of a removal is refused before the other is answered" {
+    provide { Rt } {
+        let me = own_list(up_to(150))
+        let _ = asked_now(me)
+        take_from_list(me, some_of(my(me, c"rowsAll"), 0, 101))
+        let taken = asked_now(me)
+        assert count(taken) == 2
+        keep_n(me, c"section", 10)
+        did(me, at(item(taken, 0), c"what"), nil(), 500)
+        let now = up_to(150)
+        let _ = now.try_remove(100)
+        open_at(me, 7, c"a")
+        assert serve(me, now, c"two") == 0
+        say_yes(me, taken, 1)
+        assert read_anew(me, now) == 3
+        assert on_screen(me) == now
+        assert drag_up(me, 148) == 148
+    }
+}
+
+test "a row of the large list carries what the drop compares, and one of Up next only its number" {
+    provide { Rt } {
+        let me = own_list(up_to(10))
+        let large = keep(me, c"tableLarge", m(new(c"NSTableView"), c"autorelease"))
+        let next = keep(me, c"tableNext", m(new(c"NSTableView"), c"autorelease"))
+        let _ = keep(me, c"rowsNext", rows_for([1, 2]))
+        let writer = Rt.sel(c"tableView:pasteboardWriterForRow:")
+        let picked = on_writer(me, writer, large, 4)
+        assert same(picked, drag_note(me, 4))
+        assert dragged(pick_up(me, 4)) == [4]
+        assert same(on_writer(me, writer, next, 1), k(c"1"))
+        assert !on_writer(me, writer, large, 10).ok()
+    }
+}
+
+test "an add that Spotify refuses changes nothing, so nothing is read and songs can still be moved" {
+    provide { Rt } {
+        // 429 asks for a pause, which a reading would break.
+        for code in [429i64, 400, 403, 404] {
+            let me = own_list(up_to(120))
+            did(me, at(item(add_songs(me, [5000]), 0), c"what"), nil(), code)
+            assert read_anew(me, up_to(120)) == 0
+            assert on_screen(me) == up_to(120)
+            assert drag_up(me, 119) == 119
+        }
+    }
+}
+
+test "an add that was never sent, as the sign-in wasn't renewed, leaves the playlist as it was" {
+    provide { Rt } {
+        let me = own_list(up_to(120))
+        let _ = asked_now(me)
+        add_to_list(me, k(c"a"), mo(uris_for([5000]), c"componentsSeparatedByString:", k(c",")), k(c"A"))
+        assert count(my(me, c"later")) == 1
+        token_arrived(me, dict(), false)
+        // What is asked from here on waits for the next token, as there is no network here.
+        keep_n(me, c"tokenAsked", 1)
+        assert my_n(me, c"changesOut") == 0
+        assert read_anew(me, up_to(120)) == 0
+        assert drag_up(me, 119) == 119
+    }
+}
+
+test "a page that is no playlist doesn't wait for a move in the playlist that was open before" {
+    provide { Rt } {
+        // Your podcasts and what you play most have no id of their own, so the last one stays.
+        for section in [12i64, 14] {
+            let me = own_list(up_to(10))
+            assert drag_up(me, 9) == 9
+            open_at(me, section, c"a")
+            assert my(kept_list(me, list_path(me)), c"what").ok()
+            assert count(my(me, c"later")) > 0
+        }
+    }
+}

@@ -93,12 +93,15 @@ priv fn show_found(me: Obj, small: bool) needs { Rt } {
     reload(me)
 }
 
-/// Songs on this Mac whose title or artist has the text.
+/// Songs on this Mac whose title or artist has the text. The folded text has an object of its own, as `tidy` lets go of the one for the list on screen.
 fn local_matches(me: Obj, text: Obj) -> Obj needs { Rt } {
-    let words = mo(mo(cls(c"NSArray"), c"arrayWithObject:", text), c"arrayByAddingObject:", text)
-    let rule = moo(cls(c"NSPredicate"), c"predicateWithFormat:argumentArray:", k(c"title CONTAINS[cd] %@ OR artist CONTAINS[cd] %@"), words)
-    copy_list(mo(my(me, c"local"), c"filteredArrayUsingPredicate:", rule))
+    if !my(me, c"finder").ok() { let _ = keep(me, c"finder", m(new(c"NSObject"), c"autorelease")) }
+    with_words(my(me, c"finder"), my(me, c"local"), text)
 }
+/// Whether another letter can come: the results are on screen, or the mini player is open with words in its field.
+fn is_finding(me: Obj) -> bool needs { Rt } { my_n(me, c"section") == 4 || gb(my(me, c"popover"), c"isShown") && gi(m(my(me, c"searchSmall"), c"stringValue"), c"length") > 0 }
+/// Lets go of the search's folded text once no search is open. There are many ways out of one, so this looks instead of each of them telling.
+fn tick_finder(me: Obj) needs { Rt } { if my(me, c"finder").ok() && !is_finding(me) { let _ = keep(me, c"finder", nil()) } }
 
 fn catalogue_tracks(json: Obj) -> Obj needs { Rt } {
     let out = list()
@@ -782,6 +785,7 @@ pub fn on_tick(this: Obj, cmd: Sel, timer: Obj) needs { Rt } {
     tick_likes(this)
     tick_missed(this)
     tick_sleep(this)
+    tick_finder(this)
     ask_clock(this)
     note_heard(this)
     want_lyrics(this)

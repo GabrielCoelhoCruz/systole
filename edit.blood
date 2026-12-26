@@ -157,20 +157,45 @@ fn like_all(me: Obj, songs: Obj) needs { Rt } {
 
 // ---- Moving songs in one of your playlists.
 
-/// Only while the list is whole and in its own order does a row's place mean the same to Spotify.
+/// Only while the list is whole and in its own order does a row's place mean the same to Spotify. While a change is on its way it
+/// may not: Spotify can make changes, and answer, in another order than they were asked for.
 fn can_move(me: Obj) -> bool needs { Rt } {
-    my_n(me, c"section") == 7 && my_n(me, c"loaded") == 1 && my_n(me, c"order") == 0 && gi(m(my(me, c"filter"), c"stringValue"), c"length") == 0 && is_mine(me, my(me, c"openList"))
+    my_n(me, c"section") == 7 && my_n(me, c"loaded") == 1 && !under_way(me, my(me, c"openList"), nil()) && my_n(me, c"order") == 0 && gi(m(my(me, c"filter"), c"stringValue"), c"length") == 0 && is_mine(me, my(me, c"openList"))
 }
-/// The rows being dragged, first to last. Each carries its number.
-fn dragged(info: Obj) -> Vec<i64> needs { Rt } {
-    let out: Vec<i64> = []
+/// What a row of the list carries while it is dragged: its number first, then all that tells which song of which reading of which page
+/// is there. When the row has the same words at the drop, it is the song that was picked up, at the place that Spotify gave it.
+fn drag_note(me: Obj, row: i64) -> Obj needs { Rt } {
+    let song = item(my(me, c"rowsLarge"), row)
+    let out = number_word(row)
+    for part in [number_word(my_n(me, c"section")), my(me, c"openList"), number_word(my_n(me, c"readings")), number_word(spot_of(song)), at(song, c"id")] {
+        if text_of(part) { out = join(join(out, k(c" ")), part) }
+    }
+    out
+}
+/// What the dragged rows carry.
+fn dragged_words(info: Obj) -> Obj needs { Rt } {
+    let out = list()
     let parts = m(m(info, c"draggingPasteboard"), c"pasteboardItems")
     for i in 0..count(parts) {
         let words = mo(item(parts, i), c"stringForType:", k(c"public.utf8-plain-text"))
-        if words.ok() { out.push(gi(words, c"integerValue")) }
+        if words.ok() { let _ = mo(out, c"addObject:", words) }
     }
+    out
+}
+/// The numbers of the dragged rows, first to last.
+fn dragged(words: Obj) -> Vec<i64> needs { Rt } {
+    let out: Vec<i64> = []
+    for i in 0..count(words) { out.push(gi(item(words, i), c"integerValue")) }
     out.sort()
     out
+}
+/// Lets go of songs of the open playlist at another place. An answer can change the rows under the mouse, so this only moves what was picked up.
+fn drop_songs(me: Obj, words: Obj, to: i64) -> bool needs { Rt } {
+    let rows = dragged(words)
+    let holds = rows.len() > 0 && can_move(me)
+    for i in 0..count(words) { if !same(item(words, i), drag_note(me, gi(item(words, i), c"integerValue"))) { holds = false } }
+    if holds { move_songs(me, rows, to) } else { say_briefly(me, k(c"The playlist changed while you dragged. Try again in a moment.")) }
+    holds
 }
 fn move_songs(me: Obj, rows: Vec<i64>, to: i64) needs { Rt } {
     let all = my(me, c"rowsAll")
