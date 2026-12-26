@@ -222,6 +222,8 @@ fn keep_page(me: Obj) needs { Rt } {
     change(me, if on { c"PUT" } else { c"DELETE" }, library_path(page_uri(me)), nil(), join(k(c"keep "), page_uri(me)))
     if !my(me, c"refresh").ok() { return }
     show_kept(me, on)
+    // The kept list of podcasts would still have the one that was dropped.
+    if my_n(me, c"section") == 13 { forget_list(me, kept_list(me, k(c"/me/shows?limit=50"))) }
     let _ = keep(me, c"homeAt", nil())
 }
 

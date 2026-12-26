@@ -550,10 +550,39 @@ test "likes that wait to be written aren't the ones that make room" {
         assert kept_songs(me) <= MOST_KEPT
         quit(me)
         assert count(at(read_list(likes_path(me), c"likes"), c"likes")) == 2000
-        // Written, they are a list like any other.
+        // Written, they still stay: there are up to 40 pages of them.
         open_at(me, 7, c"e")
         let _ = serve(me, up_to(2000), c"one")
-        assert !liked_list(me).ok()
+        assert liked_list(me).ok() && kept_songs(me) <= MOST_KEPT
         throw_away(folder)
+    }
+}
+
+test "new likes on top never make a full list longer, and what goes off its end keeps its heart" {
+    provide { Rt } {
+        let me = list_app()
+        open_at(me, 5, c"")
+        let now = up_to(2400)
+        let _ = serve(me, now, c"")
+        assert count(my(me, c"rowsAll")) == LONGEST
+        for round in 0..3i64 {
+            let more: Vec<i64> = []
+            for i in 0..40i64 { more.push(5000 + round * 40 + i) }
+            for n in now { more.push(n) }
+            now = more
+            open_at(me, 5, c"")
+            assert serve(me, now, c"") == 1
+            assert count(my(me, c"rowsAll")) == LONGEST
+        }
+        assert on_screen(me) == now[0..2000].to_vec()
+        assert has_heart(me, 1999)
+        // One less makes room for the next, which must be the one that follows.
+        list_liked(me, song_uri(7), false)
+        let _ = now.try_remove(127)
+        open_at(me, 5, c"")
+        let _ = serve(me, now, c"")
+        let shows = on_screen(me)
+        assert shows.len() >= 2000
+        assert shows == now[0..shows.len()].to_vec()
     }
 }

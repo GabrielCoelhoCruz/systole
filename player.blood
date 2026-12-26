@@ -70,6 +70,9 @@ fn search(me: Obj, text: Obj, small: bool) needs { Rt } {
     let _ = keep(me, if small { c"openSmall" } else { c"openLarge" }, nil())
     let what = ask(me, address, small)
     if !small {
+        let _ = keep(me, c"searchedFor", text)
+        // What comes now is newer, also when the page is left before all of it is there.
+        forget_list(me, kept_list(me, search_path(text)))
         let _ = keep(me, c"spotNote", nil())
         keep_n(me, c"openFailed", 0)
     }
@@ -79,7 +82,7 @@ fn search(me: Obj, text: Obj, small: bool) needs { Rt } {
         let _ = keep(me, c"openNext", pages(songs))
         let _ = keep(my(me, c"strip"), c"next", pages(join(k(c"/search?type=artist,album,playlist,show,episode&limit=10&q="), escaped(text))))
     }
-    api(me, if small { songs } else { join(k(c"/search?type=track,artist,album,playlist,show,episode&limit=10&q="), escaped(text)) }, join(k(c"spot "), what))
+    api(me, if small { songs } else { search_path(text) }, join(k(c"spot "), what))
 }
 
 /// Search results: this Mac first, then Spotify, then the open catalogue.
@@ -91,6 +94,38 @@ priv fn show_found(me: Obj, small: bool) needs { Rt } {
     // Without Spotify's part the results aren't whole, even when others have some.
     if !small && my(me, c"spotNote").ok() { note(me, my(me, c"spotNote")) } else if !small { status(me, if count(rows) > 0 { k(c"") } else if my_n(me, c"openFailed") == 1 { k(c"The catalogue didn't answer. Your own music still plays.") } else { k(c"Nothing found.") }) }
     reload(me)
+}
+
+/// Keeps the open search for the way back, once both halves of its answer are in. Without one of them it is asked again.
+fn keep_found(me: Obj) needs { Rt } {
+    if !my(me, c"refresh").ok() || !my(me, c"searchedFor").ok() || !my(me, c"spotLarge").ok() || !my(me, c"openLarge").ok() || my_n(me, c"openFailed") == 1 || my(me, c"spotNote").ok() { return }
+    let one = take_list(me, search_path(my(me, c"searchedFor")), 4)
+    let strip = my(me, c"strip")
+    let _ = keep(one, c"rows", my(me, c"spotLarge"))
+    let _ = keep(one, c"open", my(me, c"openLarge"))
+    let _ = keep(one, c"next", my(me, c"openNext"))
+    let _ = keep(one, c"shelf", copy_list(my(strip, c"rows")))
+    let _ = keep(one, c"shelfNext", my(strip, c"next"))
+    // More of the same results makes the first ones no newer.
+    let _ = keep(one, c"readAt", my(me, c"foundAt"))
+    make_room(me)
+}
+/// Shows a search as it was left, without asking. False when it isn't kept or was too long ago.
+fn found_before(me: Obj, words: Obj) -> bool needs { Rt } {
+    let one = kept_list(me, search_path(words))
+    if !my(me, c"refresh").ok() || !is_fresh(one, c"readAt", FOUND_HOLDS) { return false }
+    let _ = keep(me, c"searchedFor", words)
+    let _ = keep(me, c"foundAt", my(one, c"readAt"))
+    let _ = keep(me, c"matchLarge", local_matches(me, words))
+    let _ = keep(me, c"spotLarge", my(one, c"rows"))
+    let _ = keep(me, c"openLarge", my(one, c"open"))
+    let _ = keep(me, c"openNext", my(one, c"next"))
+    for name in [c"wantLarge", c"spotNote"] { let _ = keep(me, name, nil()) }
+    keep_n(me, c"openFailed", 0)
+    keep_n(my(me, c"tableLarge"), c"cursor", 0)
+    show_strip(me, copy_list(my(one, c"shelf")), my(one, c"shelfNext"))
+    show_found(me, false)
+    true
 }
 
 /// Songs on this Mac whose title or artist has the text. The folded text has an object of its own, as `tidy` lets go of the one for the list on screen.
@@ -215,8 +250,7 @@ pub fn on_done(this: Obj, cmd: Sel, session: Obj, task: Obj, problem: Obj) needs
         return
     }
     if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"strip ")) {
-        // Without an answer it is asked again, and the page stays as it is until then.
-        if page_waits(this, what) && !lost { strip_arrived(this, json) }
+        shelf_came(this, what, json, code)
         return
     }
     if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"more ")) {
@@ -233,30 +267,41 @@ pub fn on_done(this: Obj, cmd: Sel, session: Obj, task: Obj, problem: Obj) needs
     }
     let from_spotify = Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"spot "))
     let question = if from_spotify { mi(what, c"substringFromIndex:", 5) } else { what }
-    let small = same(question, my(this, c"wantSmall"))
-    if !small && !same(question, my(this, c"wantLarge")) { return }
-    if from_spotify {
-        let _ = keep(this, if small { c"spotSmall" } else { c"spotLarge" }, spotify_tracks(at(at(json, c"tracks"), c"items")))
-        if !small && my_n(this, c"section") == 4 {
-            let _ = keep(this, c"spotNote", if how_it_ended(code, json.ok()) == Ended.Answered { nil() } else { excuse(json, code) })
-            if !lost {
-                turn_page(this, at(json, c"tracks"))
-                strip_arrived(this, json)
-            }
+    if from_spotify { found_spotify(this, question, json, code) } else { found_open(this, question, json) }
+}
+/// Spotify's half of a search. Only the last question in each of the two fields still counts.
+fn found_spotify(me: Obj, question: Obj, json: Obj, code: i64) needs { Rt } {
+    let small = same(question, my(me, c"wantSmall"))
+    if !small && !same(question, my(me, c"wantLarge")) { return }
+    let _ = keep(me, if small { c"spotSmall" } else { c"spotLarge" }, spotify_tracks(at(at(json, c"tracks"), c"items")))
+    if !small && my_n(me, c"section") == 4 {
+        let _ = keep(me, c"spotNote", if how_it_ended(code, json.ok()) == Ended.Answered { nil() } else { excuse(json, code) })
+        if !unanswered(code) {
+            turn_page(me, at(json, c"tracks"))
+            strip_arrived(me, json)
         }
-        show_found(this, small)
-        return
+        let _ = keep(me, c"foundAt", right_now())
+        keep_found(me)
     }
+    show_found(me, small)
+}
+/// The open catalogue's half of a search, or Discover.
+fn found_open(me: Obj, question: Obj, json: Obj) needs { Rt } {
+    let small = same(question, my(me, c"wantSmall"))
+    if !small && !same(question, my(me, c"wantLarge")) { return }
     let found = catalogue_tracks(json)
-    if small || my_n(this, c"section") == 4 {
-        let _ = keep(this, if small { c"openSmall" } else { c"openLarge" }, found)
-        if !small { keep_n(this, c"openFailed", if is_a(at(json, c"data"), c"NSArray") { 0 } else { 1 }) }
-        show_found(this, small)
+    if small || my_n(me, c"section") == 4 {
+        let _ = keep(me, if small { c"openSmall" } else { c"openLarge" }, found)
+        if !small {
+            keep_n(me, c"openFailed", if is_a(at(json, c"data"), c"NSArray") { 0 } else { 1 })
+            keep_found(me)
+        }
+        show_found(me, small)
         return
     }
-    let _ = keep(this, c"rowsAll", found)
-    status(this, if count(found) > 0 { k(c"") } else { k(c"The catalogue didn't answer. Your own music still plays.") })
-    tidy(this)
+    let _ = keep(me, c"rowsAll", found)
+    status(me, if count(found) > 0 { k(c"") } else { k(c"The catalogue didn't answer. Your own music still plays.") })
+    tidy(me)
 }
 
 // ---- Playing.

@@ -584,6 +584,8 @@ fn signed_out(me: Obj) needs { Rt } {
     forget_home(me)
     forget_likes(me)
     let _ = keep(me, c"savedIds", dict())
+    // Home says how to connect again. A search still has this Mac's songs, and the open catalogue's.
+    if my_n(me, c"section") > 4 { show_section(me, 10) }
     reload(me)
     if my_n(me, c"unsaved") == 1 {
         keep_n(me, c"unsaved", 0)
@@ -1045,16 +1047,26 @@ fn spotify_section(me: Obj, section: i64) needs { Rt } {
         return
     }
 }
-/// Asks for the shelf above the open list.
+/// Shows the shelf kept with the open list and asks for it, which also tells of an artist's new record.
 fn ask_shelf(me: Obj) needs { Rt } {
     let path = shelf_path(me)
     if !path.ok() { return }
+    let one = kept_list(me, list_path(me))
+    if my(one, c"shelf").ok() { show_strip(me, copy_list(my(one, c"shelf")), my(one, c"shelfNext")) }
+    let ask = json_of(c"path", path)
+    put(ask, c"list", list_path(me))
+    put(ask, c"section", num(my_n(me, c"section")))
+    let _ = keep(me, c"shelfAsk", ask)
+    send_shelf_ask(me)
+}
+/// Asks what `shelfAsk` holds: the question about a shelf, there until its answer comes. It goes along to Show all.
+fn send_shelf_ask(me: Obj) needs { Rt } {
+    let ask = my(me, c"shelfAsk")
+    if !ask.ok() { return }
     let n = my_n(me, c"asked") + 1
     keep_n(me, c"asked", n)
-    let what = keep(me, c"wantPage", join(k(c"page "), number_word(n)))
-    // Only an artist's records go on under Show all.
-    if my_n(me, c"section") == 9 { let _ = keep(my(me, c"strip"), c"next", pages(path)) }
-    api(me, path, join(k(c"strip "), what))
+    put(ask, c"what", keep(me, c"wantPage", join(k(c"page "), number_word(n))))
+    api(me, at(ask, c"path"), join(k(c"strip "), at(ask, c"what")))
 }
 
 /// What to say when Spotify didn't send what was asked for.
