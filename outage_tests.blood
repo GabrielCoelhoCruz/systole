@@ -782,3 +782,10 @@ test "songs stay on screen while a list is read once more, also when that is cut
         }
     }
 }
+
+test "an empty sign-in in the keychain counts as none" {
+    provide { Rt } {
+        assert !token_in(m(cls(c"NSData"), c"data")).ok()
+        assert same(token_in(mi(k(c"abc"), c"dataUsingEncoding:", 4)), k(c"abc"))
+    }
+}
