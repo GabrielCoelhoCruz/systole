@@ -218,6 +218,7 @@ fn i_am(me: Obj, id: Obj) needs { Rt } {
 fn list_open(me: Obj) needs { Rt } {
     let one = take_list(me, list_path(me), my_n(me, c"section"))
     for name in [c"openList", c"openTitle", c"openArt"] { let _ = keep(one, name, my(me, name)) }
+    keep_n(one, c"startedOver", 0)
     make_room(me)
     let _ = mo(my(me, c"rowsAll"), c"setArray:", shown(one))
     keep_n(me, c"loaded", 0)
@@ -382,25 +383,34 @@ fn raw_id(row: Obj) -> Obj needs { Rt } {
     for name in [c"track", c"item", c"show", c"episode"] { if !at(one, c"uri").ok() && !at(one, c"id").ok() && is_a(at(one, name), c"NSDictionary") { one = at(one, name) } }
     if at(one, c"uri").ok() { at(one, c"uri") } else { at(one, c"id") }
 }
-/// Whether any of these came on an earlier page of this reading.
+/// Whether any of these came on an earlier page of this reading. After a page that came late it can't be ruled out once the
+/// list was left in between, as what was read before is forgotten then.
 fn was_read(one: Obj, items: Obj) -> bool needs { Rt } {
     let ids = my(one, c"readIds")
+    if !ids.ok() { return my_n(one, c"resumed") == 1 }
     for i in 0..count(items) {
         let id = raw_id(item(items, i))
         if id.ok() && Rt.get_bo(ids, Rt.sel(c"containsObject:"), id) { return true }
     }
     false
 }
-/// Writes down what a page had, also what isn't shown, until the list is read to its end.
+/// Lists that nobody waits for forget what was read of them.
+fn forget_read(me: Obj) needs { Rt } {
+    let all = my(me, c"lists")
+    for i in 0..count(all) { if !is_open(me, item(all, i)) && !for_hearts(me, item(all, i)) { let _ = keep(item(all, i), c"readIds", nil()) } }
+}
+/// Writes down what a page had, also what isn't shown, until the list is read to its end or left.
 fn note_read(one: Obj, items: Obj, first: bool) needs { Rt } {
-    if first || !my(one, c"readIds").ok() { let _ = keep(one, c"readIds", m(cls(c"NSMutableSet"), c"set")) }
+    if first { let _ = keep(one, c"readIds", m(cls(c"NSMutableSet"), c"set")) }
     for i in 0..count(items) {
         let id = raw_id(item(items, i))
         if id.ok() { let _ = mo(my(one, c"readIds"), c"addObject:", id) }
     }
 }
 /// The list changed while it was read, so what is known of it doesn't go with the rest. One that was left waits for its next opening.
+/// Only once, or a list that never fits would be read without end.
 fn start_over(me: Obj, one: Obj) needs { Rt } {
+    keep_n(one, c"startedOver", 1)
     distrust(one)
     if is_open(me, one) || for_hearts(me, one) { check_list(me, one) }
 }
@@ -477,13 +487,18 @@ fn list_page(me: Obj, what: Obj, answer: Obj, code: i64) needs { Rt } {
             return
         }
         let resumed = my_n(one, c"resumed") == 1
+        // Once it was read anew it is taken as it comes, and not trusted if it still doesn't fit.
+        let anew = resumed && my_n(one, c"startedOver") == 0
         let changed = number(at(json, c"total")).to_i64() != my_n(one, c"total")
-        if my_n(one, c"overlaps") == 1 {
-            let items = at(json, c"items")
-            if !same(raw_id(item(items, 0)), my(one, c"lastRead")) {
+        let items = at(json, c"items")
+        let fits = same(raw_id(item(items, 0)), my(one, c"lastRead"))
+        if my_n(one, c"overlaps") == 1 && !fits {
+            if anew {
                 start_over(me, one)
                 return
             }
+            changed = true
+        } else if my_n(one, c"overlaps") == 1 {
             // That one is known.
             let rest = json_of(c"items", some_of(items, 1, count(items) - 1))
             for name in [c"total", c"next"] { put(rest, name, at(json, name)) }
@@ -496,7 +511,7 @@ fn list_page(me: Obj, what: Obj, answer: Obj, code: i64) needs { Rt } {
         let fresh = if is_checked(one) { without(more, ids_of(rows)) } else { more }
         // One that isn't shown, as it is another artist's, tells of a change as well.
         changed = changed || count(fresh) < count(more) || is_checked(one) && was_read(one, at(json, c"items"))
-        if changed && resumed {
+        if changed && anew {
             start_over(me, one)
             return
         }
@@ -507,8 +522,8 @@ fn list_page(me: Obj, what: Obj, answer: Obj, code: i64) needs { Rt } {
             put(rest, c"total", at(json, c"total"))
             put(rest, c"next", k(c"more"))
             json = rest
-            // All of them are new, or the list would have started over.
             fresh = list_rows(one, json, my_n(one, c"from"))
+            if is_checked(one) { fresh = without(fresh, ids_of(rows)) }
         }
         let _ = mo(rows, c"addObjectsFromArray:", fresh)
         // Changed elsewhere while it loaded, or nobody looked whether it did: good enough to show, not to keep.
@@ -584,7 +599,6 @@ fn read_on(me: Obj, one: Obj, json: Obj) needs { Rt } {
     // Of what you play most, only the first page is shown.
     let searched = my_n(one, c"section") == 9 && my_n(one, c"reached") >= SEARCHED
     let done = whole || searched || my_n(one, c"section") == 14 || n >= LONGEST
-    if done { let _ = keep(one, c"readIds", nil()) } else if is_checked(one) { note_read(one, at(json, c"items"), from == 0) }
     let hearts = for_hearts(me, one)
     // A list on screen that changed goes on to its end, so the old songs further down never leave a hole.
     let enough = done || hearts && n >= HEARTS && !(coming.ok() && is_open(me, one))
@@ -612,7 +626,16 @@ fn read_on(me: Obj, one: Obj, json: Obj) needs { Rt } {
         show_list(me, shown(one))
     }
     if hearts && enough { hearts_known(me) }
-    if done { make_room(me) } else if is_open(me, one) || for_hearts(me, one) { ask_page(me, one, my_n(one, c"reached")) }
+    if !done && (is_open(me, one) || for_hearts(me, one)) {
+        if is_checked(one) { note_read(one, at(json, c"items"), from == 0) }
+        ask_page(me, one, my_n(one, c"reached"))
+        return
+    }
+    let _ = keep(one, c"readIds", nil())
+    if done {
+        keep_n(one, c"startedOver", 0)
+        make_room(me)
+    }
 }
 /// Puts these songs on screen. Ones that only came after the others leave a pick alone.
 fn show_list(me: Obj, rows: Obj) needs { Rt } {
@@ -758,6 +781,7 @@ fn distrust(one: Obj) needs { Rt } {
     if !one.ok() { return }
     drop_question(one)
     keep_n(one, c"from", 0)
+    let _ = keep(one, c"readIds", nil())
     keep_n(one, c"unsure", 1)
 }
 /// Spotify answered that songs were added to this playlist or taken out. Only a reading that starts after the last such answer tells

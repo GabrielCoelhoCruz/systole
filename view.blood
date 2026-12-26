@@ -1360,6 +1360,7 @@ fn refresh(me: Obj) needs { Rt } {
 /// 8 an album, 9 an artist, 10 Home, 11 all of one shelf, 12 podcasts, 13 one podcast, 14 what you play most.
 fn mark_section(me: Obj, section: i64) needs { Rt } {
     keep_n(me, c"section", section)
+    forget_read(me)
     // What waits to be said is about the page that was open.
     let _ = keep(me, c"nextNote", nil())
     let _ = mb(my(me, c"genres"), c"setHidden:", section != 0)
