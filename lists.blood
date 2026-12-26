@@ -465,8 +465,8 @@ fn list_page(me: Obj, what: Obj, answer: Obj, code: i64) needs { Rt } {
     if !first {
         // From here on a snapshot could be of a later state than the first page.
         keep_n(one, c"marking", 0)
-        // A playlist's snapshot is looked at once more after the last page. The others are asked for the last song they had too.
-        if late && my_n(one, c"section") == 7 { keep_n(one, c"confirm", 1) } else if late && my_n(one, c"overlaps") == 0 {
+        // It is asked for as after an outage, which finds out whether the list changed.
+        if late && my_n(one, c"overlaps") == 0 {
             ask_page(me, one, my_n(one, c"from"), true)
             return
         }
@@ -551,11 +551,17 @@ fn learn_mark(me: Obj, about: Obj, mark: Obj) needs { Rt } {
 fn read_later(me: Obj, one: Obj) needs { Rt } {
     distrust(one)
     if is_open(me, one) { keep_n(me, c"loaded", 0) }
-    put_off(one)
+    // Later each time, until a reading fits. `tries` starts over with each page that comes.
+    keep_n(one, c"misfits", my_n(one, c"misfits") + 1)
+    let _ = keep(one, c"askAt", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.now() + pause_after(my_n(one, c"misfits"))))
 }
 /// Whether the songs are all there and nothing that was asked could still say that they are in other places.
 fn is_settled(one: Obj) -> bool needs { Rt } { my_n(one, c"whole") == 1 && my_n(one, c"unsure") == 0 && my_n(one, c"waitsMark") == 0 }
-fn now_loaded(me: Obj, one: Obj) needs { Rt } { if is_open(me, one) && is_settled(one) { keep_n(me, c"loaded", 1) } }
+fn now_loaded(me: Obj, one: Obj) needs { Rt } {
+    if !is_settled(one) { return }
+    keep_n(one, c"misfits", 0)
+    if is_open(me, one) { keep_n(me, c"loaded", 1) }
+}
 fn first_page(me: Obj, one: Obj, json: Obj) needs { Rt } {
     let page = list_rows(one, json, 0)
     let total = number(at(json, c"total")).to_i64()
@@ -631,6 +637,12 @@ fn read_on(me: Obj, one: Obj, json: Obj) needs { Rt } {
         keep_n(me, c"closed", 0)
         status(me, if n == 0 && done { k(c"Nothing here yet.") } else { k(c"") })
         show_list(me, shown(one))
+    }
+    if is_settled(one) { keep_n(one, c"misfits", 0) }
+    // A playlist that changed while it was read has songs that can't be moved until another reading.
+    if done && my_n(one, c"section") == 7 && my_n(one, c"unsure") == 1 {
+        read_later(me, one)
+        return
     }
     if hearts && enough { hearts_known(me) }
     if done { make_room(me) } else if is_open(me, one) || for_hearts(me, one) { ask_page(me, one, my_n(one, c"reached")) }

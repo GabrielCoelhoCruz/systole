@@ -607,8 +607,13 @@ fn forget_questions(me: Obj) needs { Rt } {
     let later = copy_list(my(me, c"later"))
     for i in 0..count(later) {
         let one = item(later, i)
-        if has_start(at(one, c"what"), c"did ") {
+        if has_start(at(one, c"what"), c"did order ") {
+            // It goes by place, and by the time somebody is signed in another song can be there.
+            change_over(me, at(one, c"what"))
+            keep_n(me, c"droppedMove", 1)
+        } else if has_start(at(one, c"what"), c"did ") {
             put(one, c"owner", owner)
+            put(one, c"made", num(my_n(me, c"changesMade")))
             let _ = mo(my(me, c"unsent"), c"addObject:", one)
         } else { let _ = never_sent(me, at(one, c"what")) }
     }
@@ -647,15 +652,69 @@ fn forget_questions(me: Obj) needs { Rt } {
     for section in [7i64, 8, 9, 11, 13] { if before == section { keep_n(me, c"before", 10) } }
     let _ = keep(me, c"beforeOpen", nil())
 }
+/// The songs that a change is about, or nil when it is about something else.
+fn songs_changed(what: Obj, body: Obj) -> Obj needs { Rt } {
+    if has_start(what, c"did like ") { return mo(item(mo(what, c"componentsSeparatedByString:", k(c" ")), 2), c"componentsSeparatedByString:", k(c",")) }
+    if has_start(what, c"did add ") { return at(body, c"uris") }
+    if has_start(what, c"did take ") { mo(at(body, c"items"), c"valueForKey:", k(c"uri")) } else { nil() }
+}
+/// What a later change has to be about to take the place of one: the same song's heart, or the same song in the same playlist.
+fn about_song(what: Obj, song: Obj) -> Obj needs { Rt } { join(join(if has_start(what, c"did like ") { k(c"like") } else { item(mo(what, c"componentsSeparatedByString:", k(c" ")), 2) }, k(c" ")), song) }
+/// Writes down what is changed while older changes wait to be sent.
+fn note_newer(me: Obj, how: Obj, path: Obj, body: Obj, what: Obj) needs { Rt } {
+    if count(my(me, c"unsent")) == 0 { return }
+    if !my(me, c"newer").ok() { let _ = keep(me, c"newer", dict()) }
+    let d = json_of(c"made", num(my_n(me, c"changesMade")))
+    put(d, c"adds", flag(has_start(what, c"did add ")))
+    let songs = songs_changed(what, body)
+    for i in 0..count(songs) { let _ = moo(my(me, c"newer"), c"setObject:forKey:", d, about_song(what, item(songs, i))) }
+    // Making two playlists isn't changing one twice.
+    if !songs.ok() && !same(how, k(c"POST")) { let _ = moo(my(me, c"newer"), c"setObject:forKey:", d, path) }
+}
+/// Takes out of a change that waited what was changed again since, as the last thing you did counts. False when nothing is left of it.
+fn is_still_wanted(me: Obj, one: Obj) -> bool needs { Rt } {
+    let what = at(one, c"what")
+    let newer = my(me, c"newer")
+    let songs = songs_changed(what, at(one, c"body"))
+    if !songs.ok() { return number(at(mo(newer, c"objectForKey:", at(one, c"path")), c"made")) <= number(at(one, c"made")) }
+    let adds = has_start(what, c"did add ")
+    let left = list()
+    for i in 0..count(songs) {
+        let last = mo(newer, c"objectForKey:", about_song(what, item(songs, i)))
+        // A playlist can have a song twice, so one add doesn't take the place of another.
+        if number(at(last, c"made")) <= number(at(one, c"made")) || adds && number(at(last, c"adds")) > 0.0 { let _ = mo(left, c"addObject:", item(songs, i)) }
+    }
+    if count(left) == count(songs) || count(left) == 0 { return count(left) > 0 }
+    let uris = mo(left, c"componentsJoinedByString:", k(c","))
+    if has_start(what, c"did take ") {
+        let rows = list()
+        for i in 0..count(left) { let _ = mo(rows, c"addObject:", json_of(c"uri", item(left, i))) }
+        put(one, c"body", json_of(c"items", rows))
+        return true
+    }
+    change_over(me, what)
+    if adds {
+        put(one, c"body", json_of(c"uris", left))
+        put(one, c"what", join(join(join(k(c"did add "), item(mo(what, c"componentsSeparatedByString:", k(c" ")), 2)), k(c" ")), uris))
+    } else {
+        put(one, c"path", library_path(uris))
+        put(one, c"what", join(k(c"did like "), uris))
+    }
+    change_begins(me, at(one, c"what"))
+    true
+}
 /// Spotify said who signed in. Changes that waited for that are sent if they were made with the same account, and dropped if not.
 fn settle_unsent(me: Obj, id: Obj) needs { Rt } {
     let all = my(me, c"unsent")
     let _ = keep(me, c"unsent", nil())
-    let dropped = false
+    let dropped = my_n(me, c"droppedMove") == 1
+    keep_n(me, c"droppedMove", 0)
     for i in 0..count(all) {
         let one = item(all, i)
+        let ours = text_of(id) && same(at(one, c"owner"), id)
+        let wanted = !ours || is_still_wanted(me, one)
         let what = at(one, c"what")
-        if text_of(id) && same(at(one, c"owner"), id) {
+        if !wanted { change_over(me, what) } else if ours {
             if has_start(what, c"did like ") { like_anew(me, item(mo(what, c"componentsSeparatedByString:", k(c" ")), 2), same(at(one, c"how"), k(c"PUT"))) }
             ask_spotify(me, at(one, c"how"), at(one, c"path"), at(one, c"body"), what)
         } else {
@@ -663,7 +722,8 @@ fn settle_unsent(me: Obj, id: Obj) needs { Rt } {
             dropped = true
         }
     }
-    if dropped { say_briefly(me, k(c"Your last change wasn't made, as it wasn't sure to be for this account.")) }
+    let _ = keep(me, c"newer", nil())
+    if dropped { say_briefly(me, k(c"Your last change wasn't made, as you signed in again before it was sent.")) }
 }
 /// The hearts and the likes were read anew since this change was made, so it is made on them once more.
 fn like_anew(me: Obj, uris: Obj, on: bool) needs { Rt } {

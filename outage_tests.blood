@@ -346,6 +346,12 @@ fn under_way_as(me: Obj, start: std.ffi.CStr) -> Obj needs { Rt } {
 }
 /// Signs in anew without storing it, as nothing here may touch the keychain.
 fn sign_in_as(me: Obj, who: std.ffi.CStr) needs { Rt } {
+    sign_in_unknown(me)
+    say_who(me, who)
+}
+fn say_who(me: Obj, who: std.ffi.CStr) needs { Rt } { spotify_says(me, m(under_way_as(me, c"me"), c"lastObject"), json_of(c"id", k(who))) }
+/// Signed in, but Spotify hasn't said yet who this is.
+fn sign_in_unknown(me: Obj) needs { Rt } {
     forget_questions(me)
     forget_home(me)
     forget_likes(me)
@@ -355,7 +361,6 @@ fn sign_in_as(me: Obj, who: std.ffi.CStr) needs { Rt } {
     keep_n(me, c"tokenAsked", 0)
     load_saved(me)
     show_section(me, 10)
-    spotify_says(me, item(under_way_as(me, c"me"), 0), json_of(c"id", k(who)))
 }
 
 test "a mini player's search that was cut short isn't asked for the next account" {
@@ -688,5 +693,136 @@ test "a snapshot that comes a little after the songs lets them move without anot
             assert can_move(me)
             assert questions(me, c"list ") == 0
         }
+    }
+}
+
+test "a move that waited for a sign-in is never made after it, and the playlist is read before the next" {
+    provide { Rt } {
+        for out in [false, true] {
+            let me = page_app()
+            let _ = keep(me, c"status", m(new(c"NSTextField"), c"autorelease"))
+            open_own(me)
+            let _ = serve(me, up_to(60), c"one")
+            assert can_move(me)
+            assert drop_songs(me, pick_up(me, 3), 0)
+            assert questions(me, c"did order a") == 1
+            if out { signed_out(me) }
+            sign_in_as(me, c"you")
+            assert count(under_way_as(me, c"did ")) == 0
+            assert my_n(me, c"changesOut") == 0 && !under_way(me, k(c"a"), nil())
+            assert has_start(m(my(me, c"status"), c"stringValue"), c"Your last change")
+            // The next reading waits for a token here, as there is no network.
+            let _ = keep(me, c"tokenEnds", num(0))
+            keep_n(me, c"tokenAsked", 1)
+            open_own(me)
+            assert !can_move(me)
+            let now = swapped(60, 3, 55)
+            assert serve(me, now, c"two") > 0
+            assert on_screen(me) == now
+        }
+    }
+}
+
+test "a change that waited for a sign-in gives way to what you did with the same song since" {
+    provide { Rt } {
+        let me = page_app()
+        let _ = keep(me, c"meId", k(c"me"))
+        for n in [3i64, 4] { let _ = moo(my(me, c"savedIds"), c"setObject:forKey:", num(1), song_uri(n)) }
+        let _ = keep(me, c"rowsLarge", rows_for([3, 4]))
+        // One question takes back both likes.
+        like_all(me, my(me, c"rowsLarge"))
+        sign_in_unknown(me)
+        like_on_spotify(me, song(3))
+        spotify_says(me, item(under_way_as(me, c"did like "), 0), dict())
+        say_who(me, c"me")
+        let left = under_way_as(me, c"did like ")
+        assert count(left) == 1
+        assert same(my(item(left, 0), c"what"), join(k(c"did like "), song_uri(4)))
+        assert same(m(my(item(left, 0), c"request"), c"HTTPMethod"), k(c"DELETE"))
+        assert !Rt.get_bo(m(m(my(item(left, 0), c"request"), c"URL"), c"absoluteString"), Rt.sel(c"containsString:"), k(c"track%3A3"))
+        assert mo(my(me, c"savedIds"), c"objectForKey:", song_uri(3)).ok()
+        spotify_says(me, item(left, 0), dict())
+        assert my_n(me, c"changesOut") == 0 && count(my(me, c"underWay")) == 0
+    }
+}
+
+test "a song added to a playlist stays when taking it out had waited for the sign-in, and the other way round" {
+    provide { Rt } {
+        for added_last in [true, false] {
+            let me = page_app()
+            open_own(me)
+            let _ = serve(me, up_to(10), c"one")
+            let uris = mo(cls(c"NSArray"), c"arrayWithObject:", song_uri(3))
+            if added_last { take_from_list(me, some_of(my(me, c"rowsAll"), 3, 2)) } else { add_to_list(me, k(c"a"), uris, k(c"A")) }
+            sign_in_unknown(me)
+            if added_last { add_to_list(me, k(c"a"), uris, k(c"A")) } else {
+                keep_n(me, c"section", 7)
+                let _ = keep(me, c"rowsAll", rows_for([3]))
+                take_from_list(me, my(me, c"rowsAll"))
+            }
+            say_who(me, c"you")
+            // Song 4 is still taken out. An add of the same song has nothing left to do.
+            assert count(under_way_as(me, c"did take a")) == 1
+            assert count(under_way_as(me, c"did add a")) == if added_last { 1 } else { 0 }
+            if added_last {
+                let body = m(my(item(under_way_as(me, c"did take a"), 0), c"request"), c"HTTPBody")
+                let json = Rt.send_oio(cls(c"NSJSONSerialization"), Rt.sel(c"JSONObjectWithData:options:error:"), body, 0, nil())
+                assert count(at(json, c"items")) == 1
+                assert same(at(item(at(json, c"items"), 0), c"uri"), song_uri(4))
+            }
+        }
+    }
+}
+
+test "the same song added to a playlist before and after a sign-in is added twice" {
+    provide { Rt } {
+        let me = page_app()
+        let _ = keep(me, c"meId", k(c"me"))
+        let uris = mo(cls(c"NSArray"), c"arrayWithObject:", song_uri(3))
+        add_to_list(me, k(c"a"), uris, k(c"A"))
+        sign_in_unknown(me)
+        add_to_list(me, k(c"a"), uris, k(c"A"))
+        say_who(me, c"me")
+        assert count(under_way_as(me, c"did add a")) == 2
+    }
+}
+
+test "a playlist that grew or shrank before a page was sent twice is read again, and its songs can move" {
+    provide { Rt } {
+        let more: Vec<i64> = [900]
+        for i in 0..60i64 { more.push(i) }
+        for now in [more, up_to(59)] {
+            for silent in [true, false] {
+                let me = page_app()
+                open_own(me)
+                assert serve(me, up_to(60), c"one", 1) == 1
+                let _ = mo(my(me, c"later"), c"addObject:", held_up(me, c"list ", silent))
+                let _ = serve(me, now, c"two")
+                assert on_screen(me) == now
+                assert can_move(me)
+            }
+        }
+    }
+}
+
+test "a playlist that changes length while it is read is read again later, and later still when that goes on" {
+    provide { Rt } {
+        let me = page_app()
+        open_own(me)
+        let one = kept_list(me, list_path(me))
+        let waits: f64 = 0.0
+        for n in 0..3i64 {
+            assert serve(me, up_to(120 + n), c"one", 1) == 1
+            let _ = serve(me, up_to(121 + n), c"one")
+            assert !can_move(me)
+            assert my(one, c"askAt").ok()
+            let wait = number(my(one, c"askAt")) - Rt.now()
+            assert wait > waits
+            waits = wait
+            ask_again_now(me)
+        }
+        let _ = serve(me, up_to(123), c"two")
+        assert on_screen(me) == up_to(123)
+        assert can_move(me)
     }
 }

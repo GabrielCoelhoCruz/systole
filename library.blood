@@ -10,11 +10,15 @@ fn change(me: Obj, how: std.ffi.CStr, path: Obj, body: Obj, what: Obj) needs { R
         return
     }
     keep_n(me, c"changesMade", my_n(me, c"changesMade") + 1)
-    keep_n(me, c"changesOut", my_n(me, c"changesOut") + 1)
     let asked = join(k(c"did "), what)
+    note_newer(me, k(how), path, body, asked)
+    change_begins(me, asked)
+    ask_spotify(me, k(how), path, body, asked)
+}
+fn change_begins(me: Obj, asked: Obj) needs { Rt } {
+    keep_n(me, c"changesOut", my_n(me, c"changesOut") + 1)
     if !my(me, c"underWay").ok() { let _ = keep(me, c"underWay", list()) }
     let _ = mo(my(me, c"underWay"), c"addObject:", asked)
-    ask_spotify(me, k(how), path, body, asked)
 }
 /// Whether Spotify hasn't answered yet about a change to this playlist, of this kind or, without one, of any.
 fn under_way(me: Obj, id: Obj, kind: Obj) -> bool needs { Rt } {
