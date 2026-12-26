@@ -1,0 +1,126 @@
+/// Songs dragged in "Up next" and from the large list onto a playlist, while an answer or the next song changes the rows under the mouse.
+namespace systole
+
+/// Your playlist a with songs 0 to 9 is open, song 5000 plays and 5001 to 5005 are up next.
+fn drag_app() -> Obj needs { Rt } {
+    let me = own_list(up_to(10))
+    for name in [c"tableLarge", c"tableNext", c"tableLists"] { let _ = keep(me, name, m(new(c"NSTableView"), c"autorelease")) }
+    let _ = keep(me, c"queue", rows_for(from_to(5000, 5006)))
+    let to = item(my(me, c"rowsLists"), 0)
+    put(to, c"list", k(c"b"))
+    put(to, c"title", k(c"B"))
+    plays_at(me, 0)
+    me
+}
+/// The song at this place of the queue plays now.
+fn plays_at(me: Obj, i: i64) needs { Rt } {
+    keep_n(me, c"index", i)
+    reload(me)
+}
+/// What the pasteboard has once these rows of a table are picked up.
+fn grab(me: Obj, name: std.ffi.CStr, rows: Vec<i64>) -> Obj needs { Rt } {
+    let out = list()
+    for r in rows { let _ = mo(out, c"addObject:", on_writer(me, Rt.sel(c"tableView:pasteboardWriterForRow:"), my(me, name), r)) }
+    out
+}
+fn drop_on(me: Obj, name: std.ffi.CStr, held: Obj, row: i64) -> bool needs { Rt } { drop_at(me, my(me, name), held, row) }
+
+test "a song dragged in Up next is the one that moves, also when the next song starts meanwhile" {
+    provide { Rt } {
+        let me = drag_app()
+        assert drop_on(me, c"tableNext", grab(me, c"tableNext", [3]), 0)
+        assert queued(me) == [5000, 5004, 5001, 5002, 5003, 5005]
+
+        me = drag_app()
+        let held = grab(me, c"tableNext", [1])
+        plays_at(me, 1)
+        // Between 5004 and 5005, as Up next is now.
+        assert drop_on(me, c"tableNext", held, 3)
+        assert queued(me) == [5000, 5001, 5003, 5004, 5002, 5005]
+    }
+}
+
+test "a song dragged in Up next stays when it plays by now, or when the queue is another" {
+    provide { Rt } {
+        for i in [1i64, 2] {
+            let me = drag_app()
+            let held = grab(me, c"tableNext", [0])
+            plays_at(me, i)
+            assert !drop_on(me, c"tableNext", held, 3)
+            assert queued(me) == from_to(5000, 5006)
+        }
+        let me = drag_app()
+        let held = grab(me, c"tableNext", [1])
+        let _ = keep(me, c"queue", rows_for(from_to(6000, 6006)))
+        plays_at(me, 0)
+        assert !drop_on(me, c"tableNext", held, 0)
+        assert queued(me) == from_to(6000, 6006)
+        // Another app's queue isn't Systole's to change.
+        me = drag_app()
+        held = grab(me, c"tableNext", [1])
+        keep_n(me, c"follow", 1)
+        assert !drop_on(me, c"tableNext", held, 0)
+        assert queued(me) == from_to(5000, 5006)
+    }
+}
+
+test "the songs that were picked up go into the playlist, whatever the rows have by the drop" {
+    provide { Rt } {
+        let me = drag_app()
+        let held = grab(me, c"tableLarge", [2, 3])
+        let _ = asked_now(me)
+        // The page is read again and has two more songs on top.
+        for name in [c"rowsAll", c"rowsLarge"] { let _ = keep(me, name, rows_for([20, 21, 0, 1, 2, 3])) }
+        assert drop_on(me, c"tableLists", held, 0)
+        let asked = asked_now(me)
+        assert count(asked) == 1
+        assert same(mo(at(at(item(asked, 0), c"body"), c"uris"), c"componentsJoinedByString:", k(c",")), uris_for([2, 3]))
+    }
+}
+
+test "a song of this Mac doesn't go into a playlist, whatever its file is called" {
+    provide { Rt } {
+        let me = drag_app()
+        let mine = json_of(c"id", k(c"/Users/you/Music/live spotify:track:1.mp3"))
+        put(mine, c"title", k(c"Live"))
+        let _ = keep(me, c"rowsLarge", mo(cls(c"NSMutableArray"), c"arrayWithObject:", mine))
+        let _ = asked_now(me)
+        let _ = drop_on(me, c"tableLists", grab(me, c"tableLarge", [0]), 0)
+        assert count(asked_now(me)) == 0
+    }
+}
+
+test "a drop at a place that Up next doesn't have moves nothing" {
+    provide { Rt } {
+        // macOS gives -1 when the last row went away during the drag.
+        for to in [-1i64, 5] {
+            let me = drag_app()
+            let held = grab(me, c"tableNext", [2])
+            plays_at(me, 1)
+            assert !drop_on(me, c"tableNext", held, to)
+            assert queued(me) == from_to(5000, 5006)
+            assert my_n(me, c"index") == 1
+        }
+        let me = drag_app()
+        let _ = asked_now(me)
+        for name in [c"tableLarge", c"tableLists"] { assert !drop_on(me, name, grab(me, c"tableLarge", [2]), -1) }
+        assert on_screen(me) == up_to(10)
+        assert count(asked_now(me)) == 0
+    }
+}
+
+test "a file with a line break in its name is dragged under its whole name" {
+    provide { Rt } {
+        let me = drag_app()
+        let mine = json_of(c"id", k(c"/Users/you/Music/Live\nspotify:track:1.mp3"))
+        put(mine, c"title", k(c"77"))
+        let _ = keep(me, c"rowsLarge", mo(cls(c"NSMutableArray"), c"arrayWithObject:", mine))
+        let _ = asked_now(me)
+        let _ = drop_on(me, c"tableLists", grab(me, c"tableLarge", [0]), 0)
+        assert count(asked_now(me)) == 0
+        let _ = Rt.send_oi(my(me, c"queue"), Rt.sel(c"insertObject:atIndex:"), mine, 2)
+        plays_at(me, 0)
+        assert drop_on(me, c"tableNext", grab(me, c"tableNext", [1]), 0)
+        assert queued(me) == [5000, 77, 5001, 5002, 5003, 5004, 5005]
+    }
+}

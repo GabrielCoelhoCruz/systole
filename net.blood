@@ -1,0 +1,252 @@
+/// Asking again when a server goes silent.
+///
+/// A connection can die without a word, as when a VPN hangs. macOS then goes on using it for new requests, also after one of them
+/// timed out, until one has waited for more than half a minute. Only a new session has a new connection. So a request that hears
+/// nothing for a while is asked again in a new session of its server, and the first answer counts. Servers that answer are left alone.
+///
+/// A question is one request with all its copies. Times here are of the clock that stands still while the Mac sleeps.
+namespace systole
+
+/// Seconds without a word before a request is asked again. For a slow server it is more; `next_patience` learns that.
+const PATIENCE: f64 = 4.0
+/// The longest that any server is waited for.
+const MOST_PATIENCE: f64 = 20.0
+/// Seconds after a server is back before a like is sent again: the first one may just have got through.
+const GRACE: f64 = 1.0
+/// After this many seconds a question ends as it did without copies, and whoever asked it decides when to ask again.
+const GIVE_UP: f64 = 60.0
+
+/// How long to wait for a server, after an answer whose longest silence was `gap`. One slow answer is enough to wait longer, and it
+/// takes several quick ones to forget that.
+pub fn next_patience(old: f64, gap: f64) -> f64 { std.num.clamp(std.num.max(gap * 2.0, old * 0.8), PATIENCE, MOST_PATIENCE) }
+/// Seconds from one try to reach a silent server to the next, after this many.
+pub fn next_try(tries: i64) -> f64 { if tries >= 12 { 15.0 } else { std.num.min(tries + 2, 5).to_f64() } }
+
+fn amount(v: f64) -> Obj needs { Rt } { mf(cls(c"NSNumber"), c"numberWithDouble:", v) }
+fn has_start(text: Obj, with: std.ffi.CStr) -> bool needs { Rt } { text.ok() && Rt.get_bo(text, Rt.sel(c"hasPrefix:"), k(with)) }
+
+fn new_session(me: Obj) -> Obj needs { Rt } {
+    let config = m(cls(c"NSURLSessionConfiguration"), c"defaultSessionConfiguration")
+    Rt.send_ooo(cls(c"NSURLSession"), Rt.sel(c"sessionWithConfiguration:delegate:delegateQueue:"), config, me, m(cls(c"NSOperationQueue"), c"mainQueue"))
+}
+/// What is known about the server of a request. It has a session of its own only once it went silent.
+fn server_of(me: Obj, request: Obj) -> Obj needs { Rt } { server_at(me, m(request, c"URL")) }
+fn server_at(me: Obj, url: Obj) -> Obj needs { Rt } {
+    if !my(me, c"servers").ok() { let _ = keep(me, c"servers", dict()) }
+    let host = m(url, c"host")
+    let name = if host.ok() { host } else { k(c"") }
+    let known = mo(my(me, c"servers"), c"objectForKey:", name)
+    if known.ok() { return known }
+    let one = m(new(c"NSObject"), c"autorelease")
+    let _ = moo(my(me, c"servers"), c"setObject:forKey:", one, name)
+    one
+}
+
+// ---- Questions.
+
+fn ask_net(me: Obj, request: Obj, what: Obj, now: f64) -> Obj needs { Rt } {
+    if !my(me, c"flying").ok() { let _ = keep(me, c"flying", list()) }
+    let q = m(new(c"NSObject"), c"autorelease")
+    let _ = keep(q, c"request", request)
+    let _ = keep(q, c"what", what)
+    let _ = keep(q, c"server", server_of(me, request))
+    let _ = keep(q, c"tasks", list())
+    // The number of the change, if it is the only one. Two that waited for the same sign-in go out together, in no sure order.
+    if my_n(me, c"changesOut") == 1 { let _ = keep(q, c"change", num(my_n(me, c"changesMade"))) }
+    for name in [c"first", c"heard"] { let _ = keep(q, name, amount(now)) }
+    let _ = mo(my(me, c"flying"), c"addObject:", q)
+    send_copy(me, q, now)
+    q
+}
+fn send_copy(me: Obj, q: Obj, now: f64) needs { Rt } {
+    let own = my(my(q, c"server"), c"net")
+    let task = mo(if own.ok() { own } else { my(me, c"net") }, c"dataTaskWithRequest:", my(q, c"request"))
+    let _ = mo(task, c"setTaskDescription:", my(q, c"what"))
+    let _ = keep(task, c"bytes", m(cls(c"NSMutableData"), c"data"))
+    let _ = keep(task, c"question", q)
+    for name in [c"began", c"heard"] { let _ = keep(task, name, amount(now)) }
+    let _ = keep(q, c"sent", amount(now))
+    keep_n(q, c"copies", my_n(q, c"copies") + 1)
+    let _ = mo(my(q, c"tasks"), c"addObject:", task)
+    let _ = m(task, c"resume")
+}
+/// Part of an answer came.
+fn heard_some(task: Obj, now: f64) needs { Rt } {
+    let _ = keep(task, c"gap", amount(longest_gap(task, now)))
+    let _ = keep(task, c"heard", amount(now))
+    let _ = keep(my(task, c"question"), c"heard", amount(now))
+}
+fn longest_gap(task: Obj, now: f64) -> f64 needs { Rt } { std.num.max(number(my(task, c"gap")), now - number(my(task, c"heard"))) }
+/// Nothing that still comes for this question counts.
+fn end_question(me: Obj, q: Obj) needs { Rt } {
+    keep_n(q, c"over", 1)
+    let _ = mo(my(me, c"flying"), c"removeObjectIdenticalTo:", q)
+    // The next look at this server needs a new one.
+    if my(my(q, c"server"), c"check").raw == q.raw { let _ = keep(my(q, c"server"), c"check", nil()) }
+    let left = copy_list(my(q, c"tasks"))
+    for i in 0..count(left) { let _ = m(item(left, i), c"cancel") }
+}
+
+// ---- What may be asked twice.
+
+fn is_get(q: Obj) -> bool needs { Rt } { same(m(my(q, c"request"), c"HTTPMethod"), k(c"GET")) }
+/// Asking twice must do no more than asking once, and only for what somebody still waits for.
+///
+/// A sign-in is never asked twice. Spotify can replace the refresh token when it is used, and the old one then stops working. It
+/// doesn't say whether a late second use also ends the new one, which would sign you out.
+fn can_repeat(me: Obj, q: Obj, now: f64) -> bool needs { Rt } {
+    let what = my(q, c"what")
+    if now - number(my(q, c"first")) >= GIVE_UP { return false }
+    let who = mo(my(q, c"request"), c"valueForHTTPHeaderField:", k(c"Authorization"))
+    // The token has changed since, or it is over.
+    if who.ok() && (!same(who, join(k(c"Bearer "), my(me, c"token"))) || number(my(me, c"tokenEnds")) < Rt.now()) { return false }
+    // Saving a song that is saved changes nothing. But a change made since, done or not, may have taken this one back.
+    if !is_get(q) { return has_start(what, c"did like ") && my(q, c"change").ok() && my_n(q, c"change") == my_n(me, c"changesMade") }
+    is_wanted(me, what)
+}
+/// Whether an answer would still be used. The player is a large download, and lyrics come from a small free server.
+fn is_wanted(me: Obj, what: Obj) -> bool needs { Rt } {
+    if same(what, k(c"soloist")) || same(what, k(c"check")) || has_start(what, c"words ") || has_start(what, c"taste ") { return false }
+    // Not after a pause, a seek or another song, each of which has a turn of its own.
+    if has_start(what, c"sound ") { return same(what, my(me, c"wantSound")) && my_n(me, c"clockTurn") == my_n(me, c"stuckTurn") }
+    if has_start(what, c"list ") { return waiting_list(me, what).ok() }
+    if has_start(what, c"rail ") { return same(what, my(me, c"wantRail")) }
+    if is_for_page(what) { return page_waits(me, what) }
+    !has_start(what, c"more ") || same(what, my(me, c"wantMore"))
+}
+
+// ---- Asking again.
+
+/// Twice a second.
+fn tick_net(me: Obj, now: f64) needs { Rt } {
+    let on_time = keeps_up(me, now)
+    let _ = keep(me, c"netTick", amount(now))
+    if on_time && count(my(me, c"flying")) > 0 {
+        let all = m(my(me, c"servers"), c"allValues")
+        for i in 0..count(all) { tick_server(me, item(all, i), now) }
+    }
+    say_trying(me, now)
+}
+/// Whether the timer ran a moment ago. After the app stood still, answers wait in line that it hasn't heard yet.
+fn keeps_up(me: Obj, now: f64) -> bool needs { Rt } { !my(me, c"netTick").ok() || now - number(my(me, c"netTick")) < 2.0 }
+
+fn tick_server(me: Obj, server: Obj, now: f64) needs { Rt } {
+    if now < number(my(server, c"restsUntil")) { return }
+    let patience = std.num.max(number(my(server, c"patience")), PATIENCE)
+    let probe = nil()
+    let all = copy_list(my(me, c"flying"))
+    for i in 0..count(all) {
+        let q = item(all, i)
+        if my(q, c"server").raw == server.raw && now - number(my(q, c"heard")) >= patience && can_repeat(me, q, now) {
+            // Something asked later was answered, so the server is there and this one got lost.
+            if number(my(server, c"answered")) > number(my(q, c"sent")) {
+                if is_time(server, q, patience, now) {
+                    keep_n(q, c"again", my_n(q, c"again") + 1)
+                    send_copy(me, q, now)
+                }
+            } else if !probe.ok() || goes_first(q, probe) { probe = q }
+        }
+    }
+    if probe.ok() && !answers_now(server, patience, now) && now >= number(my(server, c"tryAt")) { try_server(me, server, probe, now) }
+}
+/// One that answered a moment ago isn't silent.
+fn answers_now(server: Obj, patience: f64, now: f64) -> bool needs { Rt } { my(server, c"answeredAt").ok() && now - number(my(server, c"answeredAt")) < patience }
+fn is_time(server: Obj, q: Obj, patience: f64, now: f64) -> bool needs { Rt } {
+    if !is_get(q) {
+        // From the first answer on that says the server is back. Others may follow all the time.
+        if !my(q, c"backAt").ok() { let _ = keep(q, c"backAt", my(server, c"answeredAt")) }
+        if now - number(my(q, c"backAt")) < GRACE { return false }
+    }
+    let again = my_n(q, c"again")
+    let wait = patience
+    for _ in 0..std.num.min(again, 3) { wait *= 2.0 }
+    again == 0 || now - number(my(q, c"sent")) >= wait
+}
+/// Questions before changes, and then the one that was sent the longest ago.
+fn goes_first(q: Obj, other: Obj) -> bool needs { Rt } {
+    if is_get(q) != is_get(other) { is_get(q) } else { number(my(q, c"sent")) < number(my(other, c"sent")) }
+}
+/// Gives a server a new session, and says when the next one may follow. What is under way goes on in the old one, which ends after that.
+fn new_connection(me: Obj, server: Obj, now: f64) needs { Rt } {
+    let tries = my_n(server, c"tries")
+    keep_n(server, c"tries", tries + 1)
+    let _ = keep(server, c"tryAt", amount(now + next_try(tries)))
+    let old = my(server, c"net")
+    let _ = keep(server, c"net", new_session(me))
+    let _ = m(old, c"finishTasksAndInvalidate")
+}
+/// Finds out whether a silent server is back.
+fn try_server(me: Obj, server: Obj, q: Obj, now: f64) needs { Rt } {
+    new_connection(me, server, now)
+    keep_n(q, c"tried", 1)
+    if is_get(q) { send_copy(me, q, now) } else if my(server, c"check").ok() { send_copy(me, my(server, c"check"), now) } else {
+        let _ = keep(server, c"check", ask_net(me, check_request(q), k(c"check"), now))
+    }
+}
+/// A question for the server of a like that changes nothing: who you are.
+fn check_request(q: Obj) -> Obj needs { Rt } {
+    let request = my(q, c"request")
+    let words = m(m(request, c"URL"), c"absoluteString")
+    let address = item(mo(words, c"componentsSeparatedByString:", k(c"/library?")), 0)
+    let r = mo(cls(c"NSMutableURLRequest"), c"requestWithURL:", mo(cls(c"NSURL"), c"URLWithString:", address))
+    // A kept answer would say nothing about the server now.
+    let _ = mi(r, c"setCachePolicy:", 1)
+    let who = mo(request, c"valueForHTTPHeaderField:", k(c"Authorization"))
+    if who.ok() { let _ = moo(r, c"setValue:forHTTPHeaderField:", who, k(c"Authorization")) }
+    r
+}
+
+// ---- Answers.
+
+/// Whether the end of this request is the end of its question. `code` is the server's, or 0 without a whole answer. Runs once for each.
+fn it_counts(me: Obj, task: Obj, code: i64, now: f64) -> bool needs { Rt } {
+    let q = my(task, c"question")
+    if !q.ok() { return true }
+    let _ = mo(my(q, c"tasks"), c"removeObjectIdenticalTo:", task)
+    if my_n(q, c"over") == 1 { return false }
+    // A copy that failed says nothing while another is under way.
+    if code == 0 && count(my(q, c"tasks")) > 0 && now - number(my(q, c"first")) < GIVE_UP { return false }
+    end_question(me, q)
+    if code > 0 { heard_from(me, task, code, now) }
+    true
+}
+/// A server answered, so what is still silent there is asked again, unless it asked for a pause.
+fn heard_from(me: Obj, task: Obj, code: i64, now: f64) needs { Rt } {
+    let server = my(my(task, c"question"), c"server")
+    // How long a song takes says nothing about the rest: `songPatience` learns that.
+    if !is_taste(my(task, c"question")) { let _ = keep(server, c"patience", amount(next_patience(number(my(server, c"patience")), longest_gap(task, now)))) }
+    if code == 429 {
+        // Of two pauses the one that ends last.
+        let _ = keep(server, c"restsUntil", amount(std.num.max(number(my(server, c"restsUntil")), now + pause_asked(m(task, c"response")))))
+        return
+    }
+    let _ = keep(server, c"answered", amount(std.num.max(number(my(server, c"answered")), number(my(task, c"began")))))
+    let _ = keep(server, c"answeredAt", amount(now))
+    for name in [c"tries", c"tryAt"] { let _ = keep(server, name, nil()) }
+    let check = my(server, c"check")
+    if check.ok() { end_question(me, check) }
+    if keeps_up(me, now) { tick_server(me, server, now) }
+}
+
+fn trying_words() -> Obj needs { Rt } { k(c"No answer yet. Still trying…") }
+/// Says so while something you wait for is asked again, and puts back what was there before.
+fn say_trying(me: Obj, now: f64) needs { Rt } {
+    // The first look for a song says nothing yet: its server may only be slow. One that ended in a pause had an answer.
+    let trying = my_n(me, c"stuckTries") > 0 || my_n(me, c"stuckLooks") - my_n(me, c"stuckPauses") > 1
+    let all = my(me, c"flying")
+    for i in 0..count(all) {
+        let q = item(all, i)
+        if !has_start(my(q, c"what"), c"art ") && now - number(my(q, c"heard")) >= PATIENCE && (my_n(q, c"copies") > 1 || my_n(q, c"tried") == 1) && can_repeat(me, q, now) { trying = true }
+    }
+    let shows = m(my(me, c"status"), c"stringValue")
+    let ours = same(shows, trying_words())
+    if trying && !ours && my_n(me, c"brief") == 0 {
+        let _ = keep(me, c"beforeTrying", if shows.ok() { shows } else { k(c"") })
+        status(me, trying_words())
+    }
+    if !trying {
+        // Anything said since then stays.
+        if ours { status(me, my(me, c"beforeTrying")) }
+        let _ = keep(me, c"beforeTrying", nil())
+    }
+}
