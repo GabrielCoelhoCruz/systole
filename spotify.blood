@@ -556,7 +556,7 @@ fn drop_token(me: Obj) needs { Rt } {
 /// All that signing out does apart from the keychain, so a test can do it too. Nothing of the account stays on this Mac.
 fn signed_out(me: Obj) needs { Rt } {
     for name in [c"refresh", c"token"] { let _ = keep(me, name, nil()) }
-    let _ = forget_account(me)
+    forget_account(me)
     let _ = keep(me, c"savedIds", dict())
     let _ = keep(me, c"coverLater", nil())
     // Home says how to connect again. A search still has this Mac's songs, and the open catalogue's.
@@ -569,10 +569,9 @@ fn signed_out(me: Obj) needs { Rt } {
 }
 /// Everything seen with the account that was signed in goes, and answers still on their way no longer count. What still waits to be
 /// sent goes here too, in the same step as the new number, so none of it can go out with the next account's token.
-/// True when a change was among it.
-fn forget_account(me: Obj) -> bool needs { Rt } {
+fn forget_account(me: Obj) needs { Rt } {
     keep_n(me, c"signIns", my_n(me, c"signIns") + 1)
-    let lost = drop_changes(me, my(me, c"later"))
+    if drop_changes(me, my(me, c"later")) { say_firmly(me, k(c"Your last change wasn't made, as the sign-in ended first.")) }
     let _ = keep(me, c"later", list())
     for name in [c"again", c"doubts", c"likedAt"] { let _ = keep(me, name, nil()) }
     // The open catalogue knows no accounts, so its questions stay.
@@ -588,7 +587,6 @@ fn forget_account(me: Obj) -> bool needs { Rt } {
     empty_strip(me)
     for name in [c"openNext", c"wantMore"] { let _ = keep(me, name, nil()) }
     forget_found(me)
-    lost
 }
 /// Ends the changes among these questions, which were never sent. True when there was one.
 fn drop_changes(me: Obj, asks: Obj) -> bool needs { Rt } {
@@ -746,10 +744,17 @@ fn ask_token(me: Obj, form: Obj, what: Obj) needs { Rt } {
     let body = join(join(form, k(c"&client_id=")), saved(c"spotifyClient"))
     let _ = mo(r, c"setHTTPBody:", mi(body, c"dataUsingEncoding:", 4))
     keep_n(me, c"tokenAsked", 1)
-    let task = fetch_request(me, r, what)
-    for_account(me, task)
+    let asked = keep(me, c"tokenNow", fetch_request(me, r, what))
+    for_account(me, asked)
     // A new sign-in is told by its own mark.
-    if task.ok() { let _ = keep(task, c"login", my(me, c"loginState")) }
+    if asked.ok() { let _ = keep(asked, c"login", my(me, c"loginState")) }
+}
+fn renew_token(me: Obj) needs { Rt } { ask_token(me, join(k(c"grant_type=refresh_token&refresh_token="), escaped(my(me, c"refresh"))), k(c"token")) }
+/// A sign-in ended that another one replaced. Unless a newer question for a token is out, what waits goes on with the saved sign-in.
+fn sign_in_replaced(me: Obj, asked: Obj) needs { Rt } {
+    if my(me, c"tokenNow").ok() && my(me, c"tokenNow").raw != asked.raw { return }
+    keep_n(me, c"tokenAsked", 0)
+    if my(me, c"refresh").ok() && count(my(me, c"later")) > 0 { renew_token(me) }
 }
 
 fn token_arrived(me: Obj, json: Obj, signing: bool) needs { Rt } {
@@ -800,7 +805,7 @@ fn token_arrived(me: Obj, json: Obj, signing: bool) needs { Rt } {
     if text_of(at(json, c"refresh_token")) {
         // Signing in again also counts: it may have allowed more than before.
         let first = !my(me, c"refresh").ok() || signing
-        let lost = first && forget_account(me)
+        if first { forget_account(me) }
         store_token(me, at(json, c"refresh_token"))
         let _ = keep(me, c"refresh", at(json, c"refresh_token"))
         if first {
@@ -809,7 +814,6 @@ fn token_arrived(me: Obj, json: Obj, signing: bool) needs { Rt } {
             load_saved(me)
         }
         if first { show_section(me, 10) }
-        if lost { say_briefly(me, k(c"Your last change wasn't made, as you signed in again first.")) }
     }
     show_link(me)
     let later = my(me, c"later")
@@ -839,7 +843,7 @@ fn ask_spotify(me: Obj, how: Obj, path: Obj, body: Obj, what: Obj) needs { Rt } 
         put(d, c"how", how)
         put(d, c"body", body)
         let _ = mo(my(me, c"later"), c"addObject:", d)
-        if my_n(me, c"tokenAsked") == 0 { ask_token(me, join(k(c"grant_type=refresh_token&refresh_token="), escaped(my(me, c"refresh"))), k(c"token")) }
+        if my_n(me, c"tokenAsked") == 0 { renew_token(me) }
         return
     }
     let whole = if Rt.get_bo(path, Rt.sel(c"hasPrefix:"), k(c"/")) { join(site(c"spotifyApi", c"https://api.spotify.com/v1"), path) } else { path }
@@ -890,11 +894,17 @@ fn asked_too_fast(me: Obj, task: Obj, what: Obj) -> bool needs { Rt } {
 }
 fn tick_again(me: Obj) needs { Rt } {
     let all = my(me, c"again")
-    // One at a time, or the same pause would be asked for once more.
-    if count(all) == 0 || number(at(item(all, 0), c"at")) > Rt.now() { return }
-    let first = item(all, 0)
-    let _ = mi(all, c"removeObjectAtIndex:", 0)
-    api(me, at(first, c"path"), at(first, c"what"))
+    for i in 0..count(all) {
+        let one = item(all, i)
+        // Another answer of its server may have asked for a longer pause. The other servers go on.
+        let server = server_at(me, mo(cls(c"NSURL"), c"URLWithString:", at(one, c"path")))
+        if number(at(one, c"at")) <= Rt.now() && Rt.media_time() >= number(my(server, c"restsUntil")) {
+            let _ = mi(all, c"removeObjectAtIndex:", i)
+            api(me, at(one, c"path"), at(one, c"what"))
+            // One at a time, or the same pause would be asked for once more.
+            return
+        }
+    }
 }
 
 // ---- What the window opens with: the sidebar, likes and Home, and what is saved. No answer means asking again later.

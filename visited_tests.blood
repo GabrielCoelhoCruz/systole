@@ -790,11 +790,10 @@ test "what waits to be sent goes with the account, also when another one signs i
         // The open catalogue knows no accounts.
         let _ = keep(me, c"wantLarge", k(c"large 1"))
         let _ = miss(me, k(c"large 1"), k(c"http://127.0.0.1:9/"))
-        assert forget_account(me)
+        forget_account(me)
         assert count(my(me, c"later")) == 0 && count(my(me, c"again")) == 0 && count(my(me, c"doubts")) == 0
         assert gi(my(me, c"missed"), c"count") == 1
         assert my_n(me, c"changesOut") == 0 && !under_way(me, k(c"spotify:track:1"), nil())
-        assert !forget_account(me)
     }
 }
 
@@ -805,7 +804,7 @@ test "a cover that waits for Spotify's OK is only sent for who picked it" {
             let _ = keep(me, c"meId", k(c"me"))
             hold_cover(me, k(c"a"), k(c"picture"))
             // Signed in again, and Spotify hasn't said yet as whom.
-            let _ = forget_account(me)
+            forget_account(me)
             keep_n(me, c"tokenAsked", 1)
             keep_n(me, c"covers_ok", 1)
             cover_goes_on(me)

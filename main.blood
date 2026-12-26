@@ -192,8 +192,7 @@ pub fn on_ready(this: Obj, cmd: Sel, note: Obj) needs { Rt } {
     // Work you wait for.
     let _ = mi(line, c"setQualityOfService:", 25)
     Rt.associate(this, Rt.sel(c"seeked"), block_about(48), 0)
-    let config = m(cls(c"NSURLSessionConfiguration"), c"defaultSessionConfiguration")
-    let _ = keep(this, c"net", Rt.send_ooo(cls(c"NSURLSession"), Rt.sel(c"sessionWithConfiguration:delegate:delegateQueue:"), config, this, m(cls(c"NSOperationQueue"), c"mainQueue")))
+    let _ = keep(this, c"net", new_session(this))
     // Lets go of old covers by itself; one that is needed again is fetched again.
     let _ = mi(keep(this, c"covers", m(new(c"NSCache"), c"autorelease")), c"setCountLimit:", 80)
     let _ = keep(this, c"waiting", dict())

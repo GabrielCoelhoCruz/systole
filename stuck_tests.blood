@@ -1,0 +1,591 @@
+/// A song whose server goes silent: when a second copy is loaded, how many, and what the player is left with.
+namespace systole
+
+/// The step for a song that waits for `silence` seconds with four of patience.
+fn step(silence: f64, spare: Spare, check: Check, tries: i64, age: f64) -> Stuck { stuck_step(silence, 4.0, spare, check, tries, age) }
+
+test "a second copy loads only once the network answered, and plays only once it is ready" {
+    assert step(3.9, .Nobody, .Unasked, 0, 100.0) == Stuck.Wait
+    assert step(4.0, .Nobody, .Unasked, 0, 100.0) == Stuck.Look
+    assert step(9.0, .Nobody, .Asked, 0, 100.0) == Stuck.Wait
+    assert step(9.0, .Nobody, .Back, 0, 100.0) == Stuck.Taste
+    assert step(9.0, .Nobody, .Answered, 0, 100.0) == Stuck.Load
+    assert step(9.5, .Loading, .Unasked, 1, 0.5) == Stuck.Wait
+    assert step(9.5, .Ready, .Unasked, 1, 0.5) == Stuck.Swap
+    // More of the first one came just now.
+    assert step(0.5, .Ready, .Unasked, 1, 0.5) == Stuck.Wait
+}
+
+test "a copy that doesn't come, or fails at once, has another after it ever later" {
+    for spare in [Spare.Loading, Spare.Broken] {
+        assert step(20.0, spare, .Unasked, 1, 1.9) == Stuck.Wait
+        assert step(20.0, spare, .Unasked, 1, 2.0) == Stuck.Look
+        assert step(20.0, spare, .Asked, 1, 2.5) == Stuck.Wait
+        assert step(20.0, spare, .Answered, 1, 2.5) == Stuck.Load
+        assert step(40.0, spare, .Unasked, 2, 3.9) == Stuck.Wait
+        assert step(40.0, spare, .Unasked, 3, 7.9) == Stuck.Wait
+        assert step(99.0, spare, .Unasked, 9, 31.9) == Stuck.Wait
+        assert step(99.0, spare, .Unasked, 9, 32.0) == Stuck.Look
+    }
+}
+
+/// A server on this Mac that takes connections and never says a word. Gives its number, or 0.
+fn silent_server(me: Obj) -> i64 needs { Rt } {
+    let fd = Rt.socket(2, 1, 0)
+    let spot = Rt.calloc(1, 16)
+    defer Rt.free(spot)
+    for _ in 0..20 {
+        let port = 20000 + Rt.random(20000).to_u64()
+        for pair in [(0u64, 16u64), (1u64, 2u64), (2u64, port / 256), (3u64, port % 256), (4u64, 127u64), (7u64, 1u64)] { poke(spot + pair.0, pair.1, 1) }
+        if Rt.bind(fd, spot, 16) == 0 && Rt.listen(fd, 16) == 0 {
+            keep_n(me, c"silentFd", fd.to_i64())
+            return port.to_i64()
+        }
+    }
+    0
+}
+/// An app that plays a song from such a server, `spot` seconds into it, with one from this Mac after it.
+fn stuck_app(spot: f64) -> Obj needs { Rt } {
+    let me = line_app()
+    let _ = keep(me, c"net", new_session(me))
+    let address = join(join(k(c"https://127.0.0.1:"), number_word(silent_server(me))), k(c"/v1/tracks/7/stream?app_name=systole"))
+    put(current(me), c"url", address)
+    put_on(me, address)
+    set_clock(me, spot, Rt.media_time())
+    let _ = m(my(me, c"player"), c"play")
+    me
+}
+fn close_app(me: Obj) needs { Rt } {
+    empty_player(me)
+    let _ = Rt.close(my_n(me, c"silentFd").to_i32())
+}
+fn pass_stuck(me: Obj, from: f64, to: f64) needs { Rt } {
+    let now = from
+    while now <= to {
+        tick_stuck(me, now)
+        tick_net(me, now)
+        now += 0.5
+    }
+}
+/// The small question gets its answer.
+fn network_back(me: Obj, now: f64) needs { Rt } {
+    check_answered(me, now)
+    if my_n(me, c"stuckTries") > 0 { return }
+    // And so does the taste of the song that follows.
+    tick_stuck(me, now)
+    assert is_taste(my(me, c"soundCheck"))
+    check_answered(me, now)
+    keep_n(my(me, c"soundCheck"), c"came", 1)
+}
+fn check_answered(me: Obj, now: f64) needs { Rt } {
+    let tasks = my(my(me, c"soundCheck"), c"tasks")
+    assert it_counts(me, item(tasks, count(tasks) - 1), 200, now)
+}
+/// A second copy that is ready, from a file on this Mac.
+fn ready_copy(me: Obj) -> Obj needs { Rt } {
+    let copy = player_item(sound_at(0))
+    // This waits until it is known.
+    assert gb(m(copy, c"asset"), c"isPlayable")
+    let _ = keep(copy, c"from", at(current(me), c"url"))
+    copy
+}
+
+test "a silent song gets one second copy, which goes on where the first one stopped" {
+    provide { Rt } {
+        let me = stuck_app(42.0)
+        assert gi(my(me, c"player"), c"timeControlStatus") == 1
+        let first = my(me, c"playing")
+        pass_stuck(me, 0.0, 3.5)
+        assert !my(me, c"soundCheck").ok()
+        pass_stuck(me, 4.0, 9.0)
+        assert my(me, c"soundCheck").ok()
+        assert my_n(me, c"stuckTries") == 0
+        network_back(me, 9.1)
+        pass_stuck(me, 9.5, 11.0)
+        assert my_n(me, c"stuckTries") == 1
+        assert my(me, c"playing").raw == first.raw
+        let spare = keep(me, c"spare", ready_copy(me))
+        pass_stuck(me, 11.5, 11.5)
+        assert my(me, c"playing").raw == spare.raw
+        assert m(my(me, c"player"), c"currentItem").raw == spare.raw
+        assert count(m(my(me, c"player"), c"items")) == 1
+        assert clock_position(me) == 42.0
+        assert gi(my(me, c"player"), c"timeControlStatus") != 0
+        assert my_n(me, c"index") == 0
+        assert !my(me, c"spare").ok()
+        close_app(me)
+    }
+}
+
+test "a pause, a skip, a jump or more of the song ends the search for a second copy" {
+    provide { Rt } {
+        for what in 0..4i64 {
+            let me = stuck_app(42.0)
+            pass_stuck(me, 0.0, 5.0)
+            network_back(me, 5.1)
+            pass_stuck(me, 5.5, 6.0)
+            assert my(me, c"spare").ok()
+            if what == 0 { set_going(me, false) }
+            if what == 1 {
+                keep_n(me, c"index", 1)
+                put_on(me, sound_at(1))
+            }
+            if what == 2 { seek(me, 90.0) }
+            if what == 3 { let _ = keep(my(me, c"playing"), c"loaded", amount(50.0)) }
+            pass_stuck(me, 6.5, 6.5)
+            assert !my(me, c"spare").ok()
+            assert !my(me, c"soundCheck").ok()
+            assert my_n(me, c"stuckTries") == 0
+            pass_stuck(me, 7.0, 10.0)
+            assert !my(me, c"spare").ok()
+            if what == 2 {
+                // Still silent at the new place, where the second copy then goes on.
+                pass_stuck(me, 10.5, 11.0)
+                network_back(me, 11.1)
+                pass_stuck(me, 11.5, 11.5)
+                let _ = keep(me, c"spare", ready_copy(me))
+                pass_stuck(me, 12.0, 12.0)
+                assert clock_position(me) == 90.0
+            }
+            close_app(me)
+        }
+    }
+}
+
+test "the song loaded ahead waits again after a takeover" {
+    provide { Rt } {
+        let me = stuck_app(42.0)
+        line_up(me, 1.0)
+        line_up(me, 1.0)
+        assert behind(me) == 1
+        pass_stuck(me, 0.0, 5.0)
+        network_back(me, 5.1)
+        pass_stuck(me, 5.5, 5.5)
+        let spare = keep(me, c"spare", ready_copy(me))
+        pass_stuck(me, 6.0, 6.0)
+        assert m(my(me, c"player"), c"currentItem").raw == spare.raw
+        assert behind(me) == -1
+        line_up(me, 1.0)
+        line_up(me, 1.0)
+        assert behind(me) == 1
+        close_app(me)
+    }
+}
+
+test "a song from this Mac and one that plays are never looked at" {
+    provide { Rt } {
+        let me = line_app()
+        let _ = keep(me, c"net", new_session(me))
+        let _ = m(my(me, c"player"), c"play")
+        pass_stuck(me, 0.0, 30.0)
+        assert !my(me, c"soundCheck").ok()
+        assert !my(me, c"spare").ok()
+    }
+}
+
+test "a server that sends its songs slowly gets the time it needs for the next one" {
+    provide { Rt } {
+        let me = stuck_app(42.0)
+        pass_stuck(me, 0.0, 5.5)
+        // Six seconds of nothing, and then it comes in small parts.
+        for i in 0..6i64 {
+            let _ = keep(my(me, c"playing"), c"loaded", amount(50.0 + i.to_f64()))
+            tick_stuck(me, 6.0 + i.to_f64() * 0.5)
+            tick_net(me, 6.0 + i.to_f64() * 0.5)
+        }
+        song_goes(me, 9.0)
+        assert number(my(me, c"songPatience")) == 12.0
+        // The next one is just as slow.
+        put_on(me, at(current(me), c"url"))
+        pass_stuck(me, 10.0, 21.0)
+        assert !my(me, c"soundCheck").ok()
+        // Another jump or song isn't silence of the server.
+        let other = stuck_app(42.0)
+        pass_stuck(other, 0.0, 3.5)
+        seek(other, 90.0)
+        pass_stuck(other, 4.0, 4.0)
+        song_goes(other, 4.5)
+        assert number(my(other, c"songPatience")) == 4.0
+        close_app(me)
+        close_app(other)
+    }
+}
+
+/// Every request of the small question ends without an answer, as they do at once with Wi-Fi off.
+fn check_fails(me: Obj, now: f64) needs { Rt } {
+    let check = my(me, c"soundCheck")
+    if !check.ok() || my_n(check, c"over") == 1 { return }
+    let tasks = copy_list(my(check, c"tasks"))
+    for i in 0..count(tasks) { let _ = it_counts(me, item(tasks, i), 0, now) }
+    sound_checked(me, 0, now)
+}
+
+test "questions that fail at once don't bring on the next one at once" {
+    provide { Rt } {
+        let me = stuck_app(42.0)
+        pass_stuck(me, 0.0, 4.0)
+        for _ in 0..50i64 { check_fails(me, 4.1) }
+        assert my_n(me, c"stuckLooks") == 1
+        let now: f64 = 4.5
+        while now < 64.0 {
+            pass_stuck(me, now, now)
+            check_fails(me, now + 0.01)
+            now += 0.5
+        }
+        // Two to five seconds apart, and later fifteen.
+        assert my_n(me, c"stuckLooks") >= 5
+        assert my_n(me, c"stuckLooks") <= 14
+        assert my_n(me, c"stuckTries") == 0
+        // The answer is acted on at once.
+        pass_stuck(me, 64.0, 80.0)
+        network_back(me, 80.1)
+        sound_checked(me, 200, 80.1)
+        assert my_n(me, c"stuckTries") == 1
+        close_app(me)
+    }
+}
+
+test "looking after a song costs one request, and a new connection only when the server wasn't heard lately" {
+    provide { Rt } {
+        let me = stuck_app(42.0)
+        pass_stuck(me, 0.0, 4.0)
+        let check = my(me, c"soundCheck")
+        assert my_n(check, c"copies") == 1
+        assert my(my(check, c"server"), c"net").ok()
+        // Silent too, so it is tried again.
+        pass_stuck(me, 4.5, 6.5)
+        assert my_n(check, c"copies") == 2
+        close_app(me)
+        let near = stuck_app(42.0)
+        pass_stuck(near, 0.0, 3.0)
+        let other = ask_net(near, request_for(c"GET", c"https://127.0.0.1:1/v1/x"), k(c"large 1"), 3.0)
+        assert it_counts(near, item(my(other, c"tasks"), 0), 200, 3.1)
+        pass_stuck(near, 3.5, 4.5)
+        assert my_n(my(near, c"soundCheck"), c"copies") == 1
+        assert !my(my(other, c"server"), c"net").ok()
+        close_app(near)
+    }
+}
+
+test "a jump that takes long isn't silence, unless it takes as long as any server may" {
+    provide { Rt } {
+        let me = stuck_app(42.0)
+        pass_stuck(me, 0.0, 0.5)
+        keep_n(me, c"clockJump", my_n(me, c"clockTurn"))
+        pass_stuck(me, 1.0, 19.0)
+        assert !my(me, c"soundCheck").ok()
+        pass_stuck(me, 19.5, 21.0)
+        assert my(me, c"soundCheck").ok()
+        close_app(me)
+    }
+}
+
+test "the silence before a takeover says nothing about how slow the server is" {
+    provide { Rt } {
+        let me = stuck_app(42.0)
+        pass_stuck(me, 0.0, 9.0)
+        network_back(me, 9.1)
+        pass_stuck(me, 9.5, 11.0)
+        let _ = keep(me, c"spare", ready_copy(me))
+        pass_stuck(me, 11.5, 11.5)
+        // The second copy plays before the timer runs again.
+        song_goes(me, 11.6)
+        assert number(my(me, c"songPatience")) == 4.0
+        close_app(me)
+    }
+}
+
+test "a small question over the connection that just answered gets its time" {
+    provide { Rt } {
+        let me = stuck_app(42.0)
+        pass_stuck(me, 0.0, 3.0)
+        let other = ask_net(me, request_for(c"GET", c"https://127.0.0.1:1/v1/x"), k(c"large 1"), 3.0)
+        assert it_counts(me, item(my(other, c"tasks"), 0), 200, 3.1)
+        pass_stuck(me, 3.5, 7.5)
+        assert my_n(my(me, c"soundCheck"), c"copies") == 1
+        // Silent for four seconds of its own by now.
+        pass_stuck(me, 8.0, 8.5)
+        assert my_n(my(me, c"soundCheck"), c"copies") == 2
+        close_app(me)
+    }
+}
+
+test "a server that asks for a pause is left alone until it is over, for a stuck song too" {
+    provide { Rt } {
+        let me = stuck_app(42.0)
+        let _ = keep(me, c"status", m(new(c"NSTextField"), c"autorelease"))
+        pass_stuck(me, 0.0, 4.0)
+        let check = my(me, c"soundCheck")
+        assert it_counts(me, item(my(check, c"tasks"), 0), 429, 4.2)
+        // It asked for more than the three seconds that go without a number.
+        let _ = keep(my(check, c"server"), c"restsUntil", amount(40.0))
+        sound_checked(me, 429, 4.2)
+        pass_stuck(me, 4.5, 39.5)
+        assert my_n(me, c"stuckLooks") == 1
+        pass_stuck(me, 40.0, 40.0)
+        assert my_n(me, c"stuckLooks") == 2
+        // It did answer.
+        assert !same(m(my(me, c"status"), c"stringValue"), trying_words())
+        // The same when the pause is asked for just before a second copy would load.
+        network_back(me, 40.1)
+        let _ = keep(my(check, c"server"), c"restsUntil", amount(50.0))
+        pass_stuck(me, 40.5, 49.5)
+        assert my_n(me, c"stuckTries") == 0
+        pass_stuck(me, 50.0, 50.0)
+        assert my_n(me, c"stuckTries") == 1
+        close_app(me)
+    }
+}
+
+test "a server that answers but takes long for a song gets no second copy and no word about it" {
+    provide { Rt } {
+        let me = stuck_app(42.0)
+        let _ = keep(me, c"status", m(new(c"NSTextField"), c"autorelease"))
+        pass_stuck(me, 0.0, 4.0)
+        // The network is there at once, and the song takes six seconds.
+        check_answered(me, 4.1)
+        pass_stuck(me, 4.5, 10.0)
+        assert my_n(me, c"stuckTries") == 0
+        assert !same(m(my(me, c"status"), c"stringValue"), trying_words())
+        // Two bytes were asked for, once, and come after those six seconds. The song needs as long again.
+        let taste = my(me, c"soundCheck")
+        assert my_n(taste, c"copies") == 1
+        assert same(mo(my(taste, c"request"), c"valueForHTTPHeaderField:", k(c"Range")), k(c"bytes=0-1"))
+        assert it_counts(me, item(my(taste, c"tasks"), 0), 206, 10.5)
+        sound_checked(me, 206, 10.5)
+        pass_stuck(me, 10.5, 11.5)
+        assert my_n(me, c"stuckTries") == 0
+        // A song is slower than a search, which is still asked again after four seconds.
+        assert number(my(my(taste, c"server"), c"patience")) <= 4.0
+        // Its connection was dead as well.
+        pass_stuck(me, 12.0, 12.0)
+        assert my_n(me, c"stuckTries") == 1
+        close_app(me)
+    }
+}
+
+test "a quick taste of the song brings the second copy at once, also when the server sends the whole song" {
+    provide { Rt } {
+        for whole in [false, true] {
+            let me = stuck_app(42.0)
+            let now: f64 = 4.0
+            pass_stuck(me, 0.0, now)
+            check_answered(me, now)
+            sound_checked(me, 200, now)
+            assert my_n(me, c"stuckTries") == 0
+            let task = item(my(my(me, c"soundCheck"), c"tasks"), 0)
+            if whole {
+                answers(task, 200)
+                let _ = mi(my(task, c"bytes"), c"setLength:", 16384)
+                taste_came(me, task, now)
+                assert !it_counts(me, task, 0, now)
+            } else {
+                let _ = mi(my(task, c"bytes"), c"setLength:", 2)
+                taste_came(me, task, now)
+                assert my_n(me, c"stuckTries") == 0
+                assert it_counts(me, task, 206, now)
+                sound_checked(me, 206, now)
+            }
+            assert my_n(me, c"stuckTries") == 1
+            assert number(my(me, c"songPatience")) == 4.0
+            close_app(me)
+        }
+    }
+}
+
+test "a taste that never comes, or that the server refuses for now, starts the search again" {
+    provide { Rt } {
+        let me = stuck_app(42.0)
+        pass_stuck(me, 0.0, 4.0)
+        check_answered(me, 4.1)
+        pass_stuck(me, 4.5, 24.0)
+        assert my_n(me, c"stuckLooks") == 1
+        assert my_n(my(me, c"soundCheck"), c"copies") == 1
+        pass_stuck(me, 24.5, 24.5)
+        assert my_n(me, c"stuckLooks") == 2
+        assert !is_taste(my(me, c"soundCheck"))
+        check_answered(me, 24.6)
+        sound_checked(me, 200, 24.6)
+        let taste = my(me, c"soundCheck")
+        assert is_taste(taste)
+        assert it_counts(me, item(my(taste, c"tasks"), 0), 429, 24.7)
+        let _ = keep(my(taste, c"server"), c"restsUntil", amount(40.0))
+        sound_checked(me, 429, 24.7)
+        pass_stuck(me, 25.0, 39.5)
+        assert my_n(me, c"stuckLooks") == 2
+        assert my_n(me, c"stuckTries") == 0
+        pass_stuck(me, 40.0, 40.0)
+        assert my_n(me, c"stuckLooks") == 3
+        close_app(me)
+    }
+}
+
+/// The task gets the first line of an answer.
+fn answers(task: Obj, code: i64) needs { Rt } {
+    let one = Rt.send_plist(m(cls(c"NSHTTPURLResponse"), c"alloc"), Rt.sel(c"initWithURL:statusCode:HTTPVersion:headerFields:"), m(m(task, c"originalRequest"), c"URL"), code, 0, nil())
+    let _ = moo(task, c"setValue:forKey:", m(one, c"autorelease"), k(c"response"))
+    assert gi(m(task, c"response"), c"statusCode") == code
+}
+
+test "a whole song is stopped once it starts to come, and a refusal is read to its end" {
+    provide { Rt } {
+        for code in [200i64, 403i64, 404i64, 429i64, 503i64] {
+            let me = stuck_app(42.0)
+            // `on_data` and `on_done` look at the clock. However long this Mac takes, the timer counts as on time.
+            let now = Rt.media_time()
+            pass_stuck(me, now - 4.0, now)
+            check_answered(me, now)
+            tick_stuck(me, now)
+            let _ = keep(me, c"netTick", nil())
+            let task = item(my(my(me, c"soundCheck"), c"tasks"), 0)
+            answers(task, code)
+            on_data(me, Rt.sel(c"x"), nil(), task, mi(cls(c"NSMutableData"), c"dataWithLength:", 300))
+            // Only a song is stopped halfway.
+            assert (my_n(my(task, c"question"), c"over") == 1) == (code == 200)
+            if code == 200 {
+                close_app(me)
+                continue
+            }
+            assert my_n(me, c"stuckTries") == 0
+            on_done(me, Rt.sel(c"x"), nil(), task, nil())
+            // A server that refuses the song has no second copy either, however long it takes.
+            if code != 429 {
+                pass_stuck(me, now, now + 100.0)
+                assert my_n(me, c"stuckTries") == 0
+                assert my_n(me, c"stuckLooks") == 1
+                assert is_taste(my(me, c"soundCheck"))
+                // Another place in the song is a new start.
+                seek(me, 90.0)
+                pass_stuck(me, now + 100.5, now + 125.0)
+                assert my(me, c"soundCheck").ok()
+                assert !is_taste(my(me, c"soundCheck"))
+            } else {
+                assert my_n(me, c"stuckTries") == 0
+                assert number(my(server_at(me, m(m(task, c"originalRequest"), c"URL")), c"restsUntil")) > now
+            }
+            close_app(me)
+        }
+    }
+}
+
+test "with no network at all the window says that it is still trying" {
+    provide { Rt } {
+        let me = stuck_app(42.0)
+        let _ = keep(me, c"status", m(new(c"NSTextField"), c"autorelease"))
+        let now: f64 = 0.0
+        while now < 12.0 {
+            pass_stuck(me, now, now)
+            check_fails(me, now + 0.01)
+            now += 0.5
+        }
+        assert same(m(my(me, c"status"), c"stringValue"), trying_words())
+        close_app(me)
+    }
+}
+
+test "a second copy that can't be played never takes the song's place" {
+    provide { Rt } {
+        let me = stuck_app(42.0)
+        pass_stuck(me, 0.0, 4.0)
+        network_back(me, 4.1)
+        pass_stuck(me, 4.5, 4.5)
+        let first = my(me, c"playing")
+        // A page of text, as a network's sign-in window would send.
+        let copy = player_item(k(c"/etc/hosts"))
+        assert !gb(m(copy, c"asset"), c"isPlayable")
+        assert moo(m(copy, c"asset"), c"statusOfValueForKey:error:", k(c"playable"), nil()).raw == 2
+        let _ = keep(me, c"spare", copy)
+        pass_stuck(me, 5.0, 5.5)
+        assert my(me, c"playing").raw == first.raw
+        assert clock_position(me) == 42.0
+        close_app(me)
+    }
+}
+
+test "a second copy goes in only for the song that the player still holds and that is still picked" {
+    provide { Rt } {
+        for what in 0..5i64 {
+            let me = stuck_app(42.0)
+            let player = my(me, c"player")
+            let copy = keep(me, c"spare", ready_copy(me))
+            let next = player_item(sound_at(1))
+            // The player went on by itself and nothing said so.
+            if what == 1 {
+                let _ = moo(player, c"insertItem:afterItem:", next, nil())
+                let _ = m(player, c"advanceToNextItem")
+                assert m(player, c"currentItem").raw == next.raw
+            }
+            // Another song is picked, and the player doesn't have it yet.
+            if what == 2 { keep_n(me, c"index", 1) }
+            // The copy is of a song before this one.
+            if what == 3 { let _ = keep(copy, c"from", sound_at(1)) }
+            // The player holds nothing.
+            if what == 4 { let _ = m(player, c"removeAllItems") }
+            let before = m(player, c"currentItem")
+            swap_song(me, 1.0)
+            assert (m(player, c"currentItem").raw == copy.raw) == (what == 0)
+            if what != 0 { assert m(player, c"currentItem").raw == before.raw }
+            assert !my(me, c"spare").ok()
+            close_app(me)
+        }
+    }
+}
+
+test "a song that the player left by itself is not looked after" {
+    provide { Rt } {
+        let me = stuck_app(42.0)
+        let player = my(me, c"player")
+        let next = player_item(at(current(me), c"url"))
+        let _ = moo(player, c"insertItem:afterItem:", next, nil())
+        let _ = m(player, c"advanceToNextItem")
+        assert m(player, c"currentItem").raw == next.raw
+        assert gi(player, c"timeControlStatus") == 1
+        pass_stuck(me, 0.0, 30.0)
+        assert !my(me, c"soundCheck").ok()
+        assert my_n(me, c"stuckLooks") == 0
+        close_app(me)
+    }
+}
+
+test "a server that refused the song isn't asked again because the timer ran late" {
+    provide { Rt } {
+        let me = stuck_app(42.0)
+        pass_stuck(me, 0.0, 4.0)
+        check_answered(me, 4.1)
+        tick_stuck(me, 4.1)
+        let taste = my(me, c"soundCheck")
+        assert it_counts(me, copy_at(taste, 0), 403, 4.2)
+        sound_checked(me, 403, 4.2)
+        for gap in [8.0f64, 20.0, 50.0] { pass_stuck(me, gap, gap + 8.0) }
+        assert my(me, c"soundCheck").raw == taste.raw
+        assert count(my(me, c"flying")) == 0
+        // More of the song came, so it does send it.
+        let _ = keep(my(me, c"playing"), c"loaded", amount(50.0))
+        pass_stuck(me, 58.5, 63.0)
+        assert my(me, c"soundCheck").raw != taste.raw
+        assert my_n(me, c"stuckLooks") == 1
+        close_app(me)
+    }
+}
+
+test "a pause, a seek or a skip ends the small question at once, also when its server answers before the next tick" {
+    provide { Rt } {
+        for what in 0..4i64 {
+            let me = stuck_app(42.0)
+            pass_stuck(me, 0.0, 5.5)
+            let check = my(me, c"soundCheck")
+            assert sent(check) == 1
+            let other = ask_net(me, request_for(c"GET", c"https://127.0.0.1:1/v1/tracks"), k(c"large 1"), 5.6)
+            if what == 1 { set_going(me, false) }
+            if what == 2 { seek(me, 90.0) }
+            if what == 3 {
+                keep_n(me, c"index", 1)
+                put_on(me, sound_at(1))
+            }
+            assert it_counts(me, copy_at(other, 0), 200, 5.7)
+            // With nothing changed it is asked again right then.
+            assert sent(check) == if what == 0 { 2 } else { 1 }
+            close_app(me)
+        }
+    }
+}

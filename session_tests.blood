@@ -1,0 +1,282 @@
+/// What a sign-in, a sign-out and a refresh must not do to what is under way: a dialog, a drag, a change and a warning.
+namespace systole
+
+pub extern service SessionRt {
+    fn add_request(c: Obj, s: Sel, f: std.ffi.CFn<fn(Obj, Sel, Obj) -> Obj>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    @c_symbol("systole_session_request") fn request_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> Obj>
+    @c_symbol("systole_session_task") fn task_cb() -> std.ffi.CFn<fn(Obj, Sel) -> Obj>
+    fn add_q(c: Obj, s: Sel, f: std.ffi.CFn<fn(Obj, Sel) -> i64>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    @c_symbol("systole_session_dialog") fn dialog_cb() -> std.ffi.CFn<fn(Obj, Sel) -> i64>
+    fn add_obj(c: Obj, s: Sel, f: std.ffi.CFn<fn(Obj, Sel) -> Obj>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    @c_symbol("systole_session_drag") fn drag_cb() -> std.ffi.CFn<fn(Obj, Sel) -> Obj>
+}
+@c_fn("systole_session_dialog")
+pub fn session_dialog(this: Obj, cmd: Sel) -> i64 needs { Rt } {
+    if my_n(this, c"switch") == 1 { signed_out(my(this, c"app")) }
+    my_n(this, c"answer")
+}
+test "a yes counts only for the account that the dialog opened with" {
+    provide { Rt, SessionRt } {
+        let c = Rt.pair(cls(c"NSObject"), c"SystoleSessionDialog", 0)
+        assert SessionRt.add_q(c, Rt.sel(c"runModal"), SessionRt.dialog_cb(), c"q@:")
+        Rt.register(c)
+        let alert = m(m(c, c"new"), c"autorelease")
+        let me = visiting_app()
+        let _ = keep(alert, c"app", me)
+        keep_n(alert, c"answer", 1001)
+        assert !agreed(me, alert)
+        keep_n(alert, c"answer", 1000)
+        assert agreed(me, alert)
+        keep_n(alert, c"switch", 1)
+        assert !agreed(me, alert)
+    }
+}
+
+test "a sign-in that another replaced leaves room to renew the saved one" {
+    provide { Rt } {
+        let me = visiting_app()
+        // An older sign-in has reached the exchange step. Another Allow changes loginState
+        // but its browser is then cancelled. No renewal is running.
+        let _ = keep(me, c"loginState", k(c"first"))
+        let old = mock_request(me, k(c"token new"))
+        let _ = keep(old, c"login", my(me, c"loginState"))
+        keep_n(me, c"tokenAsked", 1)
+        let _ = keep(me, c"loginState", k(c"second"))
+        on_done(me, Rt.sel(c"done:"), nil(), old, nil())
+        assert my(me, c"refresh").ok()
+        assert !my(me, c"token").ok()
+        assert my_n(me, c"tokenAsked") == 0
+    }
+}
+
+@c_fn("systole_session_request")
+pub fn session_request(this: Obj, cmd: Sel, value: Obj) -> Obj needs { Rt } {
+    if cmd.raw == Rt.sel(c"setTaskDescription:").raw { return keep(this, c"label", value) }
+    let task = m(new(c"SystoleSessionNet"), c"autorelease")
+    let _ = keep(task, c"request", value)
+    let _ = mo(my(this, c"sentRequests"), c"addObject:", task)
+    task
+}
+@c_fn("systole_session_task")
+pub fn session_task(this: Obj, cmd: Sel) -> Obj needs { Rt } {
+    if cmd.raw == Rt.sel(c"taskDescription").raw { return my(this, c"label") }
+    if cmd.raw == Rt.sel(c"originalRequest").raw { return my(this, c"request") }
+    nil()
+}
+fn session_requests(me: Obj) -> Obj needs { Rt, SessionRt } {
+    if !cls(c"SystoleSessionNet").ok() {
+        let c = Rt.pair(cls(c"NSObject"), c"SystoleSessionNet", 0)
+        for name in [c"dataTaskWithRequest:", c"setTaskDescription:"] {
+            let _ = SessionRt.add_request(c, Rt.sel(name), SessionRt.request_cb(), c"@@:@")
+        }
+        for name in [c"taskDescription", c"response", c"resume", c"originalRequest"] {
+            let _ = SessionRt.add_obj(c, Rt.sel(name), SessionRt.task_cb(), c"@@:")
+        }
+        Rt.register(c)
+    }
+    let net = keep(me, c"net", m(new(c"SystoleSessionNet"), c"autorelease"))
+    keep(net, c"sentRequests", list())
+}
+test "a playlist change after a replaced sign-in is still sent" {
+    provide { Rt, SessionRt } {
+        let me = visiting_app()
+        let sent = session_requests(me)
+        let _ = keep(me, c"loginState", k(c"first"))
+        ask_token(me, k(c"test"), k(c"token new"))
+        assert count(sent) == 1
+        let old = item(sent, 0)
+        let _ = keep(me, c"loginState", k(c"second"))
+        on_done(me, Rt.sel(c"done:"), nil(), old, nil())
+        status(me, k(c"Spotify sign-in was cancelled."))
+        add_to_list(me, k(c"a"), mo(cls(c"NSArray"), c"arrayWithObject:", song_uri(77)), k(c"Mine"))
+        for _ in 0..4 { ask_again_now(me) }
+        assert questions(me, c"did add a ") == 1
+        assert under_way(me, k(c"a"), nil())
+        assert my_n(me, c"changesOut") == 1
+        assert count(sent) == 2 && same(m(item(sent, 1), c"taskDescription"), k(c"token"))
+    }
+}
+
+test "signing out before a like was sent says that it was not made" {
+    provide { Rt } {
+        let me = visiting_app()
+        let _ = keep(me, c"status", m(new(c"NSTextField"), c"autorelease"))
+        like_on_spotify(me, song(1))
+        assert questions(me, c"did like ") == 1
+        assert starts(early_status(me), c"Saved to your Spotify likes")
+        signed_out(me)
+        assert my_n(me, c"changesOut") == 0
+        assert questions(me, c"did like ") == 0
+        assert !starts(early_status(me), c"Saved to your Spotify likes")
+    }
+}
+
+
+@c_fn("systole_session_drag")
+pub fn session_drag(this: Obj, cmd: Sel) -> Obj needs { Rt } {
+    if cmd.raw == Rt.sel(c"draggingSource").raw { return my(this, c"table") }
+    if cmd.raw == Rt.sel(c"draggingPasteboard").raw { return this }
+    my(this, c"items")
+}
+fn start_session_drag(me: Obj, row: i64) -> Obj needs { Rt, SessionRt } {
+    if !cls(c"SystoleSessionDrag").ok() {
+        let c = Rt.pair(cls(c"NSObject"), c"SystoleSessionDrag", 0)
+        for name in [c"draggingPasteboard", c"pasteboardItems", c"draggingSource"] {
+            let _ = SessionRt.add_obj(c, Rt.sel(name), SessionRt.drag_cb(), c"@@:")
+        }
+        Rt.register(c)
+    }
+    let session = m(new(c"SystoleSessionDrag"), c"autorelease")
+    let table = keep(session, c"table", my(me, c"tableLarge"))
+    let words = on_writer(me, Rt.sel(c"write:"), table, row)
+    let entry = m(new(c"NSPasteboardItem"), c"autorelease")
+    let _ = moo(entry, c"setString:forType:", words, k(c"public.utf8-plain-text"))
+    let _ = keep(session, c"items", mo(cls(c"NSArray"), c"arrayWithObject:", entry))
+    session
+}
+test "a top song dropped on a playlist is the one picked up, also when a refresh moved it" {
+    provide { Rt, SessionRt } {
+        let me = visiting_app()
+        let target = keep(me, c"tableLists", m(new(c"NSTableView"), c"autorelease"))
+        let _ = keep(me, c"meId", k(c"you"))
+        let rail = spotify_lists(at(playlists(0, 1, false), c"items"))
+        put(item(rail, 0), c"ownerId", k(c"you"))
+        let _ = keep(me, c"rowsLists", rail)
+        show_section(me, 14)
+        list_page(me, at(take_question(me, c"list "), c"what"), answer([12,13], 0), 200)
+        leave(me)
+        show_section(me, 14)
+        assert results(me) == [12,13]
+        let drag = start_session_drag(me, 1)
+        assert same(dragged_words(drag), pick_up(me, 1))
+        assert on_hover(me, Rt.sel(c"hover:"), target, drag, 0, 0) == 1
+        list_page(me, at(take_question(me, c"list "), c"what"), answer([13,12], 0), 200)
+        assert results(me) == [13,12]
+        let accepted = on_drop(me, Rt.sel(c"drop:"), target, drag, 0, 0)
+        let add = take_question(me, c"did add ")
+        assert !accepted || same(item(at(at(add, c"body"), c"uris"), 0), song_uri(13))
+    }
+}
+
+fn session_episodes(from: i64, total: i64) -> Obj needs { Rt } {
+    let episodes = list()
+    for n in from..from+total {
+        let row = json_of(c"uri", uri_of(c"episode", number_word(n)))
+        put(row, c"name", number_word(n))
+        let _ = mo(episodes, c"addObject:", json_of(c"episode", row))
+    }
+    let answer = json_of(c"items", episodes)
+    put(answer, c"total", num(total))
+    answer
+}
+
+test "an episode dropped from Show all is the one picked up, also when a refresh moved it" {
+    provide { Rt, SessionRt } {
+        let me = visiting_app()
+        let target = keep(me, c"tableLists", m(new(c"NSTableView"), c"autorelease"))
+        let _ = keep(me, c"meId", k(c"you"))
+        let rail = spotify_lists(at(playlists(0, 1, false), c"items"))
+        put(item(rail, 0), c"ownerId", k(c"you"))
+        let _ = keep(me, c"rowsLists", rail)
+        show_section(me, 12)
+        list_page(me, at(take_question(me, c"list "), c"what"), things(0, 3, 3), 200)
+        shelf_came(me, at(take_question(me, c"strip "), c"what"), session_episodes(0, 12), 200)
+        leave(me)
+        show_section(me, 12)
+        press_all(me)
+        assert results(me) == up_to(12)
+        let drag = start_session_drag(me, 1)
+        assert same(dragged_words(drag), pick_up(me, 1))
+        assert on_hover(me, Rt.sel(c"hover:"), target, drag, 0, 0) == 1
+        shelf_came(me, at(take_question(me, c"strip "), c"what"), session_episodes(1, 12), 200)
+        assert results(me)[1] == 2
+        let accepted = on_drop(me, Rt.sel(c"drop:"), target, drag, 0, 0)
+        let add = take_question(me, c"did add ")
+        if accepted {
+            let uri = item(at(at(add, c"body"), c"uris"), 0)
+            assert !same(uri, k(c"spotify:episode:2"))
+            assert same(uri, k(c"spotify:episode:1"))
+        }
+    }
+}
+
+
+/// Signed out with a like that was never sent, and in again. The token's own answer isn't used, as it writes to the keychain.
+fn after_lost_like() -> Obj needs { Rt } {
+    let me = visiting_app()
+    for name in shelf_names() { let _ = shelf(me, name, c"") }
+    let _ = keep(me, c"status", m(new(c"NSTextField"), c"autorelease"))
+    like_on_spotify(me, song(19))
+    signed_out(me)
+    status(me, k(c"Allow Systole in your browser…"))
+    let _ = keep(me, c"refresh", k(c"again"))
+    keep_n(me, c"tokenAsked", 1)
+    load_saved(me)
+    show_section(me, 10)
+    me
+}
+test "the warning about a dropped change outlasts what Home says while it loads" {
+    provide { Rt } {
+        let me = after_lost_like()
+        assert questions(me, c"did like ") == 0 && my_n(me, c"changesOut") == 0
+        assert my_n(me, c"homeLikes") == 1
+        list_page(me, my(liked_list(me), c"what"), answer([12, 13], 0), 200)
+        assert starts(early_status(me), c"Your last change wasn't made")
+        // Not even something else that happened takes its place.
+        say_briefly(me, k(c"Added to Mine"))
+        note(me, k(c"Loading…"))
+        assert starts(early_status(me), c"Your last change wasn't made")
+        // Until it is read, the app has to be in front; tests never are.
+        for _ in 0..50 { tick_words(me, false) }
+        assert starts(early_status(me), c"Your last change wasn't made")
+        // Home is there by now, so nothing of it may stay behind.
+        status(me, k(c""))
+        for _ in 0..18 { tick_words(me, true) }
+        assert starts(early_status(me), c"Your last change wasn't made")
+        for _ in 0..3 { tick_words(me, true) }
+        assert gi(early_status(me), c"length") == 0
+        say_briefly(me, k(c"Added to Mine"))
+        assert same(early_status(me), k(c"Added to Mine"))
+    }
+}
+test "a change that was queued behind a sign-in is sent once that one is replaced" {
+    provide { Rt, SessionRt } {
+        let me = visiting_app()
+        let sent = session_requests(me)
+        let _ = keep(me, c"loginState", k(c"first"))
+        ask_token(me, k(c"test"), k(c"token new"))
+        add_to_list(me, k(c"a"), mo(cls(c"NSArray"), c"arrayWithObject:", song_uri(77)), k(c"Mine"))
+        assert count(sent) == 1
+        let _ = keep(me, c"loginState", k(c"second"))
+        on_done(me, Rt.sel(c"done:"), nil(), item(sent, 0), nil())
+        assert count(sent) == 2 && same(m(item(sent, 1), c"taskDescription"), k(c"token"))
+    }
+}
+test "the end of a replaced sign-in doesn't end the wait for the newer one" {
+    provide { Rt, SessionRt } {
+        let me = visiting_app()
+        let sent = session_requests(me)
+        for state in [c"first", c"second"] {
+            let _ = keep(me, c"loginState", k(state))
+            ask_token(me, k(c"test"), k(c"token new"))
+        }
+        on_done(me, Rt.sel(c"done:"), nil(), item(sent, 0), nil())
+        assert my_n(me, c"tokenAsked") == 1
+    }
+}
+test "every copy of a question counts for the account that asked it" {
+    provide { Rt, SessionRt } {
+        let me = visiting_app()
+        let sent = session_requests(me)
+        let _ = keep(me, c"token", k(c"old"))
+        let _ = keep(me, c"tokenEnds", amount(Rt.now() + 1000.0))
+        api(me, k(c"/me/library/contains"), k(c"has spotify:track:1"))
+        // A server that went silent is asked once more.
+        send_copy(me, my(item(sent, 0), c"question"), Rt.media_time())
+        signed_out(me)
+        assert count(sent) == 2
+        let copy = item(sent, 1)
+        assert is_from_before(me, my(copy, c"question"))
+        assert !can_repeat(me, my(copy, c"question"), Rt.media_time())
+    }
+}

@@ -114,7 +114,7 @@ open Systole.app
 ## How it works
 
 `cocoa.blood` calls the Objective-C runtime directly, with no C or Swift. `player.blood` has the
-catalogue and playback, `scan.blood` the music on this Mac, `saves.blood` the files that keep the queue, Favourites, the songs heard and Liked songs, `spotify.blood` runs Soloist and talks to the Web API, `lists.blood`
+catalogue and playback, `net.blood` asks again when a server goes silent, `stuck.blood` does that for a song that plays, `scan.blood` the music on this Mac, `saves.blood` the files that keep the queue, Favourites, the songs heard and Liked songs, `spotify.blood` runs Soloist and talks to the Web API, `lists.blood`
 keeps the lists you opened in memory and checks them when you open them again, `home.blood`
 has Home and the album and artist pages, `extras.blood` the listening memory, lyrics and sleep timer, `library.blood`
 everything that changes your Spotify library, `edit.blood` picking songs and editing a playlist, `sound.blood` this Mac's

@@ -1014,17 +1014,16 @@ test "a playlist is read once when one part of a removal is refused before the o
     }
 }
 
-test "a row of the large list carries what the drop compares, and one of Up next only its number" {
+test "a row of the large list and one of Up next carry what the drop compares" {
     provide { Rt } {
         let me = own_list(up_to(10))
         let large = keep(me, c"tableLarge", m(new(c"NSTableView"), c"autorelease"))
         let next = keep(me, c"tableNext", m(new(c"NSTableView"), c"autorelease"))
-        let _ = keep(me, c"rowsNext", rows_for([1, 2]))
         let writer = Rt.sel(c"tableView:pasteboardWriterForRow:")
         let picked = on_writer(me, writer, large, 4)
         assert same(picked, drag_note(me, 4))
         assert dragged(pick_up(me, 4)) == [4]
-        assert same(on_writer(me, writer, next, 1), k(c"1"))
+        assert same(on_writer(me, writer, next, 1), next_note(me, 1))
         assert !on_writer(me, writer, large, 10).ok()
     }
 }

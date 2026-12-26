@@ -691,12 +691,12 @@ pub fn on_keys(this: Obj, cmd: Sel, field: Obj, text: Obj, key: Sel) -> bool nee
     true
 }
 
-// ---- Dragging: in "Up next", in a playlist of yours, and from a list onto a playlist. What is dragged is the row's number, with more words after it for a song in the large list.
+// ---- Dragging: in "Up next", in a playlist of yours, and from a list onto a playlist. What is dragged is the row's number, with more words after it that tell which song it is.
 
 @c_fn("systole_writer")
 pub fn on_writer(this: Obj, cmd: Sel, table: Obj, row: i64) -> Obj needs { Rt } {
     let fits = if is_table(this, table, c"tableNext") { my_n(this, c"follow") == 0 } else { is_table(this, table, c"tableLarge") && is_song(item(rows_of(this, table), row)) }
-    if !fits { nil() } else if is_table(this, table, c"tableLarge") { drag_note(this, row) } else { number_word(row) }
+    if !fits { nil() } else if is_table(this, table, c"tableLarge") { drag_note(this, row) } else { next_note(this, row) }
 }
 @c_fn("systole_hover")
 pub fn on_hover(this: Obj, cmd: Sel, table: Obj, info: Obj, row: i64, how: u64) -> u64 needs { Rt } {
@@ -707,15 +707,15 @@ pub fn on_hover(this: Obj, cmd: Sel, table: Obj, info: Obj, row: i64, how: u64) 
 }
 @c_fn("systole_drop")
 pub fn on_drop(this: Obj, cmd: Sel, table: Obj, info: Obj, row: i64, how: u64) -> bool needs { Rt } {
-    let words = dragged_words(info)
-    let rows = dragged(words)
-    if rows.len() == 0 { return false }
-    if is_table(this, table, c"tableLists") {
-        let songs = list()
-        for r in rows { let _ = mo(songs, c"addObject:", item(my(this, c"rowsLarge"), r)) }
-        let to = item(rows_of(this, table), row)
-        add_to_list(this, at(to, c"list"), uris_of(songs), at(to, c"title"))
-    } else if is_table(this, table, c"tableLarge") { return drop_songs(this, words, row) } else { reorder(this, rows[0], row) }
+    drop_at(this, table, dragged_words(info), row)
+}
+fn drop_at(me: Obj, table: Obj, words: Obj, row: i64) -> bool needs { Rt } {
+    // macOS gives -1 when the rows under the mouse went away.
+    if count(words) == 0 || row < 0 { return false }
+    if is_table(me, table, c"tableLarge") { return drop_songs(me, words, row) }
+    if is_table(me, table, c"tableNext") { return drop_in_line(me, item(words, 0), row) }
+    let to = item(rows_of(me, table), row)
+    add_to_list(me, at(to, c"list"), uris_of(held_songs(words)), at(to, c"title"))
     true
 }
 
@@ -1254,6 +1254,10 @@ fn beat(side: f64, tile: bool) -> Obj needs { Rt } {
 // ---- Keeping the screen true.
 
 fn status(me: Obj, text: Obj) needs { Rt } {
+    if my(me, c"firm").ok() {
+        let _ = keep(me, c"nextNote", text)
+        return
+    }
     // A list that arrives has nothing to say, and that doesn't cut short what was just said, or drop what waits after it.
     if gi(text, c"length") == 0 && my_n(me, c"brief") > 1 { return }
     let _ = keep(me, c"nextNote", nil())
@@ -1267,7 +1271,22 @@ fn status(me: Obj, text: Obj) needs { Rt } {
 /// Says what just happened, and takes it back after about three seconds.
 fn say_briefly(me: Obj, text: Obj) needs { Rt } {
     status(me, text)
-    keep_n(me, c"brief", 6)
+    if !my(me, c"firm").ok() { keep_n(me, c"brief", 6) }
+}
+/// Says something that has to be read: nothing takes its place until the app was in front for ten seconds.
+fn say_firmly(me: Obj, text: Obj) needs { Rt } {
+    say_briefly(me, text)
+    let _ = keep(me, c"firm", text)
+    keep_n(me, c"brief", 20)
+}
+/// Twice a second: takes back what was said, for what waits after it.
+fn tick_words(me: Obj, in_front: bool) needs { Rt } {
+    let brief = my_n(me, c"brief")
+    if brief == 0 || my(me, c"firm").ok() && !in_front { return }
+    keep_n(me, c"brief", brief - 1)
+    if brief > 1 { return }
+    let _ = keep(me, c"firm", nil())
+    status(me, my(me, c"nextNote"))
 }
 /// Says that something didn't come, after whatever is being said briefly: that can be about a change that was lost.
 fn note(me: Obj, text: Obj) needs { Rt } { if my_n(me, c"brief") > 1 { let _ = keep(me, c"nextNote", text) } else { status(me, text) } }
