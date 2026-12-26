@@ -844,7 +844,12 @@ fn token_arrived(me: Obj, json: Obj, signing: bool) needs { Rt } {
     show_link(me)
     let later = my(me, c"later")
     let _ = keep(me, c"later", list())
-    for i in 0..count(later) { ask_spotify(me, at(item(later, i), c"how"), at(item(later, i), c"path"), at(item(later, i), c"body"), at(item(later, i), c"what")) }
+    for i in 0..count(later) {
+        let one = item(later, i)
+        let what = at(one, c"what")
+        // The page it was asked for can have been left while the token was on its way.
+        if is_needed(me, what) { ask_spotify(me, at(one, c"how"), at(one, c"path"), at(one, c"body"), what) } else { stop_asking(me, what) }
+    }
     cover_goes_on(me)
 }
 
@@ -977,6 +982,7 @@ fn is_needed(me: Obj, what: Obj) -> bool needs { Rt } {
     if has_start(what, c"more ") { return same(what, my(me, c"wantMore")) }
     let words = mo(what, c"componentsSeparatedByString:", k(c" "))
     // Asked for a page or the playing song, it is of no use once that has gone. After a failed change it always is.
+    if has_start(what, c"about ") { return my_n(me, c"section") == 7 && same(item(words, 1), my(me, c"openList")) }
     if has_start(what, c"has ") { return count(words) >= 3 || same(item(words, 1), page_uri(me)) || same(item(words, 1), at(current(me), c"id")) }
     true
 }
@@ -984,6 +990,12 @@ fn is_needed(me: Obj, what: Obj) -> bool needs { Rt } {
 fn stop_asking(me: Obj, what: Obj) needs { Rt } {
     let one = waiting_list(me, what)
     if one.ok() { let _ = keep(one, c"what", nil()) }
+    if has_start(what, c"about ") {
+        let about = mi(what, c"substringFromIndex:", 6)
+        let list = kept_list(me, songs_path(item(mo(about, c"componentsSeparatedByString:", k(c" ")), 0)))
+        // Its first page would wait for this snapshot for good, so that is asked for anew as well.
+        if my_n(list, c"marking") == 1 && same(my(list, c"about"), about) { for name in [c"what", c"held"] { let _ = keep(list, name, nil()) } }
+    }
     // Words typed before another sign-in aren't searched for the new account.
     if is_small(me, what) && my_n(me, c"smallTurn") == my_n(me, c"accountTurn") { keep_n(me, c"smallCut", 1) }
 }

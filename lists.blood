@@ -424,7 +424,8 @@ fn list_page(me: Obj, what: Obj, answer: Obj, code: i64) needs { Rt } {
         // From here on a snapshot could be of a later state than the first page.
         keep_n(one, c"marking", 0)
         // One that was sent twice is asked for as after an outage, which finds out whether the list changed.
-        if my_n(one, c"latePage") == 1 && my_n(one, c"overlaps") == 0 && is_checked(one) {
+        let doubted = my_n(one, c"latePage") == 1 && my_n(one, c"overlaps") == 0 && is_checked(one)
+        if doubted && (is_open(me, one) || for_hearts(me, one)) {
             ask_page(me, one, my_n(one, c"from"), true)
             return
         }
@@ -442,6 +443,15 @@ fn list_page(me: Obj, what: Obj, answer: Obj, code: i64) needs { Rt } {
             json = rest
             keep_n(one, c"from", my_n(one, c"from") + 1)
         }
+        let rows = if my(one, c"coming").ok() { my(one, c"coming") } else { my(one, c"rows") }
+        let more = list_rows(one, json, my_n(one, c"from"))
+        // Only a playlist can have a song twice. One past the end of the list counts here too: another took its place further up.
+        let fresh = if is_checked(one) { without(more, ids_of(rows)) } else { more }
+        changed = changed || count(fresh) < count(more)
+        if changed && resumed {
+            start_over(me, one)
+            return
+        }
         // The pages after an overlap end elsewhere, but the list ends where it always does.
         let room = most_read(one) - my_n(one, c"from")
         if resumed && room > 0 && count(at(json, c"items")) > room {
@@ -449,19 +459,12 @@ fn list_page(me: Obj, what: Obj, answer: Obj, code: i64) needs { Rt } {
             put(rest, c"total", at(json, c"total"))
             put(rest, c"next", k(c"more"))
             json = rest
-        }
-        let rows = if my(one, c"coming").ok() { my(one, c"coming") } else { my(one, c"rows") }
-        let more = list_rows(one, json, my_n(one, c"from"))
-        // Only a playlist can have a song twice.
-        let fresh = if is_checked(one) { without(more, ids_of(rows)) } else { more }
-        changed = changed || count(fresh) < count(more)
-        if changed && resumed {
-            start_over(me, one)
-            return
+            // All of them are new, or the list would have started over.
+            fresh = list_rows(one, json, my_n(one, c"from"))
         }
         let _ = mo(rows, c"addObjectsFromArray:", fresh)
-        // Changed elsewhere while it loaded: good enough to show, not to keep.
-        if changed {
+        // Changed elsewhere while it loaded, or nobody looked whether it did: good enough to show, not to keep.
+        if changed || doubted {
             keep_n(one, c"drifted", 1)
             keep_n(one, c"unsure", 1)
         }
