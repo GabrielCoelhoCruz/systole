@@ -195,6 +195,7 @@ fn forget_likes(me: Obj) needs { Rt } {
         let _ = keep(me, c"spotSmall", nil())
         show_found(me, true)
     }
+    claim_sources(me, k(c"nobody"))
 }
 /// Spotify said who is signed in. When the likes or the Home from the last launch are someone else's, both go, with the
 /// sidebar, and this account's are read.
@@ -215,7 +216,7 @@ fn i_am(me: Obj, id: Obj) needs { Rt } {
     }
     let _ = keep(me, c"meId", id)
     home_of(me, id)
-    show_source(me)
+    if text_of(id) { claim_sources(me, id) }
 }
 
 // ---- Asking.

@@ -603,3 +603,52 @@ test "a playlist's name that only the last account's sidebar knew goes with that
         assert same(said_from(me), k(c""))
     }
 }
+
+test "a page that was played before Spotify said who is signed in still belongs to that account" {
+    provide { Rt } {
+        for known in [true, false] {
+            let me = signed_app()
+            let _ = keep(me, c"fromName", m(new(c"NSTextField"), c"autorelease"))
+            keep_n(me, c"section", 7)
+            let _ = keep(me, c"openList", k(c"p"))
+            let _ = keep(me, c"openTitle", k(c"Mine"))
+            let from = page_source(me)
+            // One of each song, as the queue has them.
+            let _ = keep(me, c"queue", list())
+            for i in 0..2i64 { let _ = mo(my(me, c"queue"), c"addObject:", started_from(song(i), from)) }
+            show_source(me)
+            assert same(said_from(me), k(c"Playing from Mine"))
+            if known { i_am(me, k(c"first")) }
+            assert same(said_from(me), k(c"Playing from Mine"))
+            signed_out(me)
+            assert same(said_from(me), k(c""))
+            sign_in_next(me)
+            i_am(me, k(c"second"))
+            assert same(said_from(me), k(c""))
+            signed_out(me)
+            i_am(me, k(c"first"))
+            // Nobody can say whose it was if Spotify never did.
+            assert same(said_from(me), if known { k(c"Playing from Mine") } else { k(c"") })
+            assert same(at(at(item(my(me, c"queue"), 1), c"from"), c"who"), at(playing_from(me), c"who")) == known
+        }
+    }
+}
+
+test "the name goes at once when another account signs in without a sign-out" {
+    provide { Rt } {
+        let me = signed_app()
+        let _ = keep(me, c"fromName", m(new(c"NSTextField"), c"autorelease"))
+        i_am(me, k(c"first"))
+        keep_n(me, c"section", 7)
+        let _ = keep(me, c"openTitle", k(c"Mine"))
+        let _ = mo(keep(me, c"queue", list()), c"addObject:", started_from(song(1), page_source(me)))
+        show_source(me)
+        assert same(said_from(me), k(c"Playing from Mine"))
+        // What a sign-in does before it asks who this is.
+        forget_home(me)
+        forget_likes(me)
+        assert same(said_from(me), k(c""))
+        i_am(me, k(c"first"))
+        assert same(said_from(me), k(c"Playing from Mine"))
+    }
+}

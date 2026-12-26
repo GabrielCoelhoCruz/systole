@@ -679,8 +679,21 @@ fn my_id(me: Obj) -> Obj needs { Rt } {
 }
 /// A source that only this account has: the next one doesn't see its name.
 fn own_source(me: Obj, from: Obj) -> Obj needs { Rt } {
-    put(from, c"who", my_id(me))
+    let id = my_id(me)
+    if id.ok() { put(from, c"who", id) } else {
+        if !my(me, c"unclaimed").ok() { let _ = keep(me, c"unclaimed", list()) }
+        let _ = mo(my(me, c"unclaimed"), c"addObject:", from)
+    }
     from
+}
+/// Spotify said whose the sources are that were made before that. After a sign-out nobody will, so they are nobody's.
+fn claim_sources(me: Obj, id: Obj) needs { Rt } {
+    let all = my(me, c"unclaimed")
+    let _ = keep(me, c"unclaimed", nil())
+    // The songs in the queue have the same objects.
+    for i in 0..count(all) { put(item(all, i), c"who", id) }
+    if count(all) > 0 { save_list(me, c"queue") }
+    show_source(me)
 }
 /// The open page as a source, or nil for search results and shelves, which are no place to go back to.
 fn page_source(me: Obj) -> Obj needs { Rt } {
