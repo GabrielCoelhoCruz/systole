@@ -567,3 +567,25 @@ test "a server that refused the song isn't asked again because the timer ran lat
         close_app(me)
     }
 }
+
+test "a pause, a seek or a skip ends the small question at once, also when its server answers before the next tick" {
+    provide { Rt } {
+        for what in 0..4i64 {
+            let me = stuck_app(42.0)
+            pass_stuck(me, 0.0, 5.5)
+            let check = my(me, c"soundCheck")
+            assert sent(check) == 1
+            let other = ask_net(me, request_for(c"GET", c"https://127.0.0.1:1/v1/tracks"), k(c"large 1"), 5.6)
+            if what == 1 { set_going(me, false) }
+            if what == 2 { seek(me, 90.0) }
+            if what == 3 {
+                keep_n(me, c"index", 1)
+                put_on(me, sound_at(1))
+            }
+            assert it_counts(me, copy_at(other, 0), 200, 5.7)
+            // With nothing changed it is asked again right then.
+            assert sent(check) == if what == 0 { 2 } else { 1 }
+            close_app(me)
+        }
+    }
+}
