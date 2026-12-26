@@ -244,6 +244,9 @@ fn take_from_list(me: Obj, songs: Obj) needs { Rt } {
         }
     }
     let _ = keep(me, c"rowsAll", kept)
+    // Songs added before the list is read again go after what is left. If Spotify refuses, `did` forgets the list.
+    let one = kept_list(me, list_path(me))
+    if one.ok() { for name in [c"total", c"reached"] { keep_n(one, name, my_n(one, name) - gone) } }
     list_edited(me)
     let _ = mo(my(me, c"tableLarge"), c"deselectAll:", nil())
     tidy(me)

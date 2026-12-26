@@ -731,3 +731,61 @@ test "a playlist that grew here is right once it is read again" {
         assert my_n(grown(me), c"unsure") == 0
     }
 }
+
+/// Takes the songs in these rows out of the open playlist, without an answer from Spotify yet.
+fn take_rows(me: Obj, rows: Vec<i64>) needs { Rt } {
+    let songs = list()
+    for i in rows { let _ = mo(songs, c"addObject:", item(my(me, c"rowsAll"), i)) }
+    take_from_list(me, songs)
+}
+
+test "a song added after others were taken out follows the last one" {
+    provide { Rt } {
+        // Spotify can answer the question about the added song first.
+        for taken_first in [true, false] {
+            let me = growing_app(10, 10, true)
+            // 500 is in the playlist twice, and both go.
+            add_and_agree(me, [500, 501, 500])
+            let _ = keep(me, c"later", list())
+            take_rows(me, [0, 10])
+            let what = at(item(my(me, c"later"), 0), c"what")
+            if taken_first { did(me, what, nil(), 200) }
+            add_and_agree(me, [502])
+            if !taken_first { did(me, what, nil(), 200) }
+            let rows = my(me, c"rowsAll")
+            assert on_screen(me) == [1, 2, 3, 4, 5, 6, 7, 8, 9, 501, 502]
+            for i in 0..11i64 { assert spot_of(item(rows, i)) == i }
+            assert my_n(grown(me), c"total") == 11
+            move_songs(me, [10], 0)
+            assert number(at(at(m(my(me, c"later"), c"lastObject"), c"body"), c"range_start")) == 10.0
+        }
+    }
+}
+
+test "songs taken out of a playlist that isn't all here leave as many to read" {
+    provide { Rt } {
+        let me = growing_app(50, 80, true)
+        take_rows(me, [3, 4])
+        assert my_n(grown(me), c"total") == 78
+        assert my_n(grown(me), c"reached") == 48
+        assert my_n(grown(me), c"unsure") == 1
+    }
+}
+
+test "a playlist is read from the start when Spotify refuses to take songs out" {
+    provide { Rt } {
+        let me = growing_app(10, 10, true)
+        take_rows(me, [0])
+        let what = at(item(my(me, c"later"), 0), c"what")
+        let _ = keep(me, c"later", list())
+        // The answer comes on another page, as there is no window here to draw the playlist in again.
+        keep_n(me, c"section", 10)
+        did(me, what, nil(), 500)
+        assert !grown(me).ok()
+        open_at(me, 7, c"a")
+        let _ = serve(me, up_to(10), c"one")
+        assert on_screen(me) == up_to(10)
+        assert my_n(grown(me), c"total") == 10
+        assert my_n(grown(me), c"unsure") == 0
+    }
+}
