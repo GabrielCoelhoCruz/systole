@@ -577,10 +577,10 @@ fn forget_pages(me: Obj) needs { Rt } {
     if my(me, c"strip").ok() && my_n(me, c"section") != 4 { fill_shelf(me, my(me, c"strip"), list()) }
     let _ = keep(me, c"trail", list())
     let _ = mb(my(me, c"back"), c"setHidden:", true)
-    for name in [c"openShelf", c"nextShelf", c"nextPages", c"wantPage"] { let _ = keep(me, name, nil()) }
+    for name in [c"openShelf", c"nextShelf", c"nextPages", c"wantPage", c"beforeOpen"] { let _ = keep(me, name, nil()) }
     if my_n(me, c"before") > 4 {
         keep_n(me, c"before", 10)
-        for name in [c"beforeOpen", c"beforeRows"] { let _ = keep(me, name, nil()) }
+        let _ = keep(me, c"beforeRows", nil())
     }
 }
 /// Takes up what `here` wrote down; showing it is left to the caller.

@@ -567,9 +567,10 @@ fn tick_spotify(me: Obj) needs { Rt } {
 fn token_place() -> Obj needs { Rt } {
     let q = dict()
     put(q, c"class", k(c"genp"))
-    // A copy with another identity, as tests use, keeps a sign-in of its own.
+    // Only the app itself has this one. A copy with another identity keeps a sign-in of its own, and so does a program with
+    // none, as `blood test` runs: it must never reach the sign-in of the app on this Mac.
     let id = m(m(cls(c"NSBundle"), c"mainBundle"), c"bundleIdentifier")
-    put(q, c"svce", if !id.ok() || same(id, k(c"local.systole")) { k(c"Systole Spotify") } else { join(k(c"Systole Spotify "), id) })
+    put(q, c"svce", if same(id, k(c"local.systole")) { k(c"Systole Spotify") } else { join(k(c"Systole Spotify "), if id.ok() { id } else { k(c"no bundle") }) })
     put(q, c"acct", k(c"refresh"))
     q
 }
@@ -581,6 +582,7 @@ fn drop_token(me: Obj) needs { Rt } {
 /// All that signing out does apart from the keychain, so a test can do it too. Nothing of the account stays on this Mac.
 fn signed_out(me: Obj) needs { Rt } {
     for name in [c"refresh", c"token"] { let _ = keep(me, name, nil()) }
+    forget_questions(me)
     forget_home(me)
     forget_likes(me)
     let _ = keep(me, c"savedIds", dict())
@@ -591,6 +593,30 @@ fn signed_out(me: Obj) needs { Rt } {
         keep_n(me, c"unsaved", 0)
         status(me, k(c""))
     }
+}
+/// Another account may come next, so nothing read for this one is asked again or answered. `forget_pages` ends the ways back.
+/// What the open catalogue is asked goes on, and so do changes and the token they can wait for: without that token's answer
+/// a change would be made with the next account's.
+fn forget_questions(me: Obj) needs { Rt } {
+    let later = my(me, c"later")
+    let changes = list()
+    for i in 0..count(later) { if has_start(at(item(later, i), c"what"), c"did ") { let _ = mo(changes, c"addObject:", item(later, i)) } }
+    let _ = keep(me, c"later", changes)
+    let again = my(me, c"again")
+    let i = count(again) - 1
+    while i >= 0 {
+        if is_api(at(item(again, i), c"path")) { let _ = mi(again, c"removeObjectAtIndex:", i) }
+        i -= 1
+    }
+    let missed = my(me, c"missed")
+    let names = m(missed, c"allKeys")
+    for i in 0..count(names) { if is_api(at(mo(missed, c"objectForKey:", item(names, i)), c"path")) { let _ = mo(missed, c"removeObjectForKey:", item(names, i)) } }
+    let all = copy_list(my(me, c"flying"))
+    for i in 0..count(all) {
+        let q = item(all, i)
+        if is_get(q) && is_api(m(m(my(q, c"request"), c"URL"), c"absoluteString")) { end_question(me, q) }
+    }
+    let _ = keep(me, c"doubts", nil())
 }
 /// Keeps the sign-in for the next launch.
 fn store_token(me: Obj, token: Obj) needs { Rt } {
@@ -810,6 +836,8 @@ fn token_arrived(me: Obj, json: Obj, signing: bool) needs { Rt } {
 
 fn api(me: Obj, path: Obj, what: Obj) needs { Rt } { ask_spotify(me, k(c"GET"), path, nil(), what) }
 
+/// Whether an address is of Spotify's Web API, in full or from its root.
+fn is_api(path: Obj) -> bool needs { Rt } { has_start(path, c"/") || path.ok() && Rt.get_bo(path, Rt.sel(c"hasPrefix:"), join(site(c"spotifyApi", c"https://api.spotify.com/v1"), k(c"/"))) }
 fn ask_spotify(me: Obj, how: Obj, path: Obj, body: Obj, what: Obj) needs { Rt } {
     if is_demo() { return }
     if !my(me, c"refresh").ok() {
@@ -817,8 +845,7 @@ fn ask_spotify(me: Obj, how: Obj, path: Obj, body: Obj, what: Obj) needs { Rt } 
         return
     }
     // Songs, covers and lyrics from elsewhere are asked for again too, and the token is for Spotify only.
-    let api_home = site(c"spotifyApi", c"https://api.spotify.com/v1")
-    if !Rt.get_bo(path, Rt.sel(c"hasPrefix:"), k(c"/")) && !Rt.get_bo(path, Rt.sel(c"hasPrefix:"), join(api_home, k(c"/"))) {
+    if !is_api(path) {
         fetch(me, path, what)
         return
     }

@@ -1,0 +1,332 @@
+/// What an outage leaves behind: retries that outlive a sign-out or their page, and lists that changed before the rest of them came.
+namespace systole
+
+/// An app with a token, whose session leads to a port of this Mac where nobody answers.
+fn signed_app() -> Obj needs { Rt } {
+    let me = page_app()
+    keep_n(me, c"tokenAsked", 0)
+    let _ = keep(me, c"token", k(c"t"))
+    let _ = keep(me, c"tokenEnds", amount(Rt.now() + 3000.0))
+    me
+}
+/// Somebody else signs in, without a word to the keychain.
+fn sign_in_next(me: Obj) needs { Rt } {
+    let _ = keep(me, c"refresh", k(c"second"))
+    let _ = keep(me, c"token", k(c"t2"))
+    let _ = keep(me, c"tokenEnds", amount(Rt.now() + 3000.0))
+    keep_n(me, c"tokenAsked", 0)
+}
+/// Types in the mini player's field.
+fn look_small(me: Obj, text: std.ffi.CStr) needs { Rt } {
+    let _ = keep(me, c"tableSmall", m(new(c"NSTableView"), c"autorelease"))
+    let field = keep(me, c"searchSmall", m(new(c"NSTextFieldCell"), c"autorelease"))
+    write(field, k(text))
+    typed(me, k(text), true)
+}
+/// Puts a question in the line of those that Spotify asked to wait, with its pause over.
+fn told_to_wait(me: Obj, one: Obj) needs { Rt } {
+    let d = dict()
+    for name in [c"path", c"what"] { put(d, name, at(one, name)) }
+    put(d, c"at", num(0))
+    if !my(me, c"again").ok() { let _ = keep(me, c"again", list()) }
+    let _ = mo(my(me, c"again"), c"addObject:", d)
+}
+/// Whether each song is there once.
+fn all_once(ids: Vec<i64>) -> bool {
+    let seen = Set.new<i64>()
+    for id in ids { if !seen.insert(id) { return false } }
+    true
+}
+fn swapped(n: i64, a: u64, b: u64) -> Vec<i64> {
+    let ids = up_to(n)
+    ids[a] = b.to_i64()
+    ids[b] = a.to_i64()
+    ids
+}
+/// Answers the questions about your podcasts, from the place each asks for.
+fn serve_shows(me: Obj, ids: Vec<i64>, most: i64 = 1000) -> i64 needs { Rt } {
+    let n: i64 = 0
+    while n < most {
+        let one = take_question(me, c"list ")
+        if !one.ok() { return n }
+        let from = gi(item(mo(at(one, c"path"), c"componentsSeparatedByString:", k(c"&offset=")), 1), c"integerValue")
+        let page = things(from, std.num.min(50, ids.len().to_i64() - from), ids.len().to_i64())
+        let rows = at(page, c"items")
+        for i in 0..count(rows) { for name in [c"id", c"name"] { put(item(rows, i), name, number_word(ids[(from + i).to_u64()])) } }
+        list_page(me, at(one, c"what"), page, 200)
+        n += 1
+    }
+    n
+}
+/// How many requests with this name are under way.
+fn flying_as(me: Obj, start: std.ffi.CStr) -> i64 needs { Rt } {
+    let all = my(me, c"flying")
+    let n: i64 = 0
+    for i in 0..count(all) { if starts(my(item(all, i), c"what"), start) { n += 1 } }
+    n
+}
+/// The next page of the open list is lost, and then it is time to ask again.
+fn lose_page(me: Obj) needs { Rt } {
+    list_page(me, at(take_question(me, c"list "), c"what"), nil(), 0)
+    ask_again_now(me)
+}
+
+test "after a sign-out nothing that failed, waited or was put off is asked for the next account" {
+    provide { Rt } {
+        let me = page_app()
+        let _ = keep(me, c"popover", open_popover())
+        look_small(me, c"moon")
+        let search = take_question(me, c"spot ")
+        assert miss(me, at(search, c"what"), at(search, c"path"))
+        told_to_wait(me, search)
+        show_section(me, 9)
+        like_on_spotify(me, song(3))
+        assert count(my(me, c"later")) > 0 && gi(my(me, c"missed"), c"count") == 1
+        signed_out(me)
+        // Only the like goes on, as before.
+        assert count(my(me, c"later")) == 1 && questions(me, c"did like ") == 1
+        // Somebody else signs in.
+        let _ = keep(me, c"refresh", k(c"second"))
+        keep_n(me, c"tokenAsked", 1)
+        ask_again_now(me)
+        tick_again(me)
+        assert count(my(me, c"later")) == 1
+    }
+}
+
+test "after a sign-out the page has none of the account's songs, and its shelf takes no answer" {
+    provide { Rt } {
+        let me = page_app()
+        show_section(me, 14)
+        list_page(me, at(take_question(me, c"list "), c"what"), answer(up_to(50), 0), 200)
+        assert count(my(me, c"rowsAll")) == 50
+        let shelf = at(take_question(me, c"strip "), c"what")
+        assert page_waits(me, shelf)
+        signed_out(me)
+        assert count(my(me, c"rowsAll")) == 0 && count(my(me, c"rowsLarge")) == 0
+        assert !page_waits(me, shelf)
+    }
+}
+
+test "all of a shelf goes at a sign-out, and Back doesn't bring it back" {
+    provide { Rt } {
+        let me = page_app()
+        let _ = keep(me, c"nextShelf", rows_for(up_to(5)))
+        open_page(me, 11, nil(), k(c"Recent"), nil())
+        assert count(my(me, c"rowsAll")) == 5
+        open_page(me, 8, k(c"album"), k(c"Album"), nil())
+        look_for(me, c"moon")
+        signed_out(me)
+        assert count(my(me, c"trail")) == 0
+        look_for(me, c"")
+        assert count(my(me, c"rowsAll")) == 0
+        let _ = keep(me, c"refresh", k(c"second"))
+        let _ = keep(me, c"nextShelf", rows_for(up_to(5)))
+        open_page(me, 11, nil(), k(c"Recent"), nil())
+        signed_out(me)
+        assert count(my(me, c"rowsAll")) == 0
+    }
+}
+
+test "answers on their way at a sign-out don't count, and the open catalogue goes on" {
+    provide { Rt } {
+        let me = signed_app()
+        look_small(me, c"moon")
+        api(me, k(c"/me"), k(c"me"))
+        like_on_spotify(me, song(3))
+        ask_token(me, k(c"refresh_token=old"), k(c"token"))
+        let all = copy_list(my(me, c"flying"))
+        assert count(all) == 5
+        signed_out(me)
+        let going: i64 = 0
+        for i in 0..5i64 { if it_counts(me, copy_at(item(all, i), 0), 200, Rt.media_time()) { going += 1 } }
+        // The other half of the search, the like, and the token that other changes can wait for.
+        assert going == 3
+        assert my_n(me, c"changesOut") == 1
+        assert my_n(me, c"tokenAsked") == 1
+    }
+}
+
+test "a sign-in on its way outlives the end of the old one" {
+    provide { Rt } {
+        let me = signed_app()
+        ask_token(me, k(c"code=new"), k(c"token new"))
+        let q = item(my(me, c"flying"), 0)
+        signed_out(me)
+        assert my_n(me, c"tokenAsked") == 1
+        assert it_counts(me, copy_at(q, 0), 200, Rt.media_time())
+    }
+}
+
+test "an artist opened again shows no song twice while the rest of the new order is out of reach" {
+    provide { Rt } {
+        let me = page_app()
+        open_page(me, 9, k(c"a"), k(c"A"), nil())
+        let _ = serve_artist(me, up_to(50), c"A")
+        show_section(me, 10)
+        show_section(me, 9)
+        let now = swapped(50, 0, 10)
+        assert serve_artist(me, now, c"A", 1) == 1
+        list_page(me, at(take_question(me, c"list "), c"what"), nil(), 0)
+        assert all_once(on_screen(me))
+        assert count(my(me, c"rowsAll")) == 49
+    }
+}
+
+test "a playlist that has a song twice still shows both while it is read again" {
+    provide { Rt } {
+        let me = list_app()
+        let ids = up_to(120)
+        ids[70] = 5
+        open_at(me, 7, c"a")
+        let _ = serve(me, ids, c"one")
+        open_at(me, 7, c"a")
+        assert serve(me, ids, c"two", 1) == 1
+        assert on_screen(me) == ids
+    }
+}
+
+test "a mini player's search from before a sign-out isn't asked for the next account, however it ended" {
+    provide { Rt } {
+        for late in [false, true] {
+            for shut in [false, true] {
+                let me = signed_app()
+                let _ = keep(me, c"popover", open_popover())
+                look_small(me, c"moon")
+                assert flying_as(me, c"spot small ") == 1
+                let all = my(me, c"flying")
+                let half = item(all, if starts(my(item(all, 0), c"what"), c"spot ") { 0 } else { 1 })
+                let small = my(me, c"wantSmall")
+                if shut { let _ = keep(me, c"popover", m(new(c"NSPopover"), c"autorelease")) }
+                // Spotify's half failed before, or fails now.
+                let task = copy_at(half, 0)
+                if !late { on_done(me, Rt.sel(c"done:"), nil(), task, num(1)) }
+                signed_out(me)
+                if late { on_done(me, Rt.sel(c"done:"), nil(), task, num(1)) }
+                sign_in_next(me)
+                // The open catalogue's half fails only now. It is asked again there, which is no business of Spotify's.
+                assert miss(me, small, k(c"http://127.0.0.1:9/moon"))
+                ask_again_now(me)
+                tick_again(me)
+                assert flying_as(me, c"spot ") == 0 && questions(me, c"spot ") == 0
+                // Words typed from here on are the new account's.
+                look_small(me, c"sun")
+                assert flying_as(me, c"spot small ") == 1
+            }
+        }
+    }
+}
+
+test "clearing a search after a sign-out doesn't bring back the shelf or page from before it" {
+    provide { Rt } {
+        for section in [11i64, 7, 9, 13, 2] {
+            let me = page_app()
+            let _ = keep(me, c"nextShelf", rows_for(up_to(50)))
+            open_page(me, 11, nil(), k(c"Recent"), nil())
+            if section != 11 { open_page(me, section, k(c"a"), k(c"A"), nil()) }
+            look_for(me, c"moon")
+            signed_out(me)
+            look_for(me, c"")
+            assert count(my(me, c"rowsAll")) == 0
+            assert !my(me, c"openShelf").ok()
+            assert my_n(me, c"section") == if section == 2 { 2 } else { 10 }
+        }
+    }
+}
+
+/// The server is silent for so long that this question is sent once more.
+fn sent_twice(me: Obj, one: Obj) needs { Rt } {
+    let q = ask_net(me, request_for(c"GET", c"http://127.0.0.1:1/v1/x"), at(one, c"what"), 0.0)
+    pass(me, 0.0, 4.0)
+    assert sent(q) == 2
+    end_question(me, q)
+}
+test "a sign-out on a playlist takes its name and cover along with its songs" {
+    provide { Rt } {
+        let me = page_app()
+        let head = keep(me, c"head", m(new(c"NSTextFieldCell"), c"autorelease"))
+        let art = keep(me, c"pageArt", picture(56.0, 8.0))
+        let image = m(Rt.send_ff(m(cls(c"NSImage"), c"alloc"), Rt.sel(c"initWithSize:"), 72.0, 72.0), c"autorelease")
+        let _ = moo(keep(me, c"covers", dict()), c"setObject:forKey:", image, k(c"http://127.0.0.1:9/cover"))
+        open_page(me, 7, k(c"a"), k(c"Private"), k(c"http://127.0.0.1:9/cover"))
+        let _ = serve(me, up_to(60), c"one")
+        assert same(m(head, c"stringValue"), k(c"Private")) && !gb(art, c"isHidden")
+        signed_out(me)
+        assert count(my(me, c"rowsAll")) == 0
+        assert my_n(me, c"section") == 10
+        assert !same(m(head, c"stringValue"), k(c"Private")) && gb(art, c"isHidden")
+    }
+}
+
+test "a kept shelf stays while an outage holds up the new one, and goes at a sign-out with its late answer" {
+    provide { Rt } {
+        for out in [false, true] {
+            let me = visiting_app()
+            visit_artist(me, c"a", c"A")
+            let _ = serve_artist(me, up_to(60), c"A")
+            serve_shelf(me, 0, 10, 10)
+            show_section(me, 1)
+            visit_artist(me, c"a", c"A")
+            assert shelf_ids(me).len() == 10
+            // Its question fails, and is asked again.
+            let shelf = take_question(me, c"strip ")
+            assert miss(me, at(shelf, c"what"), at(shelf, c"path"))
+            told_to_wait(me, shelf)
+            assert shelf_ids(me).len() == 10
+            if out { signed_out(me) } else {
+                assert serve_artist(me, up_to(60), c"A", 1) == 1
+                lose_page(me)
+                let _ = serve_artist(me, up_to(60), c"A")
+                assert on_screen(me) == up_to(50)
+                assert shelf_ids(me).len() == 10
+                assert questions(me, c"strip ") == 1
+                serve_shelf(me, 0, 7, 7)
+                assert shelf_ids(me).len() == 7
+            }
+            if out {
+                let _ = keep(me, c"refresh", k(c"second"))
+                ask_again_now(me)
+                tick_again(me)
+                assert !page_waits(me, at(shelf, c"what"))
+                assert questions(me, c"strip ") == 0 && questions(me, c"list ") == 0
+                assert shelf_ids(me).len() == 0
+                visit_artist(me, c"a", c"A")
+                assert shelf_ids(me).len() == 0 && count(my(me, c"rowsAll")) == 0
+            }
+        }
+    }
+}
+
+test "a change that waits for a new token at a sign-out is never made with the next account's" {
+    provide { Rt, ShelfRt } {
+        // The old account's token doesn't come, or comes. Never with a refresh token here, as that is written to the keychain.
+        for how in 0..2i64 {
+            for liked in [false, true] {
+                let me = shelf_network_app()
+                let sent = fake_net(me)
+                let _ = keep(me, c"tokenEnds", num(0))
+                if liked { flip_saved(me, song_uri(42)) }
+                like_on_spotify(me, song(42))
+                let old = last_asked(sent, c"token")
+                assert questions(me, c"did like ") == 1 && times_asked(sent, c"did ") == 0
+                signed_out(me)
+                let words = if how == 0 { c"{}" } else { c"{\"access_token\":\"first\"}" }
+                net_says(me, old, if how == 0 { 503 } else { 200 }, words)
+                assert questions(me, c"did like ") == 0 && my_n(me, c"tokenAsked") == 0
+                let _ = m(sent, c"removeAllObjects")
+                // The next account's token.
+                let _ = keep(me, c"refresh", k(c"second"))
+                let _ = keep(me, c"tokenAsked", num(1))
+                token_arrived(me, json_of(c"access_token", k(c"second")), false)
+                assert times_asked(sent, c"did ") == 0
+            }
+        }
+    }
+}
+
+test "a test has a place of its own in the keychain, not the one of the app on this Mac" {
+    provide { Rt } {
+        let place = at(token_place(), c"svce")
+        assert text_of(place) && !same(place, k(c"Systole Spotify"))
+    }
+}

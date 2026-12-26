@@ -351,14 +351,16 @@ fn rest_after(one: Obj, page: Obj, total: i64) -> i64 needs { Rt } {
     for i in 0..n { if !same(at(item(page, i), c"id"), at(item(rows, i), c"id")) { return -1 } }
     n
 }
-/// The songs to show. While a changed list loads, the old ones fill in for what hasn't come yet.
+/// The songs to show. While a changed list loads, the old ones fill in for what hasn't come yet. One that moved up is shown
+/// in its new place only, except in a playlist, which can have a song twice.
 fn shown(one: Obj) -> Obj needs { Rt } {
     let coming = my(one, c"coming")
     let rows = my(one, c"rows")
     if !coming.ok() { return rows }
     let out = copy_list(coming)
     let old = place(rows, at(m(coming, c"lastObject"), c"id"))
-    for i in (if old >= 0 { old + 1 } else { count(coming) })..count(rows) { let _ = mo(out, c"addObject:", item(rows, i)) }
+    let there = if my_n(one, c"section") == 7 { nil() } else { ids_of(coming) }
+    for i in (if old >= 0 { old + 1 } else { count(coming) })..count(rows) { if !has(there, item(rows, i)) { let _ = mo(out, c"addObject:", item(rows, i)) } }
     out
 }
 fn list_rows(one: Obj, json: Obj, from: i64) -> Obj needs { Rt } {
