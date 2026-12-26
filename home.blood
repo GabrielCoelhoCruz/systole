@@ -412,8 +412,8 @@ fn refill(me: Obj, s: Obj) needs { Rt } { if count(m(my(s, c"cards"), c"views"))
 fn fit_shelf(me: Obj, s: Obj) needs { Rt } {
     let cards = m(my(s, c"cards"), c"views")
     for i in 0..count(cards) { fit_card(me, item(cards, i)) }
-    // Nothing more to show, nothing to press.
-    let _ = mb(my(s, c"all"), c"setHidden:", count(my(s, c"rows")) <= cards_across(me) && !my(s, c"next").ok())
+    // Nothing more to show, nothing to press. A shelf from before gets its button with the new answer, as the next pages go on after that.
+    let _ = mb(my(s, c"all"), c"setHidden:", my_n(s, c"before") == 1 || count(my(s, c"rows")) <= cards_across(me) && !my(s, c"next").ok())
     hang_shelf(me, s)
     keep_n(me, c"moved", 1)
 }
@@ -558,38 +558,71 @@ fn home_page(me: Obj) -> Obj needs { Rt } {
 
 // ---- Pages you open, and the way back.
 
+/// How many of the last searches on the way back have their results, and how many songs, and cards, of each.
+const SEARCHES_KEPT: i64 = 10
+const FOUND_KEPT: i64 = 50
+
 fn here(me: Obj) -> Obj needs { Rt } {
     let d = dict()
     put(d, c"section", num(my_n(me, c"section")))
-    for name in [c"openList", c"openTitle", c"openArt", c"openShelf", c"openNext", c"shelfAsk"] { let v = my(me, name)
+    for name in [c"openList", c"openTitle", c"openArt", c"openShelf", c"openNext"] { let v = my(me, name)
         if v.ok() { let _ = moo(d, c"setObject:forKey:", v, k(name)) } }
     if my_n(me, c"section") == 4 {
-        // A later search writes over these. The songs aren't kept, as the way back can be long; that page loads again.
+        // A later search writes over these.
         put(d, c"words", m(my(me, c"searchLarge"), c"stringValue"))
         for name in [c"before", c"beforeOpen"] { put(d, name, my(me, name)) }
+        // What fills the page while it is asked again. A question for other words may have been typed since.
+        if same(my(me, c"foundFor"), at(d, c"words")) {
+            for part in [(c"spot", my(me, c"spotLarge")), (c"open", my(me, c"openLarge")), (c"shelf", my(my(me, c"strip"), c"rows"))] { if count(part.1) > 0 { put(d, part.0, some_of(part.1, 0, FOUND_KEPT)) } }
+        }
     }
     d
 }
-/// Takes up what `here` wrote down; showing it is left to the caller.
-fn go_to(me: Obj, spot: Obj) needs { Rt } {
-    for name in [c"openList", c"openTitle", c"openArt", c"openShelf", c"openNext", c"shelfAsk"] { let _ = keep(me, name, mo(spot, c"objectForKey:", k(name))) }
+/// The way back can be long, so only the last searches on it have their results.
+fn trim_trail(me: Obj) needs { Rt } {
+    let trail = my(me, c"trail")
+    let left = SEARCHES_KEPT
+    let i = count(trail) - 1
+    while i >= 0 {
+        let spot = item(trail, i)
+        if at(spot, c"spot").ok() || at(spot, c"open").ok() || at(spot, c"shelf").ok() {
+            if left > 0 { left -= 1 } else { for name in [c"spot", c"open", c"shelf"] { let _ = mo(spot, c"removeObjectForKey:", k(name)) } }
+        }
+        i -= 1
+    }
+}
+/// Shows a search as it was left, under the question that `typed` has just asked. Each answer takes the place of its part.
+fn bring_found(me: Obj, spot: Obj) needs { Rt } {
+    let (songs, open, shelf) = (at(spot, c"spot"), at(spot, c"open"), at(spot, c"shelf"))
+    if my_n(me, c"section") != 4 { return }
+    if count(shelf) > 0 { show_strip(me, shelf, true) }
+    if count(songs) + count(open) == 0 { return }
+    keep_n(me, c"foundBefore", 1)
+    let _ = keep(me, c"spotLarge", songs)
+    let _ = keep(me, c"openLarge", open)
+    show_found(me, false)
 }
 /// The shelf, the way back, what a search covers and what is under Show all may be of another account, so they go. Without
-/// `wantPage` and `searchedFor`, a shelf or a search that was asked for before finds no page to show it or keep it for.
+/// `wantPage`, a shelf that was asked for before finds no page to show it.
 fn forget_pages(me: Obj) needs { Rt } {
-    empty_strip(me)
+    if my(me, c"strip").ok() { fill_shelf(me, my(me, c"strip"), list()) }
     let _ = keep(me, c"trail", list())
     let _ = mb(my(me, c"back"), c"setHidden:", true)
-    for name in [c"openShelf", c"nextShelf", c"nextPages", c"shelfAsk", c"wantPage", c"searchedFor"] { let _ = keep(me, name, nil()) }
+    for name in [c"openShelf", c"nextShelf", c"nextPages", c"wantPage", c"foundFor"] { let _ = keep(me, name, nil()) }
     if my_n(me, c"before") > 4 {
         keep_n(me, c"before", 10)
         for name in [c"beforeOpen", c"beforeRows"] { let _ = keep(me, name, nil()) }
     }
 }
+/// Takes up what `here` wrote down; showing it is left to the caller.
+fn go_to(me: Obj, spot: Obj) needs { Rt } {
+    for name in [c"openList", c"openTitle", c"openArt", c"openShelf", c"openNext"] { let _ = keep(me, name, mo(spot, c"objectForKey:", k(name))) }
+}
 /// Goes to a page, remembering this one for Back.
 fn open_page(me: Obj, section: i64, id: Obj, title: Obj, art: Obj) needs { Rt } {
     if !my(me, c"trail").ok() { let _ = keep(me, c"trail", list()) }
     let _ = mo(my(me, c"trail"), c"addObject:", here(me))
+    trim_trail(me)
     let _ = keep(me, c"openList", id)
     let _ = keep(me, c"openTitle", title)
     let _ = keep(me, c"openArt", art)
@@ -609,10 +642,10 @@ fn go_back(me: Obj) needs { Rt } {
     if to == 4 {
         for name in [c"before", c"beforeOpen", c"beforeRows"] { let _ = keep(me, name, at(last, name)) }
         mark_section(me, 4)
-        write(my(me, c"searchLarge"), at(last, c"words"))
-        if found_before(me, at(last, c"words")) { return }
         // Asking again brings the results back.
+        write(my(me, c"searchLarge"), at(last, c"words"))
         typed(me, at(last, c"words"), false)
+        bring_found(me, last)
         return
     }
     show_section(me, to)
@@ -812,41 +845,21 @@ fn found_rows(json: Obj) -> Obj needs { Rt } {
     for kind in [albums, lists, shows, episodes, artists] { for i in 0..count(kind) { add_new(rows, item(kind, i)) } }
     rows
 }
-/// The answer for the shelf above the open list. A no, or anything that isn't a shelf, tells nothing: what is there stays.
-/// It can also come after Show all was pressed. Then it takes the place of what is there, so the next pages go on after it.
-fn shelf_came(me: Obj, what: Obj, json: Obj, code: i64) needs { Rt } {
-    // Without an answer it is asked again.
-    if !page_waits(me, what) || unanswered(code) { return }
-    let ask = my(me, c"shelfAsk")
-    for name in [c"shelfAsk", c"wantPage"] { let _ = keep(me, name, nil()) }
-    if how_it_ended(code, is_a(at(json, c"items"), c"NSArray")) != Ended.Answered {
-        // Rows that are drawn again can ask for the next page, which waited for this.
-        reload(me)
-        return
-    }
-    let section = gi(at(ask, c"section"), c"integerValue")
-    let rows = if section == 14 { each_row(at(json, c"items"), c"none", true) } else if section == 12 { episode_rows(at(json, c"items"), nil()) } else { record_rows(at(json, c"items")) }
-    // Only an artist's records go on under Show all.
-    let next = if section == 9 { next_pages(pages(at(ask, c"path")), json) } else { nil() }
-    if my_n(me, c"section") == 11 {
-        let _ = keep(me, c"openNext", next)
-        if same(my(me, c"rowsAll"), rows) { reload(me) } else { show_list(me, rows) }
-    } else { show_strip(me, rows, next) }
-    learn_shelf(me, kept_list(me, at(ask, c"list")), rows, next, total_of(json))
-}
-/// The artists and albums above search results.
-fn strip_arrived(me: Obj, json: Obj) needs { Rt } { show_strip(me, found_rows(json), next_pages(my(my(me, c"strip"), c"next"), json)) }
-fn empty_strip(me: Obj) needs { Rt } {
-    let strip = my(me, c"strip")
-    if !strip.ok() { return }
-    fill_shelf(me, strip, list())
-    let _ = keep(strip, c"next", nil())
-}
-fn show_strip(me: Obj, rows: Obj, next: Obj) needs { Rt } {
+/// The albums above an artist's songs, or the artists and albums above search results.
+fn strip_arrived(me: Obj, json: Obj) needs { Rt } {
     let section = my_n(me, c"section")
     let strip = my(me, c"strip")
+    let rows = if section == 14 { each_row(at(json, c"items"), c"none", true) } else if section == 12 { episode_rows(at(json, c"items"), nil()) } else if section == 9 { record_rows(at(json, c"items")) } else { found_rows(json) }
+    let _ = keep(strip, c"next", next_pages(my(strip, c"next"), json))
+    show_strip(me, rows, false)
+    keep_shelf(me, rows)
+}
+/// `before` is whether these are from an earlier visit, with the new ones on their way.
+fn show_strip(me: Obj, rows: Obj, before: bool) needs { Rt } {
+    let section = my_n(me, c"section")
+    let strip = my(me, c"strip")
+    keep_n(strip, c"before", if before { 1 } else { 0 })
     write(my(strip, c"head"), if section == 14 { k(c"Top artists") } else if section == 9 { k(c"Albums and singles") } else if section == 12 { k(c"Your episodes") } else { k(c"Artists, albums and more") })
-    let _ = keep(strip, c"next", next)
     fill_shelf(me, strip, rows)
 }
 
@@ -879,8 +892,7 @@ fn turn_page(me: Obj, json: Obj) needs { Rt } { let _ = keep(me, c"openNext", ne
 fn want_more(me: Obj, row: i64) needs { Rt } {
     let next = my(me, c"openNext")
     let section = my_n(me, c"section")
-    // While the first page is asked for anew, the next one could be of another list.
-    if !next.ok() || my(me, c"wantMore").ok() || my(me, c"shelfAsk").ok() || gi(at(next, c"offset"), c"integerValue") == 0 { return }
+    if !next.ok() || my(me, c"wantMore").ok() || gi(at(next, c"offset"), c"integerValue") == 0 { return }
     let end = if section == 4 { count(my(me, c"matchLarge")) + count(my(me, c"spotLarge")) } else { count(my(me, c"rowsLarge")) }
     if row + 4 >= end { ask_more(me, next) }
 }
@@ -923,7 +935,6 @@ fn more_arrived(me: Obj, json: Obj, code: i64) needs { Rt } {
         let songs = my(me, c"spotLarge")
         let found = spotify_tracks(at(at(json, c"tracks"), c"items"))
         for i in 0..count(found) { add_new(songs, item(found, i)) }
-        keep_found(me)
         show_found(me, false)
         return
     }
