@@ -640,6 +640,15 @@ fn distrust(one: Obj) needs { Rt } {
     keep_n(one, c"from", 0)
     keep_n(one, c"unsure", 1)
 }
+/// Spotify answered that songs were added to this playlist or taken out. Only a reading that starts after the last such answer tells
+/// where each song is now, so none can be moved until then.
+fn read_anew_soon(me: Obj, one: Obj) needs { Rt } {
+    distrust(one)
+    if one.ok() && is_open(me, one) {
+        keep_n(me, c"loaded", 0)
+        ask_soon(one)
+    }
+}
 /// The open playlist was put in another order or lost songs, on screen and at Spotify.
 fn list_edited(me: Obj) needs { Rt } {
     let one = kept_list(me, list_path(me))
@@ -652,11 +661,8 @@ fn list_grew(me: Obj, id: Obj, uris: Obj) needs { Rt } {
     let one = kept_list(me, songs_path(id))
     if !one.ok() { return }
     let whole = my_n(one, c"reached") >= my_n(one, c"total") && !my(one, c"coming").ok()
-    distrust(one)
+    read_anew_soon(me, one)
     let all = mo(uris, c"componentsSeparatedByString:", k(c","))
-    let first = my_n(one, c"total")
-    // Spotify has them even when this list can't show them. More can follow before it is read again, and those go after these.
-    keep_n(one, c"total", first + count(all))
     let rows = copy_list(my(one, c"rows"))
     if !whole || count(rows) + count(all) > LONGEST { return }
     let songs = known_songs(me, all)
@@ -665,14 +671,10 @@ fn list_grew(me: Obj, id: Obj, uris: Obj) needs { Rt } {
         if !song.ok() { return }
         // One that was added twice needs a copy for each place.
         let fresh = started_from(song, nil())
-        put(fresh, c"spot", num(first + i))
+        put(fresh, c"spot", num(my_n(one, c"total") + i))
         let _ = mo(fresh, c"removeObjectForKey:", k(c"added"))
         let _ = mo(rows, c"addObject:", fresh)
     }
-    keep_n(one, c"reached", first + count(all))
     let _ = keep(one, c"rows", rows)
-    if is_open(me, one) {
-        show_list(me, rows)
-        ask_soon(one)
-    }
+    if is_open(me, one) { show_list(me, rows) }
 }

@@ -157,9 +157,10 @@ fn like_all(me: Obj, songs: Obj) needs { Rt } {
 
 // ---- Moving songs in one of your playlists.
 
-/// Only while the list is whole and in its own order does a row's place mean the same to Spotify.
+/// Only while the list is whole and in its own order does a row's place mean the same to Spotify. While a change is on its way it
+/// may not: Spotify can make changes, and answer, in another order than they were asked for.
 fn can_move(me: Obj) -> bool needs { Rt } {
-    my_n(me, c"section") == 7 && my_n(me, c"loaded") == 1 && my_n(me, c"order") == 0 && gi(m(my(me, c"filter"), c"stringValue"), c"length") == 0 && is_mine(me, my(me, c"openList"))
+    my_n(me, c"section") == 7 && my_n(me, c"loaded") == 1 && my_n(me, c"changesOut") == 0 && my_n(me, c"order") == 0 && gi(m(my(me, c"filter"), c"stringValue"), c"length") == 0 && is_mine(me, my(me, c"openList"))
 }
 /// The rows being dragged, first to last. Each carries its number.
 fn dragged(info: Obj) -> Vec<i64> needs { Rt } {
@@ -173,6 +174,8 @@ fn dragged(info: Obj) -> Vec<i64> needs { Rt } {
     out
 }
 fn move_songs(me: Obj, rows: Vec<i64>, to: i64) needs { Rt } {
+    // An answer can come between the last look at the mouse and the drop.
+    if !can_move(me) { return }
     let all = my(me, c"rowsAll")
     let spots: Vec<i64> = []
     let songs = list()
@@ -192,6 +195,8 @@ fn move_songs(me: Obj, rows: Vec<i64>, to: i64) needs { Rt } {
     put(body, c"insert_before", num(before))
     put(body, c"range_length", num(n))
     change(me, c"PUT", join(join(k(c"/playlists/"), my(me, c"openList")), k(c"/items")), body, join(k(c"order "), my(me, c"openList")))
+    // Nothing else was on its way, so this is 1 until Spotify answers, and 0 when the move was never sent.
+    keep_n(me, c"moving", my_n(me, c"changesOut"))
     let _ = mo(all, c"removeObjectsInArray:", songs)
     for i in 0..count(all) { put(item(all, i), c"spot", num(moved(number(at(item(all, i), c"spot")).to_i64(), start, n, before))) }
     let first = if to > rows[0] { to - n } else { to }

@@ -24,6 +24,7 @@ fn never_sent(me: Obj, what: Obj) -> bool needs { Rt } {
 fn did(me: Obj, what: Obj, json: Obj, code: i64) needs { Rt } {
     let kind = item(mo(what, c"componentsSeparatedByString:", k(c" ")), 1)
     keep_n(me, c"changesOut", my_n(me, c"changesOut") - 1)
+    if same(kind, k(c"order")) { keep_n(me, c"moving", 0) }
     let good = code >= 200 && code < 300
     if !good {
         let about = item(mo(what, c"componentsSeparatedByString:", k(c" ")), 2)
@@ -35,7 +36,7 @@ fn did(me: Obj, what: Obj, json: Obj, code: i64) needs { Rt } {
             list_liked(me, about, mo(my(me, c"savedIds"), c"objectForKey:", first).ok())
             distrust(liked_list(me))
         }
-        if same(kind, k(c"add")) { distrust(kept_list(me, songs_path(about))) }
+        if same(kind, k(c"add")) { read_anew_soon(me, kept_list(me, songs_path(about))) }
         if page && !gb(my(me, c"keepPage"), c"isHidden") { show_kept(me, my_n(me, c"kept") == 0) }
         // Spotify may have made the change and only its answer was lost.
         if code >= 0 && (page || same(kind, k(c"like"))) { doubt(me, about) }
@@ -52,6 +53,7 @@ fn did(me: Obj, what: Obj, json: Obj, code: i64) needs { Rt } {
     }
     settle_doubts(me)
     if same(kind, k(c"add")) { list_grew(me, item(mo(what, c"componentsSeparatedByString:", k(c" ")), 2), item(mo(what, c"componentsSeparatedByString:", k(c" ")), 3)) }
+    if same(kind, k(c"take")) { read_anew_soon(me, kept_list(me, songs_path(item(mo(what, c"componentsSeparatedByString:", k(c" ")), 2)))) }
     if same(kind, k(c"made")) {
         let song = item(mo(what, c"componentsSeparatedByString:", k(c" ")), 2)
         if text_of(song) && gi(song, c"length") > 0 { add_to_list(me, at(json, c"id"), mo(song, c"componentsSeparatedByString:", k(c",")), at(json, c"name")) }
@@ -225,6 +227,11 @@ fn add_to_list(me: Obj, list_id: Obj, uris: Obj, title: Obj) needs { Rt } {
 fn take_from_list(me: Obj, songs: Obj) needs { Rt } {
     let uris = uris_of(songs)
     if my_n(me, c"section") != 7 || count(uris) == 0 { return }
+    // Spotify could take them out before it makes the move, which goes by place, and move another song.
+    if my_n(me, c"moving") > 0 {
+        say_briefly(me, k(c"Spotify is still moving a song. Try again in a moment."))
+        return
+    }
     let from: i64 = 0
     while from < count(uris) {
         let some = list()
@@ -244,9 +251,6 @@ fn take_from_list(me: Obj, songs: Obj) needs { Rt } {
         }
     }
     let _ = keep(me, c"rowsAll", kept)
-    // Songs added before the list is read again go after what is left. If Spotify refuses, `did` forgets the list.
-    let one = kept_list(me, list_path(me))
-    if one.ok() { for name in [c"total", c"reached"] { keep_n(one, name, my_n(one, name) - gone) } }
     list_edited(me)
     let _ = mo(my(me, c"tableLarge"), c"deselectAll:", nil())
     tidy(me)
