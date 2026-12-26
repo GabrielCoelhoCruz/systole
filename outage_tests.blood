@@ -299,8 +299,8 @@ test "a kept shelf stays while an outage holds up the new one, and goes at a sig
 
 test "a change that waits for a new token at a sign-out is never made with the next account's" {
     provide { Rt, ShelfRt } {
-        // The old account's token doesn't come, comes, or comes with another sign-in.
-        for how in 0..3i64 {
+        // The old account's token doesn't come, or comes. Never with a refresh token here, as that is written to the keychain.
+        for how in 0..2i64 {
             for liked in [false, true] {
                 let me = shelf_network_app()
                 let sent = fake_net(me)
@@ -310,7 +310,7 @@ test "a change that waits for a new token at a sign-out is never made with the n
                 let old = last_asked(sent, c"token")
                 assert questions(me, c"did like ") == 1 && times_asked(sent, c"did ") == 0
                 signed_out(me)
-                let words = if how == 0 { c"{}" } else if how == 1 { c"{\"access_token\":\"first\"}" } else { c"{\"access_token\":\"first\",\"refresh_token\":\"\"}" }
+                let words = if how == 0 { c"{}" } else { c"{\"access_token\":\"first\"}" }
                 net_says(me, old, if how == 0 { 503 } else { 200 }, words)
                 assert questions(me, c"did like ") == 0 && my_n(me, c"tokenAsked") == 0
                 let _ = m(sent, c"removeAllObjects")
@@ -321,5 +321,12 @@ test "a change that waits for a new token at a sign-out is never made with the n
                 assert times_asked(sent, c"did ") == 0
             }
         }
+    }
+}
+
+test "a test has a place of its own in the keychain, not the one of the app on this Mac" {
+    provide { Rt } {
+        let place = at(token_place(), c"svce")
+        assert text_of(place) && !same(place, k(c"Systole Spotify"))
     }
 }
