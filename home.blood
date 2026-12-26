@@ -376,6 +376,7 @@ fn fill_shelf(me: Obj, s: Obj, rows: Obj) needs { Rt } {
         if i >= n || !same_card(my(card, c"row"), item(rows, i)) {
             for j in i..count(old) {
                 let _ = mo(cards, c"removeView:", item(old, j))
+                stop_waiting(me, my(item(old, j), c"pic"))
             }
             break
         }

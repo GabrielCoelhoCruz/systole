@@ -271,6 +271,29 @@ test "a song picked twice on a kept page is one like, also in the kept likes" {
     }
 }
 
+test "a card that goes doesn't wait for its cover, which is still kept when it comes" {
+    provide { Rt } {
+        let me = visiting_app()
+        for name in [c"waiting", c"covers"] { let _ = keep(me, name, dict()) }
+        let _ = keep(me, c"asking", m(cls(c"NSMutableSet"), c"set"))
+        let row = record_rows(at(things(0, 1, 1), c"items"))
+        put(item(row, 0), c"art", k(c"http://127.0.0.1:9/a"))
+        let strip = my(me, c"strip")
+        fill_shelf(me, strip, row)
+        let views = mo(my(me, c"waiting"), c"objectForKey:", k(c"http://127.0.0.1:9/a"))
+        assert count(views) == 1
+        fill_shelf(me, strip, list())
+        assert count(views) == 0
+        // Back before the answer, it waits for the same one.
+        fill_shelf(me, strip, row)
+        assert count(views) == 1 && my_n(views, c"asked") == 1
+        fill_shelf(me, strip, list())
+        art_arrived(me, k(c"http://127.0.0.1:9/a"), m(new(c"NSImage"), c"autorelease"))
+        assert mo(my(me, c"covers"), c"objectForKey:", k(c"http://127.0.0.1:9/a")).ok()
+        assert gi(my(me, c"waiting"), c"count") == 0
+    }
+}
+
 // ---- What reviews found. Each passes without any page being kept, and has to go on doing so.
 
 test "Back fixes a duplicate and a missing track after the artist search total changed between pages" {

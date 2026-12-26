@@ -266,6 +266,9 @@ fn waiting_list(me: Obj, what: Obj) -> Obj needs { Rt } {
 }
 /// A page didn't come. While somebody needs the list it is asked for again, later after each failure.
 fn put_off_list(me: Obj, what: Obj) needs { Rt } {
+    let strip = my(me, c"strip")
+    // Only a list asks again after a sign-in that failed. A shelf from before would wait for its answer for good, so it goes.
+    if my_n(strip, c"before") == 1 && Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"strip ")) && page_waits(me, what) { fill_shelf(me, strip, list()) }
     let one = waiting_list(me, what)
     if !one.ok() { return }
     let _ = keep(one, c"what", nil())
