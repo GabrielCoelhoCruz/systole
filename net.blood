@@ -147,7 +147,11 @@ fn tick_server(me: Obj, server: Obj, now: f64) needs { Rt } {
     if probe.ok() && silent && now >= number(my(server, c"tryAt")) { try_server(me, server, probe, now) }
 }
 fn is_time(server: Obj, q: Obj, patience: f64, now: f64) -> bool needs { Rt } {
-    if !is_get(q) && now - number(my(server, c"answeredAt")) < GRACE { return false }
+    if !is_get(q) {
+        // From the first answer on that says the server is back. Others may follow all the time.
+        if !my(q, c"backAt").ok() { let _ = keep(q, c"backAt", my(server, c"answeredAt")) }
+        if now - number(my(q, c"backAt")) < GRACE { return false }
+    }
     let again = my_n(q, c"again")
     let wait = patience
     for _ in 0..std.num.min(again, 3) { wait *= 2.0 }
@@ -202,7 +206,8 @@ fn heard_from(me: Obj, task: Obj, code: i64, now: f64) needs { Rt } {
     let server = my(my(task, c"question"), c"server")
     let _ = keep(server, c"patience", amount(next_patience(number(my(server, c"patience")), longest_gap(task, now))))
     if code == 429 {
-        let _ = keep(server, c"restsUntil", amount(now + pause_asked(m(task, c"response"))))
+        // Of two pauses the one that ends last.
+        let _ = keep(server, c"restsUntil", amount(std.num.max(number(my(server, c"restsUntil")), now + pause_asked(m(task, c"response")))))
         return
     }
     let _ = keep(server, c"answered", amount(std.num.max(number(my(server, c"answered")), number(my(task, c"began")))))
