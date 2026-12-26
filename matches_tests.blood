@@ -147,3 +147,54 @@ test "the search lets go of its text when it closes and when the songs change" {
         assert count(my(me, c"rowsLarge")) == 1
     }
 }
+
+/// Something that says it is shown, as an open popover does. A real one opens only from a window.
+fn open_popover() -> Obj needs { Rt } {
+    let kind = cls(c"SystoleOpenPopover")
+    if !kind.ok() {
+        kind = Rt.pair(cls(c"NSObject"), c"SystoleOpenPopover", 0)
+        // This one answers yes to anything.
+        let _ = Rt.method_flip(kind, Rt.sel(c"isShown"), Rt.flip_cb(), c"B@:")
+        Rt.register(kind)
+    }
+    m(m(kind, c"new"), c"autorelease")
+}
+
+test "the app's own tick lets go of the search's text once the search is closed" {
+    provide { Rt } {
+        let me = finder_app(named_songs([c"Blue", c"Red"]))
+        look_for(me, c"b")
+        on_tick(me, Rt.sel(c"tick:"), nil())
+        assert my(me, c"finder").ok()
+        look_for(me, c"")
+        assert my(me, c"finder").ok()
+        on_tick(me, Rt.sel(c"tick:"), nil())
+        assert !my(me, c"finder").ok()
+    }
+}
+
+test "the mini player keeps the search's text while it is open with words in its field" {
+    provide { Rt } {
+        let me = finder_app(named_songs([c"Blue", c"Red"]))
+        let field = keep(me, c"searchSmall", m(new(c"NSTextFieldCell"), c"autorelease"))
+        let _ = keep(me, c"popover", open_popover())
+        write(field, k(c"b"))
+        typed(me, k(c"b"), true)
+        let text = my(my(me, c"finder"), c"folded")
+        tick_finder(me)
+        assert my(my(me, c"finder"), c"folded").raw == text.raw
+        // Open, but its field was cleared.
+        write(field, k(c""))
+        typed(me, k(c""), true)
+        tick_finder(me)
+        assert !my(me, c"finder").ok()
+        // Closed, with the words still in the field.
+        write(field, k(c"b"))
+        typed(me, k(c"b"), true)
+        tick_finder(me)
+        assert my(me, c"finder").ok()
+        let _ = keep(me, c"popover", m(new(c"NSPopover"), c"autorelease"))
+        tick_finder(me)
+        assert !my(me, c"finder").ok()
+    }
+}
