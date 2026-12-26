@@ -590,6 +590,7 @@ fn signed_out(me: Obj) needs { Rt } {
     forget_home(me)
     forget_likes(me)
     let _ = keep(me, c"savedIds", dict())
+    show_source(me)
     // Home says how to connect again. A search still has this Mac's songs, and the open catalogue's.
     if my_n(me, c"section") > 4 { show_section(me, 10) }
     reload(me)

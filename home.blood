@@ -671,11 +671,24 @@ fn source(section: i64, id: Obj, title: Obj, art: Obj) -> Obj needs { Rt } {
     if art.ok() { put(d, c"art", art) }
     d
 }
+/// Who is signed in, also before Spotify has said so in this launch. Nil after a sign-out, until the next account is known.
+fn my_id(me: Obj) -> Obj needs { Rt } {
+    let said = my(me, c"meId")
+    let kept = my(liked_list(me), c"owner")
+    if said.ok() { said } else if kept.ok() { kept } else { at(my(me, c"home"), c"owner") }
+}
+/// A source that only this account has: the next one doesn't see its name.
+fn own_source(me: Obj, from: Obj) -> Obj needs { Rt } {
+    put(from, c"who", my_id(me))
+    from
+}
 /// The open page as a source, or nil for search results and shelves, which are no place to go back to.
 fn page_source(me: Obj) -> Obj needs { Rt } {
     let section = my_n(me, c"section")
-    if section == 7 || section == 8 || section == 9 || section == 13 { return source(section, my(me, c"openList"), my(me, c"openTitle"), my(me, c"openArt")) }
-    if section == 0 || section == 1 || section == 2 || section == 5 || section == 14 { source(section, nil(), m(my(me, c"head"), c"stringValue"), nil()) } else { nil() }
+    if section == 7 { return own_source(me, source(section, my(me, c"openList"), my(me, c"openTitle"), my(me, c"openArt"))) }
+    if section == 8 || section == 9 || section == 13 { return source(section, my(me, c"openList"), my(me, c"openTitle"), my(me, c"openArt")) }
+    let place = source(section, nil(), m(my(me, c"head"), c"stringValue"), nil())
+    if section == 5 || section == 14 { own_source(me, place) } else if section == 0 || section == 1 || section == 2 { place } else { nil() }
 }
 /// A copy of a song that says where it was started, or no longer does.
 fn started_from(song: Obj, from: Obj) -> Obj needs { Rt } {
@@ -697,12 +710,19 @@ fn context_source(me: Obj, context: Obj) -> Obj needs { Rt } {
             let last = my(me, c"spFrom")
             let song = current(me)
             let title = if text_of(name) { name } else if mine.ok() { at(mine, c"title") } else if same(at(last, c"id"), id) { at(last, c"title") } else if pair.1 == 8 && same(at(song, c"albumId"), id) { at(song, c"albumName") } else { nil() }
-            return if title.ok() { source(pair.1, id, title, at(mine, c"art")) } else { nil() }
+            if !title.ok() { return nil() }
+            let from = source(pair.1, id, title, at(mine, c"art"))
+            // Soloist's own word is about what plays. A name from here is the account's.
+            if !text_of(name) { if mine.ok() { let _ = own_source(me, from) } else if same(at(last, c"id"), id) { put(from, c"who", at(last, c"who")) } }
+            return from
         }
     }
     nil()
 }
-fn playing_from(me: Obj) -> Obj needs { Rt } { if my_n(me, c"follow") == 1 { my(me, c"spFrom") } else { at(current(me), c"from") } }
+fn playing_from(me: Obj) -> Obj needs { Rt } {
+    let from = if my_n(me, c"follow") == 1 { my(me, c"spFrom") } else { at(current(me), c"from") }
+    if at(from, c"who").ok() && !same(at(from, c"who"), my_id(me)) { nil() } else { from }
+}
 fn show_source(me: Obj) needs { Rt } {
     let title = at(playing_from(me), c"title")
     let name = my(me, c"fromName")
