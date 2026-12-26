@@ -517,3 +517,136 @@ test "a pause that Spotify asks for at a sign-in holds up what is asked again by
         assert times_asked(sent, c"token") == 1
     }
 }
+
+test "the mini player's results from Spotify go with the account, and the others stay" {
+    provide { Rt } {
+        for signs_out in [true, false] {
+            let me = signed_app()
+            let _ = keep(me, c"queue", rows_for([700]))
+            look_small(me, c"moon")
+            let _ = keep(me, c"matchSmall", rows_for([1]))
+            let _ = keep(me, c"spotSmall", rows_for([2]))
+            let _ = keep(me, c"openSmall", rows_for([3]))
+            show_found(me, true)
+            assert count(my(me, c"rowsSmall")) == 3
+            if signs_out { signed_out(me) } else {
+                let _ = keep(take_list(me, k(c"/me/tracks?limit=50"), 5), c"owner", k(c"first"))
+                let _ = keep(me, c"home", json_of(c"owner", k(c"first")))
+                i_am(me, k(c"second"))
+            }
+            let rows = my(me, c"rowsSmall")
+            assert count(rows) == 2 && same(at(item(rows, 0), c"id"), song_uri(1)) && same(at(item(rows, 1), c"id"), song_uri(3))
+            // Without a search it shows the queue, which stays.
+            typed(me, k(c""), true)
+            signed_out(me)
+            assert my(me, c"rowsSmall").raw == my(me, c"queue").raw && count(my(me, c"queue")) == 1
+        }
+    }
+}
+
+/// What the player says that the song comes from, or nothing.
+fn said_from(me: Obj) -> Obj needs { Rt } { if gb(my(me, c"fromName"), c"isHidden") { k(c"") } else { m(my(me, c"fromName"), c"stringValue") } }
+
+test "the name of a page of the last account isn't shown to the next one, and comes back with its own" {
+    provide { Rt } {
+        for section in [5i64, 7, 14, 8] {
+            for follows in [true, false] {
+                let me = signed_app()
+                let _ = keep(me, c"fromName", m(new(c"NSTextField"), c"autorelease"))
+                let _ = keep(me, c"head", m(new(c"NSTextField"), c"autorelease"))
+                write(my(me, c"head"), k(c"Mine"))
+                let _ = keep(me, c"openList", k(c"p"))
+                let _ = keep(me, c"openTitle", k(c"Mine"))
+                i_am(me, k(c"first"))
+                keep_n(me, c"section", section)
+                let _ = keep(me, c"queue", list())
+                let _ = mo(my(me, c"queue"), c"addObject:", started_from(song(1), page_source(me)))
+                let _ = keep(me, c"spFrom", page_source(me))
+                keep_n(me, c"follow", if follows { 1 } else { 0 })
+                show_source(me)
+                assert same(said_from(me), k(c"Playing from Mine"))
+                // An album is there for everybody.
+                let after = if section == 8 { k(c"Playing from Mine") } else { k(c"") }
+                signed_out(me)
+                assert same(said_from(me), after)
+                sign_in_next(me)
+                show_source(me)
+                assert same(said_from(me), after)
+                i_am(me, k(c"second"))
+                assert same(said_from(me), after)
+                signed_out(me)
+                sign_in_next(me)
+                i_am(me, k(c"first"))
+                assert same(said_from(me), k(c"Playing from Mine"))
+            }
+        }
+    }
+}
+
+test "a playlist's name that only the last account's sidebar knew goes with that account" {
+    provide { Rt } {
+        let me = signed_app()
+        let _ = keep(me, c"fromName", m(new(c"NSTextField"), c"autorelease"))
+        i_am(me, k(c"first"))
+        let row = json_of(c"id", k(c"list:p"))
+        put(row, c"title", k(c"Mine"))
+        let _ = mo(keep(me, c"rowsLists", list()), c"addObject:", row)
+        keep_n(me, c"follow", 1)
+        for _ in 0..2 {
+            // The second time the last source knows it.
+            let _ = keep(me, c"spFrom", context_source(me, json_of(c"uri", k(c"spotify:playlist:p"))))
+            show_source(me)
+            assert same(said_from(me), k(c"Playing from Mine"))
+            let _ = keep(me, c"rowsLists", nil())
+        }
+        signed_out(me)
+        assert same(said_from(me), k(c""))
+    }
+}
+
+test "a page that was played before Spotify said who is signed in shows its name to nobody" {
+    provide { Rt } {
+        for follows in [true, false] {
+            let me = signed_app()
+            let _ = keep(me, c"fromName", m(new(c"NSTextField"), c"autorelease"))
+            keep_n(me, c"section", 7)
+            let _ = keep(me, c"openList", k(c"p"))
+            let _ = keep(me, c"openTitle", k(c"Mine"))
+            let _ = mo(keep(me, c"queue", list()), c"addObject:", started_from(song(1), page_source(me)))
+            if follows {
+                keep_n(me, c"follow", 1)
+                let _ = keep(me, c"spFrom", page_source(me))
+                // Spotify's player names the playlist by its address only, so the last source is asked for its name.
+                let _ = keep(me, c"spFrom", context_source(me, json_of(c"uri", k(c"spotify:playlist:p"))))
+                assert same(at(my(me, c"spFrom"), c"title"), k(c"Mine"))
+            }
+            for who in [c"first", c"nobody", c"0"] {
+                show_source(me)
+                assert same(said_from(me), k(c""))
+                i_am(me, k(who))
+                assert same(said_from(me), k(c""))
+                signed_out(me)
+                sign_in_next(me)
+            }
+        }
+    }
+}
+
+test "the name goes at once when another account signs in without a sign-out" {
+    provide { Rt } {
+        let me = signed_app()
+        let _ = keep(me, c"fromName", m(new(c"NSTextField"), c"autorelease"))
+        i_am(me, k(c"first"))
+        keep_n(me, c"section", 7)
+        let _ = keep(me, c"openTitle", k(c"Mine"))
+        let _ = mo(keep(me, c"queue", list()), c"addObject:", started_from(song(1), page_source(me)))
+        show_source(me)
+        assert same(said_from(me), k(c"Playing from Mine"))
+        // What a sign-in does before it asks who this is.
+        forget_home(me)
+        forget_likes(me)
+        assert same(said_from(me), k(c""))
+        i_am(me, k(c"first"))
+        assert same(said_from(me), k(c"Playing from Mine"))
+    }
+}
