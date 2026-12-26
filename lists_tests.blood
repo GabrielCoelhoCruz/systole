@@ -319,6 +319,29 @@ test "a playlist that is gone or closed leaves nothing behind" {
     }
 }
 
+/// Keeps a list of `n` songs under `id`, as if it was opened last.
+fn keep_songs(me: Obj, id: std.ffi.CStr, n: i64) needs { Rt } {
+    let rows = list()
+    for i in 0..n { let _ = mo(rows, c"addObject:", num(i)) }
+    let _ = keep(take_list(me, songs_path(k(id)), 7), c"rows", rows)
+}
+test "only as many lists go as have to, from the oldest, and not the open one" {
+    provide { Rt } {
+        let me = list_app()
+        keep_n(me, c"section", 7)
+        let _ = keep(me, c"openList", k(c"open"))
+        for pair in [(c"open", 1000i64), (c"empty", 0), (c"a", 1000), (c"b", 1000), (c"c", 1000), (c"d", 2000)] { keep_songs(me, pair.0, pair.1) }
+        // Just full, so nothing goes.
+        make_room(me)
+        assert kept_songs(me) == 6000 && count(my(me, c"lists")) == 6
+        keep_songs(me, c"e", 1500)
+        make_room(me)
+        assert kept_songs(me) == 5500
+        for id in [c"empty", c"a", c"b"] { assert !kept_list(me, songs_path(k(id))).ok() }
+        for id in [c"open", c"c", c"d", c"e"] { assert kept_list(me, songs_path(k(id))).ok() }
+    }
+}
+
 test "the oldest lists make room, never the open one" {
     provide { Rt } {
         let me = list_app()
