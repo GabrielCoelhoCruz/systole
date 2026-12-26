@@ -225,6 +225,7 @@ fn i_am(me: Obj, id: Obj) needs { Rt } {
 fn list_open(me: Obj) needs { Rt } {
     let one = take_list(me, list_path(me), my_n(me, c"section"))
     for name in [c"openList", c"openTitle", c"openArt"] { let _ = keep(one, name, my(me, name)) }
+    keep_n(one, c"misses", 0)
     make_room(me)
     let _ = mo(my(me, c"rowsAll"), c"setArray:", shown(one))
     keep_n(me, c"loaded", 0)
@@ -243,11 +244,17 @@ fn ask_about(me: Obj, one: Obj) needs { Rt } {
     let n = my_n(me, c"asked") + 1
     keep_n(me, c"asked", n)
     let _ = keep(one, c"about", join(join(id, k(c" ")), number_word(n)))
+    let _ = keep(one, c"markAsked", amount(Rt.now()))
     api(me, about_path(id), join(k(c"about "), my(one, c"about")))
+}
+/// Whether another device may well have changed a playlist since. By the clock on the wall, which goes on while the Mac sleeps.
+fn is_long_ago(then: Obj) -> bool needs { Rt } {
+    let gone = Rt.now() - number(then)
+    gone < 0.0 || gone > PATIENCE
 }
 /// Asks for the first page, which tells whether the kept songs still hold.
 fn check_list(me: Obj, one: Obj) needs { Rt } {
-    for name in [c"coming", c"held", c"nextMark"] { let _ = keep(one, name, nil()) }
+    for name in [c"coming", c"held", c"nextMark", c"proof"] { let _ = keep(one, name, nil()) }
     keep_n(one, c"from", 0)
     keep_n(one, c"marking", 1)
     // Until a change of our own is through, an answer could still be from before it.
@@ -289,6 +296,9 @@ fn put_off_list(me: Obj, what: Obj) needs { Rt } {
 }
 fn tick_lists(me: Obj) needs { Rt } {
     if my_n(me, c"changesOut") > 0 || number(my(me, c"missedAt")) > Rt.now() { return }
+    // Nor before a pause that Spotify asked for is over, whichever answer it came with.
+    let server = server_at(me, mo(cls(c"NSURL"), c"URLWithString:", site(c"spotifyApi", c"https://api.spotify.com/v1")))
+    if Rt.media_time() < number(my(server, c"restsUntil")) { return }
     let all = copy_list(my(me, c"lists"))
     for i in 0..count(all) {
         let one = item(all, i)
@@ -430,6 +440,8 @@ fn list_page(me: Obj, what: Obj, answer: Obj, code: i64) needs { Rt } {
     if !first {
         // From here on a snapshot could be of a later state than the first page.
         keep_n(one, c"marking", 0)
+        // Another device can have changed a playlist since the page before.
+        keep_n(one, c"unproved", 1)
         let coming = my(one, c"coming")
         let more = list_rows(one, json, my_n(one, c"from"))
         let _ = mo(if coming.ok() { coming } else { my(one, c"rows") }, c"addObjectsFromArray:", more)
@@ -449,10 +461,16 @@ fn list_page(me: Obj, what: Obj, answer: Obj, code: i64) needs { Rt } {
     first_page(me, one, json)
 }
 /// The snapshot a playlist is at, or nil when Spotify didn't say. `about` is the question; only the last one for the list counts.
-fn learn_mark(me: Obj, about: Obj, mark: Obj) needs { Rt } {
+fn learn_mark(me: Obj, about: Obj, said: Obj) needs { Rt } {
     let one = kept_list(me, songs_path(item(mo(about, c"componentsSeparatedByString:", k(c" ")), 0)))
+    if same(my(one, c"proof"), about) {
+        proof_came(me, one, said)
+        return
+    }
     if !same(my(one, c"about"), about) || my_n(one, c"marking") == 0 { return }
     keep_n(one, c"marking", 0)
+    // It was asked for with the first page. One that was held up can be of a later version than those songs.
+    let mark = if is_long_ago(my(one, c"markAsked")) { nil() } else { said }
     let _ = keep(one, c"nextMark", mark)
     let held = my(one, c"held")
     if held.ok() {
@@ -462,6 +480,32 @@ fn learn_mark(me: Obj, about: Obj, mark: Obj) needs { Rt } {
         // The first page is in already, of a list that had nothing to compare with.
         let _ = keep(one, c"mark", mark)
     }
+}
+/// All songs of a playlist are here, page by page. They are of one version, which moving a song by its place needs, if the playlist
+/// is still at the snapshot that came with the first page.
+fn ask_proof(me: Obj, one: Obj) needs { Rt } {
+    let id = my(one, c"openList")
+    let n = my_n(me, c"asked") + 1
+    keep_n(me, c"asked", n)
+    let _ = keep(one, c"proof", join(join(id, k(c" ")), number_word(n)))
+    api(me, about_path(id), join(k(c"about "), my(one, c"proof")))
+}
+fn proof_came(me: Obj, one: Obj, mark: Obj) needs { Rt } {
+    let _ = keep(one, c"proof", nil())
+    if my_n(one, c"unsure") == 1 { return }
+    if same(mark, my(one, c"mark")) {
+        keep_n(one, c"unproved", 0)
+        keep_n(one, c"misses", 0)
+        if is_open(me, one) { keep_n(me, c"loaded", 1) }
+        return
+    }
+    distrust(one)
+    let misses = my_n(one, c"misses") + 1
+    keep_n(one, c"misses", misses)
+    // Read again, later each time. A playlist that changes all the time only can't be put in order here.
+    if misses > 3 { return }
+    keep_n(one, c"tries", misses - 1)
+    put_off(one)
 }
 fn first_page(me: Obj, one: Obj, json: Obj) needs { Rt } {
     let page = list_rows(one, json, 0)
@@ -480,6 +524,8 @@ fn first_page(me: Obj, one: Obj, json: Obj) needs { Rt } {
             if rest < 0 { let _ = keep(one, c"readAt", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.now())) }
             lose_hearts(me, rows, all)
         }
+        // What is on one page is of one version.
+        if rest < 0 { keep_n(one, c"unproved", 0) }
         keep_n(one, c"reached", if rest >= 0 { std.num.max(my_n(one, c"reached") + by, read) } else { read })
         let _ = keep(one, c"rows", all)
         let _ = keep(one, c"mark", my(one, c"nextMark"))
@@ -526,7 +572,10 @@ fn read_on(me: Obj, one: Obj, json: Obj) needs { Rt } {
     }
     if is_open(me, one) {
         keep_n(me, c"readings", my_n(me, c"readings") + 1)
-        keep_n(me, c"loaded", if whole && my_n(one, c"unsure") == 0 { 1 } else { 0 })
+        let sure = whole && my_n(one, c"unsure") == 0
+        let proved = my_n(one, c"section") != 7 || my_n(one, c"unproved") == 0
+        keep_n(me, c"loaded", if sure && proved { 1 } else { 0 })
+        if sure && !proved { ask_proof(me, one) }
         keep_n(me, c"closed", 0)
         status(me, if n == 0 && done { k(c"Nothing here yet.") } else { k(c"") })
         show_list(me, shown(one))
