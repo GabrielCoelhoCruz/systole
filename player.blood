@@ -758,6 +758,7 @@ pub fn on_key(this: Obj, cmd: Sel, event: Obj) -> i64 needs { Rt } {
 }
 
 fn announce(me: Obj) needs { Rt } {
+    if is_demo() { return }
     let track = current(me)
     if !track.ok() { return }
     let info = dict()
