@@ -510,21 +510,24 @@ fn known_song(me: Obj, uri: Obj) -> Obj needs { Rt } {
     }
     nil()
 }
-/// `list_grew` as it first was, with each song looked up by itself. Kept to compare with.
+/// `list_grew` as it first was, with each song looked up by itself. Kept to compare with; only the counting of `total` and `reached` is new.
 fn grew_one_by_one(me: Obj, id: Obj, uris: Obj) needs { Rt } {
     let one = kept_list(me, songs_path(id))
     if !one.ok() { return }
     let whole = my_n(one, c"reached") >= my_n(one, c"total") && !my(one, c"coming").ok()
     distrust(one)
     let all = mo(uris, c"componentsSeparatedByString:", k(c","))
+    let first = my_n(one, c"total")
+    keep_n(one, c"total", first + count(all))
     let rows = copy_list(my(one, c"rows"))
     for i in 0..count(all) {
         let fresh = known_song(me, item(all, i))
         if !whole || !fresh.ok() || count(rows) >= LONGEST { return }
-        put(fresh, c"spot", num(my_n(one, c"total") + i))
+        put(fresh, c"spot", num(first + i))
         let _ = mo(fresh, c"removeObjectForKey:", k(c"added"))
         let _ = mo(rows, c"addObject:", fresh)
     }
+    keep_n(one, c"reached", first + count(all))
     let _ = keep(one, c"rows", rows)
     if is_open(me, one) {
         show_list(me, rows)
@@ -667,5 +670,64 @@ test "any songs added to a playlist leave what one at a time did" {
         assert same(after_growing(old), after_growing(new))
         assert same(at(item(my(grown(new), c"rows"), 5), c"title"), k(c"from the queue"))
         assert count(my(grown(new), c"rows")) == 7
+    }
+}
+
+/// Adds these songs to the playlist "a" as a pick does, and lets Spotify say yes to each part.
+fn add_and_agree(me: Obj, picks: Vec<i64>) needs { Rt } {
+    let _ = keep(me, c"later", list())
+    add_to_list(me, k(c"a"), mo(uris_for(picks), c"componentsSeparatedByString:", k(c",")), k(c"A"))
+    let asked = my(me, c"later")
+    let _ = keep(me, c"later", list())
+    for i in 0..count(asked) { did(me, at(item(asked, i), c"what"), nil(), 201) }
+}
+
+test "songs added in two parts can be moved before the playlist is read again" {
+    provide { Rt } {
+        let me = growing_app(1500, 1500, true)
+        let _ = keep(me, c"queue", rows_for(from_to(5000, 5101)))
+        add_and_agree(me, from_to(5000, 5101))
+        let rows = my(me, c"rowsAll")
+        assert count(rows) == 1601
+        for i in 0..1601i64 { assert spot_of(item(rows, i)) == i }
+        // What Spotify is asked when the last song is dragged to the top.
+        move_songs(me, [1600], 0)
+        let body = at(m(my(me, c"later"), c"lastObject"), c"body")
+        assert number(at(body, c"range_start")) == 1600.0
+        assert number(at(body, c"insert_before")) == 0.0
+        assert number(at(body, c"range_length")) == 1.0
+    }
+}
+
+test "a part that can't be shown keeps the next one from taking its place" {
+    provide { Rt } {
+        let me = growing_app(5, 5, true)
+        // The first hundred have one that this app doesn't know.
+        let picks = from_to(500, 599)
+        picks.push(900)
+        picks.push(599)
+        add_and_agree(me, picks)
+        assert on_screen(me) == [0, 1, 2, 3, 4]
+        assert my_n(grown(me), c"total") == 106
+        assert my_n(grown(me), c"unsure") == 1
+        assert my_n(grown(me), c"reached") == 5
+    }
+}
+
+test "a playlist that grew here is right once it is read again" {
+    provide { Rt } {
+        let me = list_app()
+        open_at(me, 7, c"a")
+        let _ = serve(me, up_to(60), c"one")
+        let _ = keep(me, c"queue", rows_for(from_to(500, 600)))
+        add_and_agree(me, from_to(500, 600))
+        let now = up_to(60)
+        for n in 500..600i64 { now.push(n) }
+        assert on_screen(me) == now
+        tick_lists(me)
+        let _ = serve(me, now, c"two")
+        assert on_screen(me) == now
+        assert my_n(grown(me), c"total") == 160
+        assert my_n(grown(me), c"unsure") == 0
     }
 }
