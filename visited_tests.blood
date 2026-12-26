@@ -681,3 +681,58 @@ test "a search that was open while signing out isn't kept for whoever signs in n
         assert kept_list(me, search_path(k(c"moon"))).ok()
     }
 }
+
+// ---- With the queue, which another app can replace at any time.
+
+fn line_of(ids: Vec<i64>) -> Obj needs { Rt } {
+    let out = list()
+    for n in ids { let _ = mo(out, c"addObject:", song(n)) }
+    out
+}
+
+test "after Back to a search that covered the queue, clearing it shows the queue there is now" {
+    provide { Rt } {
+        let me = visiting_app()
+        let _ = keep(me, c"queue", line_of([1, 2]))
+        show_section(me, 3)
+        look_for(me, c"moon")
+        serve_search(me, [5])
+        visit_artist(me, c"a", c"A")
+        assert !back_asks(me)
+        swap_queue(me, line_of([7, 8, 9]))
+        assert results(me) == [5, 800]
+        look_for(me, c"")
+        assert my_n(me, c"section") == 3
+        assert on_screen(me) == [7, 8, 9] && my(me, c"rowsAll").raw == my(me, c"queue").raw
+    }
+}
+
+test "another queue changes no kept page, search or shelf" {
+    provide { Rt } {
+        let me = seen_artist(c"a")
+        look_for(me, c"moon")
+        serve_search(me, [1, 2])
+        visit_artist(me, c"a", c"A")
+        // Played from the page itself, and then replaced by another app.
+        swap_queue(me, copy_list(my(me, c"rowsLarge")))
+        swap_queue(me, line_of([7, 8]))
+        assert on_screen(me) == up_to(50) && shelf_ids(me) == up_to(10)
+        let all = my(me, c"lists")
+        for i in 0..count(all) { for part in [c"rows", c"shelf", c"open"] { assert !my(item(all, i), part).ok() || my(item(all, i), part).raw != my(me, c"queue").raw } }
+        assert !back_asks(me)
+        assert results(me) == [1, 2, 800]
+    }
+}
+
+test "a song picked twice on a kept page is one like, also in the kept likes" {
+    provide { Rt } {
+        let me = visiting_app()
+        open_at(me, 5, c"")
+        let _ = serve(me, up_to(3), c"")
+        like_all(me, line_of([70, 71, 70]))
+        let likes = liked_list(me)
+        assert my_n(likes, c"total") == 5 && count(my(likes, c"rows")) <= 5
+        assert questions(me, c"did like ") == 1
+        assert same(at(take_question(me, c"did like "), c"what"), k(c"did like spotify:track:70,spotify:track:71"))
+    }
+}
