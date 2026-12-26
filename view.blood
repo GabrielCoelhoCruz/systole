@@ -710,7 +710,8 @@ pub fn on_drop(this: Obj, cmd: Sel, table: Obj, info: Obj, row: i64, how: u64) -
     drop_at(this, table, dragged_words(info), row)
 }
 fn drop_at(me: Obj, table: Obj, words: Obj, row: i64) -> bool needs { Rt } {
-    if count(words) == 0 { return false }
+    // macOS gives -1 when the rows under the mouse went away.
+    if count(words) == 0 || row < 0 { return false }
     if is_table(me, table, c"tableLarge") { return drop_songs(me, words, row) }
     if is_table(me, table, c"tableNext") { return drop_in_line(me, item(words, 0), row) }
     let to = item(rows_of(me, table), row)

@@ -89,3 +89,38 @@ test "a song of this Mac doesn't go into a playlist, whatever its file is called
         assert count(asked_now(me)) == 0
     }
 }
+
+test "a drop at a place that Up next doesn't have moves nothing" {
+    provide { Rt } {
+        // macOS gives -1 when the last row went away during the drag.
+        for to in [-1i64, 5] {
+            let me = drag_app()
+            let held = grab(me, c"tableNext", [2])
+            plays_at(me, 1)
+            assert !drop_on(me, c"tableNext", held, to)
+            assert queued(me) == from_to(5000, 5006)
+            assert my_n(me, c"index") == 1
+        }
+        let me = drag_app()
+        let _ = asked_now(me)
+        for name in [c"tableLarge", c"tableLists"] { assert !drop_on(me, name, grab(me, c"tableLarge", [2]), -1) }
+        assert on_screen(me) == up_to(10)
+        assert count(asked_now(me)) == 0
+    }
+}
+
+test "a file with a line break in its name is dragged under its whole name" {
+    provide { Rt } {
+        let me = drag_app()
+        let mine = json_of(c"id", k(c"/Users/you/Music/Live\nspotify:track:1.mp3"))
+        put(mine, c"title", k(c"77"))
+        let _ = keep(me, c"rowsLarge", mo(cls(c"NSMutableArray"), c"arrayWithObject:", mine))
+        let _ = asked_now(me)
+        let _ = drop_on(me, c"tableLists", grab(me, c"tableLarge", [0]), 0)
+        assert count(asked_now(me)) == 0
+        let _ = Rt.send_oi(my(me, c"queue"), Rt.sel(c"insertObject:atIndex:"), mine, 2)
+        plays_at(me, 0)
+        assert drop_on(me, c"tableNext", grab(me, c"tableNext", [1]), 0)
+        assert queued(me) == [5000, 77, 5001, 5002, 5003, 5004, 5005]
+    }
+}
