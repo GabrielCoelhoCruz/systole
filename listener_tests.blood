@@ -1,0 +1,147 @@
+/// What a listener notices when Spotify plays elsewhere, is still starting, or has a song twice.
+namespace systole
+
+test "resuming the same Spotify song on the phone takes over from a local song" {
+    provide { Rt, KeysRt } {
+        let me = asked_app()
+        defer empty_player(me)
+        recorded(me)
+        ours_plays(me)
+        some_time_later(me)
+        play_next(me, songs_of(1))
+        advance(me, false)
+        assert same(said(me), k(c"pause,"))
+        soloist_says(me, state_of(3, c"Song 3", c"paused", true, 30000))
+        assert !is_spotify(current(me))
+        here_for(me, 3.5)
+        soloist_says(me, state_of(3, c"Song 3", c"playing", false, 31000))
+        let shown = at(current(me), c"id")
+        let _ = m(my(me, c"wire"), c"removeAllObjects")
+        advance(me, false)
+        assert same(said(me), k(c"skip_next,"))
+        assert same(shown, song_uri(3))
+    }
+}
+
+test "the open Queue shows the phone's new upcoming song just like Up next" {
+    provide { Rt } {
+        let me = page_app()
+        soloist_says(me, state_of(42, c"Phone", c"playing", false, 40000))
+        assert my_n(me, c"follow") == 1
+        show_section(me, 3)
+        let event = json_of(c"type", k(c"queue_changed"))
+        let next = json_of(c"item", song_entity(43, c"Next"))
+        put(event, c"upcoming", mo(cls(c"NSArray"), c"arrayWithObject:", next))
+        soloist_says(me, event)
+        assert same(at(item(my(me, c"rowsNext"), 0), c"id"), song_uri(43))
+        assert same(at(item(my(me, c"rowsLarge"), 1), c"id"), song_uri(43))
+    }
+}
+
+test "liking two copies of a playlist song leaves its heart on after Spotify accepts" {
+    provide { Rt } {
+        let me = liking_app(0, 0)
+        let rows = keep(me, c"rowsLarge", rows_for([7, 7]))
+        like_all(me, rows)
+        let request = take_question(me, c"did like ")
+        assert same(at(request, c"how"), k(c"PUT"))
+        did(me, at(request, c"what"), nil(), 204)
+        assert count(my(liked_list(me), c"rows")) == 1
+        assert is_liked(me, item(rows, 0))
+    }
+}
+
+test "Next while Spotify starts plays the new choice after sign-in" {
+    provide { Rt, KeysRt } {
+        let me = list_app()
+        recorded(me)
+        keep_n(me, c"awaits", 1)
+        choose(me, rows_for([3, 4]), 0)
+        assert my(me, c"pickBy").ok()
+        advance(me, false)
+        assert same(at(current(me), c"id"), song_uri(4))
+        keep_n(me, c"linked", 1)
+        keep_n(me, c"awaits", 0)
+        soloist_says(me, state_of(-1, c"", c"idle", true, 0))
+        assert same(said(me), k(c"play,"))
+        assert same(my(me, c"askedFor"), song_uri(4))
+    }
+}
+
+test "a Spotify playlist can announce its queue before its first track" {
+    provide { Rt, KeysRt } {
+        let me = list_app()
+        recorded(me)
+        keep_n(me, c"linked", 1)
+        assert !current(me).ok()
+        play_whole(me, k(c"spotify:playlist:test"), false)
+        assert my_n(me, c"follow") == 1
+        let event = json_of(c"type", k(c"queue_changed"))
+        put(event, c"upcoming", list())
+        soloist_says(me, event)
+        soloist_says(me, state_of(7, c"First", c"playing", true, 0))
+        assert same(at(current(me), c"id"), song_uri(7))
+    }
+}
+
+/// The local song was started this many seconds ago.
+fn here_for(me: Obj, seconds: f64) needs { Rt } { let _ = keep(me, c"hereAt", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.media_time() - seconds)) }
+/// Song 3 of Spotify played, and then a song of this Mac was started.
+fn local_after_spotify() -> Obj needs { Rt, KeysRt } {
+    let me = asked_app()
+    recorded(me)
+    ours_plays(me)
+    some_time_later(me)
+    play_next(me, songs_of(1))
+    advance(me, false)
+    let _ = said(me)
+    me
+}
+
+test "word from before a local song was started doesn't take its place" {
+    provide { Rt, KeysRt } {
+        let me = local_after_spotify()
+        defer empty_player(me)
+        // Soloist hasn't heard of the pause yet, however long that takes.
+        soloist_says(me, state_of(3, c"Song 3", c"playing", true, 30000))
+        here_for(me, 10.0)
+        soloist_says(me, state_of(3, c"Song 3", c"playing", true, 31000))
+        assert !is_spotify(current(me))
+        // Word that comes late can also be out of order. Then it is asked again.
+        here_for(me, 0.0)
+        soloist_says(me, state_of(3, c"Song 3", c"paused", true, 31000))
+        soloist_says(me, state_of(3, c"Song 3", c"playing", true, 31000))
+        assert !is_spotify(current(me))
+        assert my_n(me, c"follow") == 0
+        assert my_n(me, c"doubt") == 1
+        // Three seconds on it does play, so it was the phone.
+        here_for(me, 3.5)
+        soloist_says(me, state_of(3, c"Song 3", c"playing", false, 34000))
+        assert same(at(current(me), c"id"), song_uri(3))
+        assert my_n(me, c"follow") == 1
+    }
+}
+
+test "Previous while Spotify starts plays the new choice after sign-in" {
+    provide { Rt, KeysRt } {
+        let me = list_app()
+        recorded(me)
+        keep_n(me, c"awaits", 1)
+        choose(me, rows_for([3, 4]), 1)
+        back(me)
+        assert same(at(current(me), c"id"), song_uri(3))
+        assert my(me, c"pickBy").ok()
+    }
+}
+
+test "a page that doesn't show the queue stays when Spotify changes it" {
+    provide { Rt } {
+        let me = page_app()
+        soloist_says(me, state_of(42, c"Phone", c"playing", false, 40000))
+        let page = keep(me, c"rowsLarge", rows_for([1, 2]))
+        let event = json_of(c"type", k(c"queue_changed"))
+        put(event, c"upcoming", list())
+        soloist_says(me, event)
+        assert my(me, c"rowsLarge").raw == page.raw
+    }
+}

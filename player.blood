@@ -498,6 +498,8 @@ fn start(me: Obj) needs { Rt } {
         return
     }
     if my_n(me, c"spPlaying") == 1 { say(me, c"pause") }
+    keep_n(me, c"spRested", 1 - my_n(me, c"spPlaying"))
+    let _ = keep(me, c"hereAt", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.media_time()))
     keep_n(me, c"follow", 0)
     put_on(me, at(track, c"url"))
     let _ = m(my(me, c"player"), c"play")
@@ -533,7 +535,7 @@ fn advance(me: Obj, ended: bool) needs { Rt } {
     if next < 0 && keep_going(me) { next = my_n(me, c"index") + 1 }
     if next < 0 { return }
     keep_n(me, c"index", next)
-    start(me)
+    start_or_wait(me)
 }
 
 fn back(me: Obj) needs { Rt } {
@@ -546,7 +548,7 @@ fn back(me: Obj) needs { Rt } {
     let to = previous_index(now, position(me))
     if to == now { seek(me, 0.0) } else {
         keep_n(me, c"index", to)
-        start(me)
+        start_or_wait(me)
     }
 }
 

@@ -38,7 +38,7 @@ fn like_in_parts(me: Obj, songs: Obj) needs { Rt } {
     let ids = list()
     for i in 0..count(songs) {
         let id = at(item(songs, i), c"id")
-        if mo(hearts, c"objectForKey:", id).ok() != on { let _ = mo(ids, c"addObject:", id) }
+        if mo(hearts, c"objectForKey:", id).ok() != on && !Rt.get_bo(ids, Rt.sel(c"containsObject:"), id) { let _ = mo(ids, c"addObject:", id) }
     }
     let from: i64 = 0
     while from < count(ids) {
@@ -126,7 +126,7 @@ test "liking or unliking many at once leaves what one at a time did" {
     }
 }
 
-test "a song picked twice counts as it did one at a time" {
+test "a Spotify song picked twice turns its heart once" {
     provide { Rt } {
         assert same_for(10, 10, [50, 51, 50, 3, 51])
         assert same_for(10, 10, [3, 4, 3])
