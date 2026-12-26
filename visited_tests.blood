@@ -614,7 +614,7 @@ test "an answer to who was signed in before doesn't count, whatever it is" {
         let me = visiting_app()
         let tasks: Vec<Obj> = []
         // Questions that are made but never sent, each marked as the app marks what it asks Spotify.
-        for what in [c"has spotify:track:1", c"did like spotify:track:1", c"token"] {
+        for what in [c"has spotify:track:1", c"did add mine spotify:track:1", c"token"] {
             let task = mo(my(me, c"net"), c"dataTaskWithURL:", mo(cls(c"NSURL"), c"URLWithString:", k(c"http://127.0.0.1:9/")))
             let _ = mo(task, c"setTaskDescription:", k(what))
             let _ = keep(task, c"bytes", mi(k(if same(k(what), k(c"token")) { c"{\"access_token\":\"old\",\"refresh_token\":\"old\"}" } else { c"[true]" }), c"dataUsingEncoding:", 4))
@@ -623,6 +623,9 @@ test "an answer to who was signed in before doesn't count, whatever it is" {
             tasks.push(task)
         }
         keep_n(me, c"changesOut", 1)
+        let _ = keep(me, c"underWay", list())
+        let _ = mo(my(me, c"underWay"), c"addObject:", k(c"did add mine spotify:track:1"))
+        assert under_way(me, k(c"mine"), nil())
         signed_out(me)
         for task in tasks {
             assert is_from_before(me, task)
@@ -631,7 +634,7 @@ test "an answer to who was signed in before doesn't count, whatever it is" {
         assert gi(my(me, c"savedIds"), c"count") == 0
         assert !my(me, c"token").ok() && !my(me, c"refresh").ok()
         // The change is through, so it holds up nothing of the next account.
-        assert my_n(me, c"changesOut") == 0
+        assert my_n(me, c"changesOut") == 0 && !under_way(me, k(c"mine"), nil())
         let open = mo(my(me, c"net"), c"dataTaskWithURL:", mo(cls(c"NSURL"), c"URLWithString:", k(c"http://127.0.0.1:9/")))
         assert !is_from_before(me, open)
     }

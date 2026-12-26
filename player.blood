@@ -195,8 +195,8 @@ pub fn on_done(this: Obj, cmd: Sel, session: Obj, task: Obj, problem: Obj) needs
     // Before anything else, as a cover that has to come later doesn't hold up the others.
     if art.ok() { end_turn(this, art) }
     if is_from_before(this, task) {
-        // Lists wait until every change is through.
-        if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"did ")) { keep_n(this, c"changesOut", my_n(this, c"changesOut") - 1) }
+        // Lists and moves wait until every change is through.
+        if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"did ")) { change_ended(this, what) }
         return
     }
     if asked_too_fast(this, task, what) { return }

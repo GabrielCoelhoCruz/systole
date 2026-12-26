@@ -34,9 +34,8 @@ fn never_sent(me: Obj, what: Obj) -> bool needs { Rt } {
     true
 }
 
-/// `code` is Spotify's: 0 when its answer was lost, -1 when the change was never sent.
-fn did(me: Obj, what: Obj, json: Obj, code: i64) needs { Rt } {
-    let kind = item(mo(what, c"componentsSeparatedByString:", k(c" ")), 1)
+/// This change holds up nothing any more, however it went.
+fn change_ended(me: Obj, what: Obj) needs { Rt } {
     keep_n(me, c"changesOut", my_n(me, c"changesOut") - 1)
     let waits = my(me, c"underWay")
     // Two parts can have the same words, and each has an answer of its own.
@@ -46,6 +45,11 @@ fn did(me: Obj, what: Obj, json: Obj, code: i64) needs { Rt } {
             break
         }
     }
+}
+/// `code` is Spotify's: 0 when its answer was lost, -1 when the change was never sent.
+fn did(me: Obj, what: Obj, json: Obj, code: i64) needs { Rt } {
+    let kind = item(mo(what, c"componentsSeparatedByString:", k(c" ")), 1)
+    change_ended(me, what)
     let good = code >= 200 && code < 300
     if !good {
         let about = item(mo(what, c"componentsSeparatedByString:", k(c" ")), 2)
