@@ -595,10 +595,23 @@ fn signed_out(me: Obj) needs { Rt } {
     }
 }
 /// Another account may come next, so nothing asked for this one is asked again or answered, and no way leads back to its pages.
-/// A sign-in on its way and what the open catalogue is asked go on.
+/// A sign-in on its way and what the open catalogue is asked go on. Changes that weren't sent wait until it is known who signed in.
 fn forget_questions(me: Obj) needs { Rt } {
+    keep_n(me, c"accountTurn", my_n(me, c"accountTurn") + 1)
+    keep_n(me, c"smallCut", 0)
+    // Before Spotify has said who this is, the files of the last launch tell.
+    let owner = my(me, c"meId")
+    if !owner.ok() { owner = my(liked_list(me), c"owner") }
+    if !owner.ok() { owner = at(my(me, c"home"), c"owner") }
+    if !my(me, c"unsent").ok() { let _ = keep(me, c"unsent", list()) }
     let later = copy_list(my(me, c"later"))
-    for i in 0..count(later) { let _ = never_sent(me, at(item(later, i), c"what")) }
+    for i in 0..count(later) {
+        let one = item(later, i)
+        if has_start(at(one, c"what"), c"did ") {
+            put(one, c"owner", owner)
+            let _ = mo(my(me, c"unsent"), c"addObject:", one)
+        } else { let _ = never_sent(me, at(one, c"what")) }
+    }
     let _ = keep(me, c"later", list())
     let again = my(me, c"again")
     let i = count(again) - 1
@@ -628,7 +641,35 @@ fn forget_questions(me: Obj) needs { Rt } {
     keep_n(me, c"quietly", 0)
     let _ = keep(me, c"trail", list())
     for name in [c"openShelf", c"nextShelf"] { let _ = keep(me, name, nil()) }
-    if my_n(me, c"before") >= 5 { let _ = keep(me, c"beforeRows", nil()) }
+    // A search that is cleared goes back to Home instead of to a page that belongs to the account.
+    let before = my_n(me, c"before")
+    if before >= 5 { let _ = keep(me, c"beforeRows", nil()) }
+    for section in [7i64, 8, 9, 11, 13] { if before == section { keep_n(me, c"before", 10) } }
+    let _ = keep(me, c"beforeOpen", nil())
+}
+/// Spotify said who signed in. Changes that waited for that are sent if they were made with the same account, and dropped if not.
+fn settle_unsent(me: Obj, id: Obj) needs { Rt } {
+    let all = my(me, c"unsent")
+    let _ = keep(me, c"unsent", nil())
+    let dropped = false
+    for i in 0..count(all) {
+        let one = item(all, i)
+        let what = at(one, c"what")
+        if text_of(id) && same(at(one, c"owner"), id) {
+            if has_start(what, c"did like ") { like_anew(me, item(mo(what, c"componentsSeparatedByString:", k(c" ")), 2), same(at(one, c"how"), k(c"PUT"))) }
+            ask_spotify(me, at(one, c"how"), at(one, c"path"), at(one, c"body"), what)
+        } else {
+            change_over(me, what)
+            dropped = true
+        }
+    }
+    if dropped { say_briefly(me, k(c"Your last change wasn't made, as it wasn't sure to be for this account.")) }
+}
+/// The hearts and the likes were read anew since this change was made, so it is made on them once more.
+fn like_anew(me: Obj, uris: Obj, on: bool) needs { Rt } {
+    let all = mo(uris, c"componentsSeparatedByString:", k(c","))
+    for i in 0..count(all) { if mo(my(me, c"savedIds"), c"objectForKey:", item(all, i)).ok() != on { flip_saved(me, item(all, i)) } }
+    list_liked(me, uris, on)
 }
 /// Keeps the sign-in for the next launch.
 fn store_token(me: Obj, token: Obj) needs { Rt } {
@@ -935,7 +976,9 @@ fn tick_again(me: Obj) needs { Rt } {
         let server = server_at(me, mo(cls(c"NSURL"), c"URLWithString:", at(one, c"path")))
         if number(at(one, c"at")) <= Rt.now() && Rt.media_time() >= number(my(server, c"restsUntil")) {
             let _ = mi(all, c"removeObjectAtIndex:", i)
-            api(me, at(one, c"path"), at(one, c"what"))
+            let waits = waiting_list(me, at(one, c"what"))
+            // The list can have changed during the pause, as in an outage.
+            if waits.ok() && my_n(waits, c"from") > 0 { ask_page(me, waits, my_n(waits, c"reached"), true) } else { api(me, at(one, c"path"), at(one, c"what")) }
             // One at a time, or the same pause would be asked for once more.
             return
         }
@@ -983,7 +1026,8 @@ fn stop_asking(me: Obj, what: Obj) needs { Rt } {
     let one = waiting_list(me, what)
     if one.ok() { let _ = keep(one, c"what", nil()) }
     let _ = never_sent(me, what)
-    if is_small(me, what) { keep_n(me, c"smallCut", 1) }
+    // Words typed before another sign-in aren't searched for the new account.
+    if is_small(me, what) && my_n(me, c"smallTurn") == my_n(me, c"accountTurn") { keep_n(me, c"smallCut", 1) }
 }
 /// Puts a question aside for the next round, unless nobody needs it any more. False when it isn't one that is asked again like this.
 fn miss(me: Obj, what: Obj, path: Obj) -> bool needs { Rt } {

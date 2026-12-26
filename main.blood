@@ -94,7 +94,10 @@ pub fn on_act(this: Obj, cmd: Sel, sender: Obj) needs { Rt } {
 
 fn typed(me: Obj, text: Obj, small: bool) needs { Rt } {
     if !small && open_link(me, text) { return }
-    if small { keep_n(me, c"smallCut", 0) }
+    if small {
+        keep_n(me, c"smallCut", 0)
+        keep_n(me, c"smallTurn", my_n(me, c"accountTurn"))
+    }
     if gi(text, c"length") == 0 {
         if small {
             let _ = keep(me, c"wantSmall", nil())

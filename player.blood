@@ -184,6 +184,7 @@ pub fn on_done(this: Obj, cmd: Sel, session: Obj, task: Obj, problem: Obj) needs
     if same(what, k(c"me")) {
         i_am(this, at(json, c"id"))
         fill_adders(this)
+        if !lost { settle_unsent(this, at(json, c"id")) }
         return
     }
     if same(what, k(c"devices")) {

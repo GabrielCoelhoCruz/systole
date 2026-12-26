@@ -229,6 +229,11 @@ fn check_list(me: Obj, one: Obj) needs { Rt } {
 fn ask_page(me: Obj, one: Obj, start: i64, resumed: bool = false) needs { Rt } {
     let _ = keep(one, c"askAt", nil())
     if !my(me, c"refresh").ok() { return }
+    // Without a snapshot from before, nothing could tell whether a playlist changed.
+    if resumed && my_n(one, c"section") == 7 && !mark_read(one).ok() {
+        start_over(me, one)
+        return
+    }
     // Then it starts with the last one read, to see whether that is still there.
     let overlaps = resumed && start > 1 && my(one, c"lastRead").ok()
     let from = if overlaps { start - 1 } else { start }
@@ -237,11 +242,9 @@ fn ask_page(me: Obj, one: Obj, start: i64, resumed: bool = false) needs { Rt } {
     if resumed { keep_n(one, c"resumed", 1) }
     if resumed && my_n(one, c"section") == 7 {
         keep_n(one, c"marking", 0)
-        // Without a snapshot from before there is nothing to compare, and the list isn't trusted anyway.
-        if mark_read(one).ok() {
-            keep_n(one, c"comparing", 1)
-            ask_about(me, one)
-        }
+        keep_n(one, c"whole", 0)
+        keep_n(one, c"comparing", 1)
+        ask_about(me, one)
     }
     keep_n(one, c"from", from)
     let n = my_n(me, c"asked") + 1
@@ -364,6 +367,7 @@ fn raw_id(row: Obj) -> Obj needs { Rt } {
 /// The list changed while it was read, so what is known of it doesn't go with the rest. One that was left waits for its next opening.
 fn start_over(me: Obj, one: Obj) needs { Rt } {
     distrust(one)
+    if is_open(me, one) { keep_n(me, c"loaded", 0) }
     if is_open(me, one) || for_hearts(me, one) { check_list(me, one) }
 }
 /// The songs whose ids aren't in the set.
@@ -477,7 +481,11 @@ fn learn_mark(me: Obj, about: Obj, mark: Obj) needs { Rt } {
     if !same(my(one, c"about"), about) { return }
     if my_n(one, c"comparing") == 1 {
         keep_n(one, c"comparing", 0)
-        if mark.ok() && !same(mark, mark_read(one)) { start_over(me, one) }
+        if !mark.ok() {
+            // Not known, so it is read again, but not at once: Spotify may be out of reach.
+            distrust(one)
+            put_off(one)
+        } else if !same(mark, mark_read(one)) { start_over(me, one) } else if is_open(me, one) && my_n(one, c"whole") == 1 && my_n(one, c"unsure") == 0 { keep_n(me, c"loaded", 1) }
         return
     }
     if my_n(one, c"marking") == 0 { return }
@@ -550,13 +558,15 @@ fn read_on(me: Obj, one: Obj, json: Obj) needs { Rt } {
         }
         keep_n(one, c"unsure", my_n(one, c"drifted"))
     }
+    keep_n(one, c"whole", if whole { 1 } else { 0 })
     if my_n(one, c"section") == 5 {
         learn_hearts(me, one, from)
         if from > 0 { save_likes_soon(me) } else { share_likes(me, json) }
     }
     if is_open(me, one) {
         keep_n(me, c"readings", my_n(me, c"readings") + 1)
-        keep_n(me, c"loaded", if whole && my_n(one, c"unsure") == 0 { 1 } else { 0 })
+        // Its songs can't be moved before the snapshot says that their places are right.
+        keep_n(me, c"loaded", if whole && my_n(one, c"unsure") == 0 && my_n(one, c"comparing") == 0 { 1 } else { 0 })
         keep_n(me, c"closed", 0)
         status(me, if n == 0 && done { k(c"Nothing here yet.") } else { k(c"") })
         show_list(me, shown(one))

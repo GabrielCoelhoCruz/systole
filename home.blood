@@ -329,7 +329,8 @@ fn note_home(me: Obj) needs { Rt } {
     let narrow = my_n(me, c"narrow") == 1
     let _ = mb(my(me, c"allow"), c"setHidden:", !narrow)
     let _ = mb(my(me, c"header"), c"setHidden:", !narrow)
-    status(me, if !my(me, c"refresh").ok() { k(c"Choose Connect Spotify to see your suggestions.") } else if narrow { k(c"Spotify needs your OK before Systole can save songs, change playlists and choose devices.") } else if any { k(c"") } else { k(c"Loading…") })
+    // After what is being said briefly, which can be about a change that was dropped at the sign-in.
+    note(me, if !my(me, c"refresh").ok() { k(c"Choose Connect Spotify to see your suggestions.") } else if narrow { k(c"Spotify needs your OK before Systole can save songs, change playlists and choose devices.") } else if any { k(c"") } else { k(c"Loading…") })
 }
 
 // ---- Shelves: a title and a row of covers. What doesn't fit is under Show all.
