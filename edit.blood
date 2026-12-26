@@ -168,7 +168,7 @@ fn drag_note(me: Obj, row: i64) -> Obj needs { Rt } {
     let song = item(my(me, c"rowsLarge"), row)
     let out = number_word(row)
     for part in [number_word(my_n(me, c"section")), my(me, c"openList"), number_word(my_n(me, c"readings")), number_word(spot_of(song)), at(song, c"id")] {
-        if text_of(part) { out = join(join(out, k(c" ")), part) }
+        if text_of(part) { out = join(join(out, k(c"\n")), part) }
     }
     out
 }
@@ -195,6 +195,37 @@ fn drop_songs(me: Obj, words: Obj, to: i64) -> bool needs { Rt } {
     let holds = rows.len() > 0 && can_move(me)
     for i in 0..count(words) { if !same(item(words, i), drag_note(me, gi(item(words, i), c"integerValue"))) { holds = false } }
     if holds { move_songs(me, rows, to) } else { say_briefly(me, k(c"The playlist changed while you dragged. Try again in a moment.")) }
+    holds
+}
+/// The parts of what a row carries. The first is its number and the last its song's id.
+fn note_parts(note: Obj) -> Obj needs { Rt } { mo(note, c"componentsSeparatedByString:", k(c"\n")) }
+/// The dragged songs, first to last, as they were picked up. Their rows can have others by now.
+fn held_songs(words: Obj) -> Obj needs { Rt } {
+    let ids = dict()
+    for i in 0..count(words) {
+        let parts = note_parts(item(words, i))
+        let _ = moo(ids, c"setObject:forKey:", m(parts, c"lastObject"), item(parts, 0))
+    }
+    let out = list()
+    for r in dragged(words) { let _ = mo(out, c"addObject:", json_of(c"id", mo(ids, c"objectForKey:", number_word(r)))) }
+    out
+}
+/// What a row of "Up next" carries while it is dragged: its number, its song's place in the queue, and the song. The place stays when the next song starts.
+fn next_note(me: Obj, row: i64) -> Obj needs { Rt } {
+    let spot = my_n(me, c"index") + 1 + row
+    let id = at(item(my(me, c"queue"), spot), c"id")
+    if !text_of(id) { return nil() }
+    let parts = list()
+    for part in [number_word(row), number_word(spot), id] { let _ = mo(parts, c"addObject:", part) }
+    mo(parts, c"componentsJoinedByString:", k(c"\n"))
+}
+/// Lets go of a song of "Up next" at another place there, unless it plays by now or the queue has another song at its place.
+fn drop_in_line(me: Obj, note: Obj, to: i64) -> bool needs { Rt } {
+    let parts = note_parts(note)
+    let spot = gi(item(parts, 1), c"integerValue")
+    let row = spot - my_n(me, c"index") - 1
+    let holds = row >= 0 && my_n(me, c"follow") == 0 && same(m(parts, c"lastObject"), at(item(my(me, c"queue"), spot), c"id"))
+    if holds { reorder(me, row, to) } else { say_briefly(me, k(c"Up next changed while you dragged. Try again.")) }
     holds
 }
 fn move_songs(me: Obj, rows: Vec<i64>, to: i64) needs { Rt } {
