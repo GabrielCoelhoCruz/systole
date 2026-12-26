@@ -89,12 +89,19 @@ fn song_goes(me: Obj, now: f64) needs { Rt } {
 }
 fn longest_silence(me: Obj, now: f64) -> f64 needs { Rt } { std.num.max(number(my(me, c"stuckGap")), now - number(my(me, c"stuckSince"))) }
 
+/// Whether the player still holds the song that Systole counts as playing, and that song is still the one picked. The player can go
+/// on to the next one before the app knows. Everything here is about that one song, so without this nothing is asked or put on.
+fn is_still_on(me: Obj) -> bool needs { Rt } {
+    let one = my(me, c"playing")
+    one.ok() && m(my(me, c"player"), c"currentItem").raw == one.raw && same(my(one, c"from"), at(current(me), c"url"))
+}
 /// Twice a second.
 fn tick_stuck(me: Obj, now: f64) needs { Rt } {
     let one = my(me, c"playing")
-    let waits = one.ok() && is_remote(my(one, c"from")) && gi(my(me, c"player"), c"timeControlStatus") == 1 && gi(one, c"status") != 2
+    let still = is_still_on(me)
+    let waits = still && is_remote(my(one, c"from")) && gi(my(me, c"player"), c"timeControlStatus") == 1 && gi(one, c"status") != 2
     if !waits {
-        if one.ok() && gi(my(me, c"player"), c"timeControlStatus") == 2 { song_goes(me, now) }
+        if still && gi(my(me, c"player"), c"timeControlStatus") == 2 { song_goes(me, now) }
         not_stuck(me, now)
         for name in [c"stuckSince", c"stuckGap"] { let _ = keep(me, name, nil()) }
         return
@@ -107,7 +114,11 @@ fn tick_stuck(me: Obj, now: f64) needs { Rt } {
         // More of the same song came, so that silence was the server's.
         let came = my(me, c"stuckSince").ok() && keeps_up(me, now) && !unknown && turn == my_n(me, c"stuckTurn")
         let _ = keep(me, c"stuckGap", if came { amount(longest_silence(me, now)) } else { nil() })
+        // A timer that ran late is no news about the song, so a server that refused it isn't asked again.
+        let check = my(me, c"soundCheck")
+        let refused = my_n(check, c"refused") == 1 && turn == my_n(me, c"stuckTurn") && loaded == number(my(me, c"stuckLoaded"))
         not_stuck(me, now)
+        if refused { let _ = keep(me, c"soundCheck", check) }
         keep_n(me, c"stuckTurn", turn)
         let _ = keep(me, c"stuckLoaded", amount(loaded))
         return
@@ -168,10 +179,14 @@ fn load_spare(me: Obj, address: Obj, now: f64) needs { Rt } {
     let _ = keep(me, c"spareAt", amount(now))
     load_ahead(keep(me, c"spare", player_item(address)))
 }
-/// The second copy plays on from the place where the first one stopped.
+/// The second copy plays on from the place where the first one stopped. This is the only way into the player for it.
 fn swap_song(me: Obj, now: f64) needs { Rt } {
     let spot = clock_position(me)
     let spare = my(me, c"spare")
+    if !is_still_on(me) || !same(my(spare, c"from"), my(my(me, c"playing"), c"from")) {
+        not_stuck(me, now)
+        return
+    }
     let _ = keep(me, c"spare", nil())
     drop_next(me)
     let _ = keep(me, c"upNext", spare)

@@ -501,3 +501,69 @@ test "a second copy that can't be played never takes the song's place" {
         close_app(me)
     }
 }
+
+test "a second copy goes in only for the song that the player still holds and that is still picked" {
+    provide { Rt } {
+        for what in 0..5i64 {
+            let me = stuck_app(42.0)
+            let player = my(me, c"player")
+            let copy = keep(me, c"spare", ready_copy(me))
+            let next = player_item(sound_at(1))
+            // The player went on by itself and nothing said so.
+            if what == 1 {
+                let _ = moo(player, c"insertItem:afterItem:", next, nil())
+                let _ = m(player, c"advanceToNextItem")
+                assert m(player, c"currentItem").raw == next.raw
+            }
+            // Another song is picked, and the player doesn't have it yet.
+            if what == 2 { keep_n(me, c"index", 1) }
+            // The copy is of a song before this one.
+            if what == 3 { let _ = keep(copy, c"from", sound_at(1)) }
+            // The player holds nothing.
+            if what == 4 { let _ = m(player, c"removeAllItems") }
+            let before = m(player, c"currentItem")
+            swap_song(me, 1.0)
+            assert (m(player, c"currentItem").raw == copy.raw) == (what == 0)
+            if what != 0 { assert m(player, c"currentItem").raw == before.raw }
+            assert !my(me, c"spare").ok()
+            close_app(me)
+        }
+    }
+}
+
+test "a song that the player left by itself is not looked after" {
+    provide { Rt } {
+        let me = stuck_app(42.0)
+        let player = my(me, c"player")
+        let next = player_item(at(current(me), c"url"))
+        let _ = moo(player, c"insertItem:afterItem:", next, nil())
+        let _ = m(player, c"advanceToNextItem")
+        assert m(player, c"currentItem").raw == next.raw
+        assert gi(player, c"timeControlStatus") == 1
+        pass_stuck(me, 0.0, 30.0)
+        assert !my(me, c"soundCheck").ok()
+        assert my_n(me, c"stuckLooks") == 0
+        close_app(me)
+    }
+}
+
+test "a server that refused the song isn't asked again because the timer ran late" {
+    provide { Rt } {
+        let me = stuck_app(42.0)
+        pass_stuck(me, 0.0, 4.0)
+        check_answered(me, 4.1)
+        tick_stuck(me, 4.1)
+        let taste = my(me, c"soundCheck")
+        assert it_counts(me, copy_at(taste, 0), 403, 4.2)
+        sound_checked(me, 403, 4.2)
+        for gap in [8.0f64, 20.0, 50.0] { pass_stuck(me, gap, gap + 8.0) }
+        assert my(me, c"soundCheck").raw == taste.raw
+        assert count(my(me, c"flying")) == 0
+        // More of the song came, so it does send it.
+        let _ = keep(my(me, c"playing"), c"loaded", amount(50.0))
+        pass_stuck(me, 58.5, 63.0)
+        assert my(me, c"soundCheck").raw != taste.raw
+        assert my_n(me, c"stuckLooks") == 1
+        close_app(me)
+    }
+}
