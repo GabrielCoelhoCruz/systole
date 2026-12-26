@@ -374,7 +374,7 @@ test "a change that waits for a new token is made with that token, also when the
                     assert times_asked(sent, c"did ") == (if code == 200 { 1i64 } else { 0i64 })
                     assert my_n(me, c"changesOut") == 0 && count(my(me, c"underWay")) == 0
                     // A change that was lost turns no heart of somebody else.
-                    if leaves { assert gi(my(me, c"savedIds"), c"count") == 0 }
+                    assert gi(my(me, c"savedIds"), c"count") == 0
                     // The next account's own changes go out as that account.
                     like_on_spotify(me, song(43))
                     assert sent_as(last_asked(sent, c"did "), c"Bearer second")
@@ -477,5 +477,43 @@ test "a change that is lost after its account left turns no heart, and lets the 
         net_says(me, old, 503, c"{}")
         assert gi(my(me, c"savedIds"), c"count") == 0
         assert my_n(me, c"changesOut") == 0 && times_asked(sent, c"has ") == 1
+    }
+}
+
+test "nothing that was asked for the account before reaches the one that signs in right over it" {
+    provide { Rt, ShelfRt } {
+        // The renewal comes before the sign-in, or after it, or not at all.
+        for order in 0..3i64 {
+            let (me, sent) = signing_app(false)
+            let fresh = item(sent, 0)
+            api(me, k(c"/me/library/contains?uris=x"), join(k(c"has "), song_uri(7)))
+            like_on_spotify(me, song(42))
+            let old = last_asked(sent, c"token")
+            if order == 0 { net_says(me, old, 200, FIRST) }
+            let read = last_asked(sent, c"has ")
+            assert read.ok() == (order == 0)
+            net_says(me, fresh, 200, SECOND)
+            // The next account's likes are here.
+            let _ = keep(me, c"savedIds", dict())
+            if order == 0 { net_says(me, read, 200, c"[true]") }
+            if order == 1 { net_says(me, old, 200, FIRST) }
+            if order == 2 { net_says(me, old, 503, c"{}") }
+            assert gi(my(me, c"savedIds"), c"count") == 0
+            assert times_asked(sent, c"has ") == (if order == 0 { 1i64 } else { 0i64 })
+            assert times_asked(sent, c"did ") == (if order == 2 { 0i64 } else { 1i64 })
+        }
+    }
+}
+
+test "a pause that Spotify asks for at a sign-in holds up what is asked again by itself" {
+    provide { Rt, ShelfRt } {
+        let (me, sent) = signing_app(false)
+        let one = json_of(c"what", k(c"me"))
+        put(one, c"path", k(c"/me"))
+        let _ = keep(me, c"missed", json_of(c"me /me", one))
+        let _ = keep(me, c"missedAt", num(0))
+        net_says(me, item(sent, 0), 429, c"{}")
+        tick_missed(me)
+        assert times_asked(sent, c"token") == 1
     }
 }
