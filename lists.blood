@@ -218,7 +218,7 @@ fn i_am(me: Obj, id: Obj) needs { Rt } {
 fn list_open(me: Obj) needs { Rt } {
     let one = take_list(me, list_path(me), my_n(me, c"section"))
     for name in [c"openList", c"openTitle", c"openArt"] { let _ = keep(one, name, my(me, name)) }
-    keep_n(one, c"misses", 0)
+    for name in [c"misses", c"reread"] { keep_n(one, name, 0) }
     make_room(me)
     let _ = mo(my(me, c"rowsAll"), c"setArray:", shown(one))
     keep_n(me, c"loaded", 0)
@@ -349,7 +349,7 @@ fn rest_after(one: Obj, page: Obj, total: i64) -> i64 needs { Rt } {
     if n == 0 || count(rows) == 0 || my_n(one, c"unsure") == 1 { return -1 }
     // Spotify doesn't say in what order podcasts, their episodes or what a search finds come, so the first page proves
     // nothing about the others.
-    for section in [9i64, 12i64, 13i64] { if my_n(one, c"section") == section { return -1 } }
+    if is_read_whole(one) { return -1 }
     let last = item(page, n - 1)
     if my_n(one, c"section") == 5 {
         if !newest_first(page) { return -1 }
@@ -360,6 +360,12 @@ fn rest_after(one: Obj, page: Obj, total: i64) -> i64 needs { Rt } {
     if my_n(one, c"section") == 7 && !same(my(one, c"nextMark"), my(one, c"mark")) { return -1 }
     for i in 0..n { if !same(at(item(page, i), c"id"), at(item(rows, i), c"id")) { return -1 } }
     n
+}
+/// An artist's songs, podcasts and episodes come in an order that Spotify doesn't tell, so each visit reads them from the start and
+/// one reading more does no harm. Of likes, albums and playlists the rest is kept by what the first page says.
+fn is_read_whole(one: Obj) -> bool needs { Rt } {
+    let section = my_n(one, c"section")
+    section == 9 || section == 12 || section == 13
 }
 fn comes_again(ids: Obj, rows: Obj) -> bool needs { Rt } {
     for i in 0..count(rows) { if has(ids, item(rows, i)) { return true } }
@@ -443,12 +449,13 @@ fn list_page(me: Obj, what: Obj, answer: Obj, code: i64) needs { Rt } {
         let more = list_rows(one, json, my_n(one, c"from"))
         let had = if coming.ok() { coming } else { my(one, c"rows") }
         // An entry that comes twice moved down since the page before, and another one was missed for it.
-        if my_n(one, c"section") != 7 && comes_again(ids_of(had), more) { keep_n(one, c"shifted", 1) }
+        let checks = is_read_whole(one)
+        if checks && comes_again(ids_of(had), more) { keep_n(one, c"shifted", 1) }
         let _ = mo(had, c"addObjectsFromArray:", more)
         // Changed elsewhere while it loaded: good enough to show, not to keep.
         if number(at(json, c"total")).to_i64() != my_n(one, c"total") {
             // A search counts its finds anew for each page, so there this says nothing.
-            if my_n(one, c"section") != 9 { keep_n(one, c"shifted", 1) }
+            if checks && my_n(one, c"section") != 9 { keep_n(one, c"shifted", 1) }
             keep_n(one, c"drifted", 1)
             keep_n(one, c"unsure", 1)
         }
@@ -584,9 +591,10 @@ fn read_on(me: Obj, one: Obj, json: Obj) needs { Rt } {
     }
     if hearts && enough { hearts_known(me) }
     // Once in a visit, as some lists change all the time.
-    if done && is_open(me, one) && my_n(one, c"shifted") == 1 && my_n(one, c"misses") == 0 {
+    if done && is_open(me, one) && my_n(one, c"shifted") == 1 && my_n(one, c"reread") == 0 {
         distrust(one)
-        keep_n(one, c"misses", 1)
+        keep_n(one, c"reread", 1)
+        keep_n(one, c"tries", 0)
         put_off(one)
     }
     if done { make_room(me) } else if is_open(me, one) || for_hearts(me, one) { ask_page(me, one, my_n(one, c"reached")) }
