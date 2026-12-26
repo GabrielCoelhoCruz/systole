@@ -590,14 +590,6 @@ fn drop_question(one: Obj) needs { Rt } {
     for name in [c"what", c"held", c"coming"] { let _ = keep(one, name, nil()) }
     if busy { ask_soon(one) }
 }
-/// Any song this app has at hand, by its id.
-fn known_song(me: Obj, uri: Obj) -> Obj needs { Rt } {
-    for name in [c"rowsLarge", c"rowsAll", c"queue", c"rowsSmall"] {
-        let where = place(my(me, name), uri)
-        if where >= 0 { return started_from(item(my(me, name), where), nil()) }
-    }
-    nil()
-}
 /// `uris`, which commas keep apart, were liked or unliked.
 fn list_liked(me: Obj, uris: Obj, on: bool) needs { Rt } {
     let ids = mo(uris, c"componentsSeparatedByString:", k(c","))
@@ -611,7 +603,7 @@ fn list_liked(me: Obj, uris: Obj, on: bool) needs { Rt } {
     let _ = keep(one, c"rows", if on { with_liked(me, one, rows, ids) } else { without_liked(one, rows, ids) })
     save_likes_soon(me)
 }
-/// `known_song` for many at once: a copy of each song this app has at hand, by id.
+/// A copy of each of these songs that this app has at hand, by id.
 fn known_songs(me: Obj, ids: Obj) -> Obj needs { Rt } {
     let wanted = mo(cls(c"NSMutableSet"), c"setWithArray:", ids)
     let out = dict()
@@ -702,9 +694,13 @@ fn list_grew(me: Obj, id: Obj, uris: Obj) needs { Rt } {
     distrust(one)
     let all = mo(uris, c"componentsSeparatedByString:", k(c","))
     let rows = copy_list(my(one, c"rows"))
+    if !whole || count(rows) + count(all) > LONGEST { return }
+    let songs = known_songs(me, all)
     for i in 0..count(all) {
-        let fresh = known_song(me, item(all, i))
-        if !whole || !fresh.ok() || count(rows) >= LONGEST { return }
+        let song = mo(songs, c"objectForKey:", item(all, i))
+        if !song.ok() { return }
+        // One that was added twice needs a copy for each place.
+        let fresh = started_from(song, nil())
         put(fresh, c"spot", num(my_n(one, c"total") + i))
         let _ = mo(fresh, c"removeObjectForKey:", k(c"added"))
         let _ = mo(rows, c"addObject:", fresh)
