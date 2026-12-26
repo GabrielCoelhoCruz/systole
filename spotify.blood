@@ -976,6 +976,7 @@ fn tick_again(me: Obj) needs { Rt } {
         let server = server_at(me, mo(cls(c"NSURL"), c"URLWithString:", at(one, c"path")))
         if number(at(one, c"at")) <= Rt.now() && Rt.media_time() >= number(my(server, c"restsUntil")) {
             let _ = mi(all, c"removeObjectAtIndex:", i)
+            held_back(me, at(one, c"what"))
             let waits = waiting_list(me, at(one, c"what"))
             // The list can have changed during the pause, as in an outage.
             if waits.ok() && my_n(waits, c"from") > 0 { ask_page(me, waits, my_n(waits, c"reached"), true) } else { api(me, at(one, c"path"), at(one, c"what")) }

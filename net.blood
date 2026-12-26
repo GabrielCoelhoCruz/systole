@@ -67,6 +67,7 @@ fn send_copy(me: Obj, q: Obj, now: f64) needs { Rt } {
     for name in [c"began", c"heard"] { let _ = keep(task, name, amount(now)) }
     let _ = keep(q, c"sent", amount(now))
     keep_n(q, c"copies", my_n(q, c"copies") + 1)
+    if my_n(q, c"copies") > 1 { held_back(me, my(q, c"what")) }
     let _ = mo(my(q, c"tasks"), c"addObject:", task)
     let _ = m(task, c"resume")
 }

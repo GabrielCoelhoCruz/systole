@@ -990,7 +990,13 @@ test "a page that waits for the playlist's snapshot is let go when that question
             keep_n(me, c"tokenAsked", 1)
             assert !my(grown(me), c"held").ok()
             assert on_screen(me) == from_to(1, 10)
-            if signed_in { assert drag_up(me, 8) == 8 }
+            // The pause was long enough for a change, so the songs move only after another reading.
+            assert drag_up(me, 8) == -1
+            if signed_in {
+                let _ = keep(grown(me), c"askAt", num(0))
+                assert read_anew(me, from_to(1, 10)) == 1
+                assert drag_up(me, 8) == 8
+            }
         }
     }
 }

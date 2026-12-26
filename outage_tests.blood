@@ -198,6 +198,8 @@ test "a playlist that turns out to have changed after it was left is read at the
         learn_mark(me, my(one, c"about"), k(c"one"))
         let _ = keep(me, c"later", keep_questions(me, c"list "))
         lose_page(me)
+        while questions(me, c"list ") > 0 { assert serve(me, up_to(180), c"one", 1) == 1 }
+        assert my_n(one, c"comparing") == 1
         show_section(me, 1)
         let _ = keep(me, c"later", list())
         learn_mark(me, my(one, c"about"), k(c"two"))
@@ -447,11 +449,10 @@ fn refilled(me: Obj) -> Obj needs { Rt } {
     learn_mark(me, my(kept_list(me, list_path(me)), c"about"), k(c"one"))
     let _ = keep(me, c"later", keep_questions(me, c"list "))
     lose_page(me)
-    let about = my(kept_list(me, list_path(me)), c"about")
     let one = take_question(me, c"list ")
     list_page(me, at(one, c"what"), answer(up_to(60), 49), 200)
     assert on_screen(me) == up_to(60)
-    about
+    my(kept_list(me, list_path(me)), c"about")
 }
 
 test "songs of a playlist that went on after an outage move only once its snapshot is the same" {
@@ -513,5 +514,179 @@ test "a list that Spotify asked to wait for looks whether it changed meanwhile" 
         told_to_wait(me, first)
         tick_again(me)
         assert same(at(take_question(me, c"list "), c"path"), at(first, c"path"))
+    }
+}
+
+/// Opens your own playlist "a".
+fn open_own(me: Obj) needs { Rt } {
+    let row = json_of(c"id", k(c"list:a"))
+    put(row, c"ownerId", k(c"you"))
+    let _ = mo(keep(me, c"rowsLists", list()), c"addObject:", row)
+    let _ = keep(me, c"meId", k(c"you"))
+    open_page(me, 7, k(c"a"), k(c"A"), nil())
+}
+/// The server is silent for so long that this question is sent once more.
+fn sent_twice(me: Obj, one: Obj) needs { Rt } {
+    let q = ask_net(me, request_for(c"GET", c"http://127.0.0.1:1/v1/x"), at(one, c"what"), 0.0)
+    pass(me, 0.0, 4.0)
+    assert sent(q) == 2
+    end_question(me, q)
+}
+/// Holds up the next question with this start: by a silent server, or by one that asks for a pause. Gives the question that comes through.
+fn held_up(me: Obj, start: std.ffi.CStr, silent: bool) -> Obj needs { Rt } {
+    let one = take_question(me, start)
+    if silent {
+        sent_twice(me, one)
+        return one
+    }
+    told_to_wait(me, one)
+    tick_again(me)
+    take_question(me, start)
+}
+/// The mark a playlist's question asks for, answered.
+fn tell_mark(me: Obj, one: Obj, mark: std.ffi.CStr) needs { Rt } { learn_mark(me, mi(at(one, c"what"), c"substringFromIndex:", 6), k(mark)) }
+
+test "a page that was sent twice looks whether the list changed meanwhile" {
+    provide { Rt } {
+        // The fourth went and another came at the end, so nothing is there twice and there are as many as before.
+        let now = from_to(0, 60)
+        let _ = now.try_remove(3)
+        now.push(900)
+        for section in [9i64, 12] {
+            let me = page_app()
+            open_page(me, section, k(c"a"), k(c"A"), nil())
+            let _ = if section == 9 { serve_artist(me, up_to(60), c"A", 1) } else { serve_shows(me, up_to(60), 1) }
+            let one = take_question(me, c"list ")
+            sent_twice(me, one)
+            let _ = mo(my(me, c"later"), c"addObject:", one)
+            let _ = if section == 9 { serve_artist(me, now, c"A") } else { serve_shows(me, now) }
+            let seen = on_screen(me)
+            assert seen == now.slice(0, seen.len())
+            assert seen.len() >= 50
+        }
+    }
+}
+
+test "a list that stayed the same goes on after a page that was sent twice, with one more question" {
+    provide { Rt } {
+        let me = page_app()
+        show_section(me, 12)
+        assert serve_shows(me, up_to(60), 1) == 1
+        let one = take_question(me, c"list ")
+        sent_twice(me, one)
+        let _ = mo(my(me, c"later"), c"addObject:", one)
+        assert serve_shows(me, up_to(60)) == 2
+        assert on_screen(me) == up_to(60)
+    }
+}
+
+test "a playlist's page that was held up is trusted only once the snapshot after it is the one from before" {
+    provide { Rt } {
+        for silent in [true, false] {
+            for changed in [true, false] {
+                let me = page_app()
+                open_own(me)
+                assert serve(me, up_to(180), c"one", 1) == 1
+                let now = if changed { swapped(180, 3, 120) } else { up_to(180) }
+                let mark = if changed { c"two" } else { c"one" }
+                let _ = mo(my(me, c"later"), c"addObject:", held_up(me, c"list ", silent))
+                while questions(me, c"list ") > 0 {
+                    assert !can_move(me)
+                    assert serve(me, now, mark, 1) == 1
+                }
+                assert !can_move(me) || on_screen(me) == now
+                let _ = serve(me, now, mark)
+                assert on_screen(me) == now
+                assert can_move(me)
+            }
+        }
+    }
+}
+
+test "a kept playlist whose first page was held up isn't trusted for a snapshot from before that" {
+    provide { Rt } {
+        for silent in [true, false] {
+            for changed in [true, false] {
+                let me = page_app()
+                open_own(me)
+                let _ = serve(me, up_to(180), c"one")
+                show_section(me, 10)
+                let _ = keep(me, c"later", list())
+                show_section(me, 7)
+                tell_mark(me, keep_question(me, c"about a "), c"one")
+                // A change far down, which the first page doesn't show.
+                let now = if changed { swapped(180, 100, 120) } else { up_to(180) }
+                let page = held_up(me, c"list ", silent)
+                list_page(me, at(page, c"what"), answer(now, 0), 200)
+                assert !can_move(me)
+                let asked = serve(me, now, if changed { c"two" } else { c"one" })
+                assert asked == if changed { 4 } else { 0 }
+                assert on_screen(me) == now
+                assert can_move(me)
+            }
+        }
+    }
+}
+/// Takes the last question with this start out of the line.
+fn keep_question(me: Obj, start: std.ffi.CStr) -> Obj needs { Rt } {
+    let one = m(keep_questions(me, start), c"lastObject")
+    let _ = mo(my(me, c"later"), c"removeObjectIdenticalTo:", one)
+    one
+}
+
+test "a snapshot that was held up says nothing about songs that came before it" {
+    provide { Rt } {
+        for silent in [true, false] {
+            for n in [10i64, 60] {
+                let me = page_app()
+                open_own(me)
+                let about = keep_question(me, c"about a ")
+                // The songs come at once.
+                assert serve(me, up_to(n), c"") > 0
+                assert on_screen(me) == up_to(n)
+                assert !can_move(me)
+                let _ = mo(my(me, c"later"), c"addObject:", about)
+                let late = held_up(me, c"about a ", silent)
+                let now = swapped(n, 3, 8)
+                tell_mark(me, late, c"two")
+                assert !can_move(me)
+                assert serve(me, now, c"two") > 0
+                assert on_screen(me) == now
+                assert can_move(me)
+            }
+        }
+    }
+}
+
+test "a snapshot that was held up and is the kept one needs no other reading" {
+    provide { Rt } {
+        let me = page_app()
+        open_own(me)
+        let _ = serve(me, up_to(180), c"one")
+        show_section(me, 10)
+        let _ = keep(me, c"later", list())
+        show_section(me, 7)
+        let about = keep_question(me, c"about a ")
+        assert serve(me, up_to(180), c"") == 1
+        let _ = mo(my(me, c"later"), c"addObject:", about)
+        tell_mark(me, held_up(me, c"about a ", false), c"one")
+        assert serve(me, up_to(180), c"one") == 0
+        assert on_screen(me) == up_to(180)
+        assert can_move(me)
+    }
+}
+
+test "a snapshot that comes a little after the songs lets them move without another reading" {
+    provide { Rt } {
+        for n in [10i64, 60] {
+            let me = page_app()
+            open_own(me)
+            let about = keep_question(me, c"about a ")
+            let _ = serve(me, up_to(n), c"")
+            assert !can_move(me)
+            tell_mark(me, about, c"one")
+            assert can_move(me)
+            assert questions(me, c"list ") == 0
+        }
     }
 }

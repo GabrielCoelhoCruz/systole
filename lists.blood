@@ -210,12 +210,15 @@ fn ask_about(me: Obj, one: Obj) needs { Rt } {
     let n = my_n(me, c"asked") + 1
     keep_n(me, c"asked", n)
     let _ = keep(one, c"about", join(join(id, k(c" ")), number_word(n)))
+    keep_n(one, c"lateMark", 0)
+    // Until it comes, nothing says that the songs are where the page shows them.
+    keep_n(one, c"waitsMark", 1)
     api(me, about_path(id), join(k(c"about "), my(one, c"about")))
 }
 /// Asks for the first page, which tells whether the kept songs still hold.
 fn check_list(me: Obj, one: Obj) needs { Rt } {
     for name in [c"coming", c"held", c"nextMark"] { let _ = keep(one, name, nil()) }
-    for name in [c"from", c"comparing", c"resumed"] { keep_n(one, name, 0) }
+    for name in [c"from", c"comparing", c"resumed", c"confirm", c"whole"] { keep_n(one, name, 0) }
     keep_n(one, c"marking", 1)
     // Until a change of our own is through, an answer could still be from before it.
     if my_n(me, c"changesOut") > 0 && (count(my(one, c"rows")) > 0 || my_n(one, c"section") == 7 && under_way(me, my(one, c"openList"), nil())) {
@@ -228,6 +231,7 @@ fn check_list(me: Obj, one: Obj) needs { Rt } {
 /// `resumed` is for a page that comes late, as the list can have changed since the one before it.
 fn ask_page(me: Obj, one: Obj, start: i64, resumed: bool = false) needs { Rt } {
     let _ = keep(one, c"askAt", nil())
+    keep_n(one, c"latePage", 0)
     if !my(me, c"refresh").ok() { return }
     // Without a snapshot from before, nothing could tell whether a playlist changed.
     if resumed && my_n(one, c"section") == 7 && !mark_read(one).ok() {
@@ -242,9 +246,7 @@ fn ask_page(me: Obj, one: Obj, start: i64, resumed: bool = false) needs { Rt } {
     if resumed { keep_n(one, c"resumed", 1) }
     if resumed && my_n(one, c"section") == 7 {
         keep_n(one, c"marking", 0)
-        keep_n(one, c"whole", 0)
-        keep_n(one, c"comparing", 1)
-        ask_about(me, one)
+        keep_n(one, c"confirm", 1)
     }
     keep_n(one, c"from", from)
     let n = my_n(me, c"asked") + 1
@@ -253,6 +255,17 @@ fn ask_page(me: Obj, one: Obj, start: i64, resumed: bool = false) needs { Rt } {
     // An artist's songs come from a search, and two artists can have the same name, so their lists aren't named after it.
     let path = if my_n(one, c"section") == 9 { songs_by(my(one, c"openTitle")) } else { my(one, c"path") }
     api(me, if from == 0 { path } else { join(join(path, k(c"&offset=")), number_word(from)) }, what)
+}
+/// This question is sent once more, after a silence or a pause. What it asks about can have changed since the questions around it.
+fn held_back(me: Obj, what: Obj) needs { Rt } {
+    if has_start(what, c"list ") {
+        let one = waiting_list(me, what)
+        if one.ok() { keep_n(one, c"latePage", 1) }
+    }
+    if !has_start(what, c"about ") { return }
+    let about = mi(what, c"substringFromIndex:", 6)
+    let one = kept_list(me, songs_path(item(mo(about, c"componentsSeparatedByString:", k(c" ")), 0)))
+    if same(my(one, c"about"), about) { keep_n(one, c"lateMark", 1) }
 }
 fn number_word(n: i64) -> Obj needs { Rt } { m(num(n), c"stringValue") }
 fn ask_soon(one: Obj) needs { Rt } { let _ = keep(one, c"askAt", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.now())) }
@@ -370,6 +383,20 @@ fn start_over(me: Obj, one: Obj) needs { Rt } {
     if is_open(me, one) { keep_n(me, c"loaded", 0) }
     if is_open(me, one) || for_hearts(me, one) { check_list(me, one) }
 }
+/// Reads a playlist from its start, knowing the snapshot it is at. When that is still the one after the last page, they fit each other.
+fn read_from(me: Obj, one: Obj, mark: Obj) needs { Rt } {
+    distrust(one)
+    if !is_open(me, one) { return }
+    keep_n(me, c"loaded", 0)
+    if my_n(me, c"changesOut") > 0 {
+        ask_soon(one)
+        return
+    }
+    let _ = keep(one, c"nextMark", mark)
+    for name in [c"marking", c"resumed", c"whole"] { keep_n(one, name, 0) }
+    keep_n(one, c"confirm", 1)
+    ask_page(me, one, 0)
+}
 /// The songs whose ids aren't in the set.
 fn without(songs: Obj, ids: Obj) -> Obj needs { Rt } {
     let out = list()
@@ -433,9 +460,16 @@ fn list_page(me: Obj, what: Obj, answer: Obj, code: i64) needs { Rt } {
         }
         return
     }
+    let late = my_n(one, c"latePage") == 1
+    keep_n(one, c"latePage", 0)
     if !first {
         // From here on a snapshot could be of a later state than the first page.
         keep_n(one, c"marking", 0)
+        // A playlist's snapshot is looked at once more after the last page. The others are asked for the last song they had too.
+        if late && my_n(one, c"section") == 7 { keep_n(one, c"confirm", 1) } else if late && my_n(one, c"overlaps") == 0 {
+            ask_page(me, one, my_n(one, c"from"), true)
+            return
+        }
         let resumed = my_n(one, c"resumed") == 1
         let changed = number(at(json, c"total")).to_i64() != my_n(one, c"total")
         if my_n(one, c"overlaps") == 1 {
@@ -468,6 +502,12 @@ fn list_page(me: Obj, what: Obj, answer: Obj, code: i64) needs { Rt } {
         read_on(me, one, json)
         return
     }
+    if late && my_n(one, c"section") == 7 && count(my(one, c"rows")) > 0 && my_n(one, c"unsure") == 0 && my_n(one, c"confirm") == 0 {
+        // The snapshot that came is from before this page, so the songs further down can have changed since. A new one tells.
+        keep_n(one, c"marking", 1)
+        ask_about(me, one)
+        keep_n(one, c"lateMark", 1)
+    }
     if my_n(one, c"section") == 7 && count(my(one, c"rows")) > 0 && my_n(one, c"marking") == 1 {
         // The snapshot decides, and it isn't here yet.
         let _ = keep(one, c"held", json)
@@ -479,19 +519,25 @@ fn list_page(me: Obj, what: Obj, answer: Obj, code: i64) needs { Rt } {
 fn learn_mark(me: Obj, about: Obj, mark: Obj) needs { Rt } {
     let one = kept_list(me, songs_path(item(mo(about, c"componentsSeparatedByString:", k(c" ")), 0)))
     if !same(my(one, c"about"), about) { return }
+    keep_n(one, c"waitsMark", 0)
+    let late = my_n(one, c"lateMark") == 1
+    let held = my(one, c"held")
     if my_n(one, c"comparing") == 1 {
         keep_n(one, c"comparing", 0)
-        if !mark.ok() {
-            // Not known, so it is read again, but not at once: Spotify may be out of reach.
-            distrust(one)
-            put_off(one)
-        } else if !same(mark, mark_read(one)) { start_over(me, one) } else if is_open(me, one) && my_n(one, c"whole") == 1 && my_n(one, c"unsure") == 0 { keep_n(me, c"loaded", 1) }
+        if !mark.ok() { read_later(me, one) } else if !same(mark, mark_read(one)) { read_from(me, one, mark) } else { now_loaded(me, one) }
         return
     }
-    if my_n(one, c"marking") == 0 { return }
+    if late && mark.ok() && !(held.ok() && same(mark, my(one, c"mark"))) {
+        // It can be of a later state than the songs that came. Only when it is the kept one did nothing change.
+        read_from(me, one, mark)
+        return
+    }
+    if my_n(one, c"marking") == 0 {
+        if late { read_later(me, one) } else { now_loaded(me, one) }
+        return
+    }
     keep_n(one, c"marking", 0)
     let _ = keep(one, c"nextMark", mark)
-    let held = my(one, c"held")
     if held.ok() {
         let _ = keep(one, c"held", nil())
         first_page(me, one, held)
@@ -499,7 +545,17 @@ fn learn_mark(me: Obj, about: Obj, mark: Obj) needs { Rt } {
         // The first page is in already, of a list that had nothing to compare with.
         let _ = keep(one, c"mark", mark)
     }
+    if late && !mark.ok() { read_later(me, one) } else { now_loaded(me, one) }
 }
+/// Nothing tells whether the songs are right, so they are read again, but not at once: Spotify may be out of reach.
+fn read_later(me: Obj, one: Obj) needs { Rt } {
+    distrust(one)
+    if is_open(me, one) { keep_n(me, c"loaded", 0) }
+    put_off(one)
+}
+/// Whether the songs are all there and nothing that was asked could still say that they are in other places.
+fn is_settled(one: Obj) -> bool needs { Rt } { my_n(one, c"whole") == 1 && my_n(one, c"unsure") == 0 && my_n(one, c"waitsMark") == 0 }
+fn now_loaded(me: Obj, one: Obj) needs { Rt } { if is_open(me, one) && is_settled(one) { keep_n(me, c"loaded", 1) } }
 fn first_page(me: Obj, one: Obj, json: Obj) needs { Rt } {
     let page = list_rows(one, json, 0)
     let total = number(at(json, c"total")).to_i64()
@@ -559,6 +615,11 @@ fn read_on(me: Obj, one: Obj, json: Obj) needs { Rt } {
         keep_n(one, c"unsure", my_n(one, c"drifted"))
     }
     keep_n(one, c"whole", if whole { 1 } else { 0 })
+    if whole && my_n(one, c"section") == 7 && my_n(one, c"unsure") == 0 && my_n(one, c"confirm") == 1 {
+        keep_n(one, c"confirm", 0)
+        keep_n(one, c"comparing", 1)
+        ask_about(me, one)
+    }
     if my_n(one, c"section") == 5 {
         learn_hearts(me, one, from)
         if from > 0 { save_likes_soon(me) } else { share_likes(me, json) }
@@ -566,7 +627,7 @@ fn read_on(me: Obj, one: Obj, json: Obj) needs { Rt } {
     if is_open(me, one) {
         keep_n(me, c"readings", my_n(me, c"readings") + 1)
         // Its songs can't be moved before the snapshot says that their places are right.
-        keep_n(me, c"loaded", if whole && my_n(one, c"unsure") == 0 && my_n(one, c"comparing") == 0 { 1 } else { 0 })
+        keep_n(me, c"loaded", if is_settled(one) { 1 } else { 0 })
         keep_n(me, c"closed", 0)
         status(me, if n == 0 && done { k(c"Nothing here yet.") } else { k(c"") })
         show_list(me, shown(one))
