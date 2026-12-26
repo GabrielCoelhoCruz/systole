@@ -218,7 +218,7 @@ fn check_list(me: Obj, one: Obj) needs { Rt } {
     keep_n(one, c"from", 0)
     keep_n(one, c"marking", 1)
     // Until a change of our own is through, an answer could still be from before it.
-    if my_n(me, c"changesOut") > 0 && (count(my(one, c"rows")) > 0 || under_way(me, my(one, c"openList"), nil())) {
+    if my_n(me, c"changesOut") > 0 && (count(my(one, c"rows")) > 0 || my_n(one, c"section") == 7 && under_way(me, my(one, c"openList"), nil())) {
         ask_soon(one)
         return
     }

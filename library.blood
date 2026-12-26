@@ -57,7 +57,8 @@ fn did(me: Obj, what: Obj, json: Obj, code: i64) needs { Rt } {
             list_liked(me, about, mo(my(me, c"savedIds"), c"objectForKey:", first).ok())
             distrust(liked_list(me))
         }
-        if same(kind, k(c"add")) { read_anew_soon(me, kept_list(me, songs_path(about))) }
+        // One that was refused or never sent added nothing.
+        if same(kind, k(c"add")) && unanswered(code) { read_anew_soon(me, kept_list(me, songs_path(about))) }
         if page && !gb(my(me, c"keepPage"), c"isHidden") { show_kept(me, my_n(me, c"kept") == 0) }
         // Spotify may have made the change and only its answer was lost.
         if code >= 0 && (page || same(kind, k(c"like"))) { doubt(me, about) }
