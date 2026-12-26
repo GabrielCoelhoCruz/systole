@@ -680,7 +680,7 @@ fn my_id(me: Obj) -> Obj needs { Rt } {
 /// A source that only this account has: the next one doesn't see its name. While nobody knows who is signed in, nobody does.
 fn own_source(me: Obj, from: Obj) -> Obj needs { Rt } {
     let id = my_id(me)
-    if !is_demo() { put(from, c"who", if id.ok() { id } else { k(c"nobody") }) }
+    if !is_demo() { put(from, c"who", if id.ok() { id } else { num(0) }) }
     from
 }
 /// The open page as a source, or nil for search results and shelves, which are no place to go back to.

@@ -620,7 +620,7 @@ test "a page that was played before Spotify said who is signed in shows its name
                 let _ = keep(me, c"spFrom", context_source(me, json_of(c"uri", k(c"spotify:playlist:p"))))
                 assert same(at(my(me, c"spFrom"), c"title"), k(c"Mine"))
             }
-            for who in [c"first", c"second"] {
+            for who in [c"first", c"nobody", c"0"] {
                 show_source(me)
                 assert same(said_from(me), k(c""))
                 i_am(me, k(who))
