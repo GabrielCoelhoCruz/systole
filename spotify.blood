@@ -933,9 +933,7 @@ fn tick_again(me: Obj) needs { Rt } {
         let server = server_at(me, mo(cls(c"NSURL"), c"URLWithString:", at(one, c"path")))
         if number(at(one, c"at")) <= Rt.now() && Rt.media_time() >= number(my(server, c"restsUntil")) {
             let _ = mi(all, c"removeObjectAtIndex:", i)
-            let waits = waiting_list(me, at(one, c"what"))
-            // The list can have changed during the pause, as in an outage.
-            if waits.ok() && my_n(waits, c"from") > 0 && is_checked(waits) { ask_page(me, waits, my_n(waits, c"reached"), true) } else { api(me, at(one, c"path"), at(one, c"what")) }
+            api(me, at(one, c"path"), at(one, c"what"))
             // One at a time, or the same pause would be asked for once more.
             return
         }
@@ -981,7 +979,7 @@ fn is_needed(me: Obj, what: Obj) -> bool needs { Rt } {
 /// Nobody needs this any more, so it isn't asked again. Whoever comes back to it starts anew.
 fn stop_asking(me: Obj, what: Obj) needs { Rt } {
     let one = waiting_list(me, what)
-    if one.ok() { for name in [c"what", c"readIds"] { let _ = keep(one, name, nil()) } }
+    if one.ok() { let _ = keep(one, c"what", nil()) }
     if has_start(what, c"about ") {
         let about = mi(what, c"substringFromIndex:", 6)
         let list = kept_list(me, songs_path(item(mo(about, c"componentsSeparatedByString:", k(c" ")), 0)))

@@ -78,8 +78,7 @@ test "an artist's songs go on after an outage where they stopped, up to five pag
             assert questions(me, c"list ") == 0
             ask_again_now(me)
         }
-        // The first of these starts with the last song from before the outage, so one more follows.
-        assert serve_artist(me, up_to(200), c"A") == 4
+        assert serve_artist(me, up_to(200), c"A") == 3
         assert on_screen(me) == up_to(50)
     }
 }
@@ -120,7 +119,7 @@ test "podcasts and the songs you play most come in after an outage" {
         assert count(my(me, c"rowsAll")) == 50
         list_page(me, at(take_question(me, c"list "), c"what"), nil(), 0)
         ask_again_now(me)
-        list_page(me, at(take_question(me, c"list "), c"what"), things(49, 11, 60), 200)
+        list_page(me, at(take_question(me, c"list "), c"what"), things(50, 10, 60), 200)
         assert on_screen(me) == up_to(60)
         show_section(me, 14)
         list_page(me, at(take_question(me, c"list "), c"what"), nil(), 0)

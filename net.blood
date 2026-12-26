@@ -67,11 +67,6 @@ fn send_copy(me: Obj, q: Obj, now: f64) needs { Rt } {
     for name in [c"began", c"heard"] { let _ = keep(task, name, amount(now)) }
     let _ = keep(q, c"sent", amount(now))
     keep_n(q, c"copies", my_n(q, c"copies") + 1)
-    // The list can have changed since the first one was sent.
-    if my_n(q, c"copies") > 1 {
-        let one = waiting_list(me, my(q, c"what"))
-        if one.ok() { keep_n(one, c"latePage", 1) }
-    }
     let _ = mo(my(q, c"tasks"), c"addObject:", task)
     let _ = m(task, c"resume")
 }

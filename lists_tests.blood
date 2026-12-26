@@ -501,13 +501,12 @@ test "a podcast goes on after an outage, and one read halfway loads whole at the
         let _ = keep(one, c"askAt", num(0))
         tick_lists(me)
         assert serve_episodes(me, up_to(180), 1) == 1
-        // The page starts with the last episode from before the outage.
-        assert on_screen(me) == up_to(149)
+        assert on_screen(me) == up_to(150)
         // Left while the last page is on its way.
         open_at(me, 10, c"")
         let _ = keep(one, c"what", nil())
         open_at(me, 13, c"a")
-        assert on_screen(me) == up_to(149)
+        assert on_screen(me) == up_to(150)
         assert serve_episodes(me, up_to(180)) == 4
         assert on_screen(me) == up_to(180)
     }

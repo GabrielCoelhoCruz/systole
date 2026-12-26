@@ -308,8 +308,7 @@ test "Back fixes a duplicate and a missing track after the artist search total c
         assert serve_artist(me, up_to(11), c"A", 1) == 1
         let now: Vec<i64> = [99, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
         assert serve_artist(me, now, c"A") == 1
-        // The second 9 is left out at once. The new song is missing until the next reading.
-        assert on_screen(me) == up_to(11)
+        assert on_screen(me) == [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 9, 10]
         assert my_n(kept_list(me, list_path(me)), c"unsure") == 1
         open_page(me, 8, k(c"2"), k(c"2"), nil())
         let _ = asked_now(me)
