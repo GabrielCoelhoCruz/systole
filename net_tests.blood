@@ -467,3 +467,28 @@ test "a page that was asked to wait shortly also waits for the longer pause of i
         assert count(all) == 0
     }
 }
+
+test "a pause of one server holds back only its own pages, and one page goes out at a time" {
+    provide { Rt } {
+        let me = net_app()
+        let _ = keep(me, c"refresh", k(c"r"))
+        let now = Rt.media_time()
+        let page = get_it(me, c"me", now)
+        let others = [
+            ask_net(me, request_for(c"GET", c"http://localhost:1/v1/tracks/a"), k(c"large 1"), now),
+            ask_net(me, request_for(c"GET", c"http://localhost:1/v1/tracks/b"), k(c"large 2"), now),
+        ]
+        asks_for_pause(me, copy_at(page, 0), c"3")
+        for q in others { asks_for_pause(me, copy_at(q, 0), c"3") }
+        let _ = keep(my(page, c"server"), c"restsUntil", amount(now + 60.0))
+        let _ = keep(my(others[0], c"server"), c"restsUntil", amount(now - 1.0))
+        let all = my(me, c"again")
+        for i in 0..3i64 { put(item(all, i), c"at", amount(Rt.now() - 1.0)) }
+        for left in [2i64, 1, 1] {
+            tick_again(me)
+            assert count(all) == left
+        }
+        assert same(at(item(all, 0), c"what"), k(c"me"))
+        assert count(my(me, c"flying")) == 2
+    }
+}
