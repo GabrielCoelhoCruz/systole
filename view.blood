@@ -1422,7 +1422,8 @@ fn leave_for_search(me: Obj) needs { Rt } {
 }
 fn return_from_search(me: Obj) needs { Rt } {
     let section = my_n(me, c"before")
-    let rows = my(me, c"beforeRows")
+    // The queue can be another by now.
+    let rows = my(me, if section == 3 { c"queue" } else { c"beforeRows" })
     let _ = keep(me, c"wantLarge", nil())
     go_to(me, my(me, c"beforeOpen"))
     // Signed out meanwhile, a Spotify page has only that to say.

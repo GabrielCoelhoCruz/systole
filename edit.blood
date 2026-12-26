@@ -132,10 +132,15 @@ fn like_all(me: Obj, songs: Obj) needs { Rt } {
     }
     let change_these = list()
     let change_here = list()
+    // A playlist can have a song twice, but it has one heart.
+    let taken = m(cls(c"NSMutableSet"), c"set")
     for i in 0..count(songs) {
         let song = item(songs, i)
         if is_spotify(song) && !has(favourites, song) {
-            if mo(saved_there, c"objectForKey:", at(song, c"id")).ok() != on { let _ = mo(change_these, c"addObject:", at(song, c"id")) }
+            if mo(saved_there, c"objectForKey:", at(song, c"id")).ok() != on && !has(taken, song) {
+                let _ = mo(taken, c"addObject:", at(song, c"id"))
+                let _ = mo(change_these, c"addObject:", at(song, c"id"))
+            }
         } else { let _ = mo(change_here, c"addObject:", song) }
     }
     if turn_favourites(my(me, c"liked"), change_here, on) > 0 { keep_favourites(me) }

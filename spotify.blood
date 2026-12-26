@@ -308,6 +308,10 @@ fn soloist_says(me: Obj, json: Obj) needs { Rt } {
         let idle = same(state, k(c"idle"))
         keep_n(me, c"spIdle", if idle { 1 } else { 0 })
         keep_n(me, c"spPlaying", if same(state, k(c"playing")) || same(state, k(c"buffering")) { 1 } else { 0 })
+        if my_n(me, c"spPlaying") == 0 {
+            keep_n(me, c"spRested", 1)
+            keep_n(me, c"spResumed", 0)
+        } else if my_n(me, c"spResumed") == 1 && same(kind, k(c"playback_state")) { keep_n(me, c"spResumed", 2) }
         hold_position(me, at(json, c"position"))
         spotify_item(me, at(json, c"item"))
         follow_options(me, at(json, c"options"))
@@ -326,12 +330,13 @@ fn soloist_says(me: Obj, json: Obj) needs { Rt } {
     if same(kind, k(c"options_changed")) { follow_options(me, at(json, c"options")) }
     if same(kind, k(c"track_changed")) { spotify_item(me, at(json, c"item")) }
     if same(kind, k(c"position_sync")) { hold_position(me, at(json, c"position")) }
-    if same(kind, k(c"queue_changed")) && my_n(me, c"follow") == 1 {
+    // What follows can be told before the first song, which then asks for it again.
+    if same(kind, k(c"queue_changed")) && my_n(me, c"follow") == 1 && current(me).ok() {
         let queue = list()
         let _ = mo(queue, c"addObject:", current(me))
         let ahead = at(json, c"upcoming")
         for i in 0..count(ahead) { let _ = mo(queue, c"addObject:", entity_track(at(item(ahead, i), c"item"))) }
-        let _ = keep(me, c"queue", queue)
+        swap_queue(me, queue)
         keep_n(me, c"index", 0)
         reload(me)
     }
@@ -375,7 +380,10 @@ fn own_options(me: Obj) needs { Rt } {
 fn spotify_item(me: Obj, entity: Obj) needs { Rt } {
     let uri = at(entity, c"uri")
     if !text_of(uri) || gi(uri, c"length") == 0 { return }
-    if same(uri, my(me, c"spUri")) {
+    let resumed = same(uri, my(me, c"spUri")) && is_resumed(me)
+    // It is no answer to a song that was asked for before the one that plays here.
+    if resumed { keep_n(me, c"spAsked", 0) }
+    if same(uri, my(me, c"spUri")) && !resumed {
         // The first word of a song can come without its name; this is the rest of it.
         let named = text_of(at(at(at(entity, c"decorations"), c"identity"), c"name"))
         let fuller = entity_track(entity)
@@ -419,11 +427,28 @@ fn spotify_item(me: Obj, entity: Obj) needs { Rt } {
     follow_spotify(me)
     let queue = list()
     let _ = mo(queue, c"addObject:", entity_track(entity))
-    let _ = keep(me, c"queue", queue)
+    swap_queue(me, queue)
     keep_n(me, c"index", 0)
     show_track(me)
     reload(me)
     say(me, c"get_queue")
+}
+
+/// Whether another Spotify app went on with the song Spotify had before a song of this Mac or of Audius was started here.
+/// Word that it plays can be from before that start, also after word that it rests. So Soloist is asked, and only its answer counts.
+fn is_resumed(me: Obj) -> bool needs { Rt } {
+    if my_n(me, c"follow") == 1 || !current(me).ok() || is_spotify(current(me)) || my_n(me, c"spPlaying") == 0 || my_n(me, c"spRested") == 0 { return false }
+    if my_n(me, c"spResumed") == 0 {
+        keep_n(me, c"spResumed", 1)
+        say(me, c"get_state")
+    }
+    my_n(me, c"spResumed") == 2
+}
+/// Another queue in place of this one, also where its songs are shown.
+fn swap_queue(me: Obj, queue: Obj) needs { Rt } {
+    let old = my(me, c"queue")
+    for name in [c"rowsAll", c"rowsLarge", c"rowsSmall"] { if old.ok() && my(me, name).raw == old.raw { let _ = keep(me, name, queue) } }
+    let _ = keep(me, c"queue", queue)
 }
 
 /// Whether the song shown is the one Systole last asked Soloist for.
