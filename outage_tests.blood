@@ -143,7 +143,8 @@ test "answers on their way at a sign-out don't count, and the open catalogue goe
         // The other half of the search, the like, and the token that other changes can wait for.
         assert going == 3
         assert my_n(me, c"changesOut") == 1
-        assert my_n(me, c"tokenAsked") == 1
+        // That token is no longer the app's, so the next account asks for its own.
+        assert my_n(me, c"tokenAsked") == 0
     }
 }
 
@@ -153,7 +154,8 @@ test "a sign-in on its way outlives the end of the old one" {
         ask_token(me, k(c"code=new"), k(c"token new"))
         let q = item(my(me, c"flying"), 0)
         signed_out(me)
-        assert my_n(me, c"tokenAsked") == 1
+        // It is no renewal, which is all that this tells.
+        assert my_n(me, c"tokenAsked") == 0
         assert it_counts(me, copy_at(q, 0), 200, Rt.media_time())
     }
 }
@@ -338,6 +340,181 @@ test "only the app itself has the sign-in and the files without a name behind th
         assert same(whose(app, true), k(c" demo"))
         assert same(whose(k(c"local.systole.dev"), false), k(c" local.systole.dev"))
         assert same(whose(nil(), false), k(c" no bundle"))
+    }
+}
+
+/// The account whose token this request goes out with.
+fn sent_as(task: Obj, token: std.ffi.CStr) -> bool needs { Rt } { same(mo(m(task, c"originalRequest"), c"valueForHTTPHeaderField:", k(c"Authorization")), k(token)) }
+
+test "a change that waits for a new token is made with that token, also when the next account is there first" {
+    provide { Rt, ShelfRt } {
+        // With a sign-out in between, or signed in again right over it.
+        for leaves in [true, false] {
+            for liked in [false, true] {
+                // The old account's token comes, doesn't come, or is refused for good.
+                for code in [200i64, 503, 400] {
+                    let me = shelf_network_app()
+                    let sent = fake_net(me)
+                    let _ = keep(me, c"tokenEnds", num(0))
+                    if liked { flip_saved(me, song_uri(42)) }
+                    like_on_spotify(me, song(42))
+                    let old = last_asked(sent, c"token")
+                    if leaves { signed_out(me) }
+                    ask_token(me, k(c"code=second"), k(c"token new"))
+                    net_says(me, last_asked(sent, c"token new"), 200, c"{\"access_token\":\"second\"}")
+                    if leaves { let _ = keep(me, c"refresh", k(c"second")) }
+                    assert times_asked(sent, c"did ") == 0 && my_n(me, c"changesOut") == 1
+                    net_says(me, old, code, if code == 200 { c"{\"access_token\":\"first\"}" } else if code == 400 { c"{\"error\":\"invalid_grant\"}" } else { c"{}" })
+                    // The late answer is about the account that was, and leaves the one that is alone.
+                    assert same(my(me, c"token"), k(c"second")) && my(me, c"refresh").ok() && my_n(me, c"tokenAsked") == 0
+                    if code == 200 {
+                        assert times_asked(sent, c"did ") == 1 && sent_as(last_asked(sent, c"did "), c"Bearer first")
+                        net_says(me, last_asked(sent, c"did "), 200, c"")
+                    }
+                    assert times_asked(sent, c"did ") == (if code == 200 { 1i64 } else { 0i64 })
+                    assert my_n(me, c"changesOut") == 0 && count(my(me, c"underWay")) == 0
+                    // A change that was lost turns no heart of somebody else.
+                    assert gi(my(me, c"savedIds"), c"count") == 0
+                    // The next account's own changes go out as that account.
+                    like_on_spotify(me, song(43))
+                    assert sent_as(last_asked(sent, c"did "), c"Bearer second")
+                }
+            }
+        }
+    }
+}
+
+test "a renewal that ends after a sign-out doesn't sign the account in again" {
+    provide { Rt, ShelfRt } {
+        let me = shelf_network_app()
+        let sent = fake_net(me)
+        let _ = keep(me, c"tokenEnds", num(0))
+        api(me, k(c"/me"), k(c"me"))
+        let old = last_asked(sent, c"token")
+        signed_out(me)
+        net_says(me, old, 200, c"{\"access_token\":\"first\"}")
+        assert !my(me, c"token").ok() && !my(me, c"refresh").ok()
+        assert times_asked(sent, c"me") == 0
+    }
+}
+
+const FIRST: std.ffi.CStr = c"{\"access_token\":\"first\"}"
+const SECOND: std.ffi.CStr = c"{\"access_token\":\"second\"}"
+/// An app whose token is over, with a sign-in on its way.
+fn signing_app(sent_first: bool) -> (Obj, Obj) needs { Rt, ShelfRt } {
+    let me = shelf_network_app()
+    let sent = fake_net(me)
+    let _ = keep(me, c"tokenEnds", num(0))
+    if sent_first { like_on_spotify(me, song(42)) }
+    ask_token(me, k(c"code=second"), k(c"token new"))
+    (me, sent)
+}
+
+test "a sign-in that fails leaves the renewal beside it alone, and what waits for that" {
+    provide { Rt, ShelfRt } {
+        for code in [400i64, 503, 429] {
+            let (me, sent) = signing_app(true)
+            net_says(me, last_asked(sent, c"token new"), code, c"{}")
+            like_on_spotify(me, song(43))
+            // One renewal is enough for both.
+            assert times_asked(sent, c"token") == 2 && my_n(me, c"changesOut") == 2
+            let old = item(sent, 0)
+            ask_token(me, k(c"code=second"), k(c"token new"))
+            net_says(me, last_asked(sent, c"token new"), 200, SECOND)
+            net_says(me, old, 200, FIRST)
+            assert same(my(me, c"token"), k(c"second"))
+            assert times_asked(sent, c"did ") == 2
+            for i in 0..count(sent) { if starts(m(item(sent, i), c"taskDescription"), c"did ") { assert sent_as(item(sent, i), c"Bearer first") } }
+        }
+    }
+}
+
+test "a change made while another account signs in goes to the account that is still there" {
+    provide { Rt, ShelfRt } {
+        for new_first in [true, false] {
+            let (me, sent) = signing_app(false)
+            like_on_spotify(me, song(42))
+            let fresh = item(sent, 0)
+            let old = item(sent, 1)
+            assert same(m(old, c"taskDescription"), k(c"token"))
+            if new_first { net_says(me, fresh, 200, SECOND) }
+            net_says(me, old, 200, FIRST)
+            assert times_asked(sent, c"did ") == 1 && sent_as(last_asked(sent, c"did "), c"Bearer first")
+            if !new_first { net_says(me, fresh, 200, SECOND) }
+            assert same(my(me, c"token"), k(c"second")) && my_n(me, c"tokenAsked") == 0
+        }
+    }
+}
+
+test "a new playlist that waits for the account before isn't begun, as its songs would come from the next one" {
+    provide { Rt, ShelfRt } {
+        let me = shelf_network_app()
+        let sent = fake_net(me)
+        let _ = keep(me, c"tokenEnds", num(0))
+        change(me, c"POST", k(c"/me/playlists"), json_of(c"name", k(c"New")), join(k(c"made "), song_uri(1)))
+        let old = last_asked(sent, c"token")
+        signed_out(me)
+        ask_token(me, k(c"code=second"), k(c"token new"))
+        net_says(me, last_asked(sent, c"token new"), 200, SECOND)
+        net_says(me, old, 200, FIRST)
+        assert times_asked(sent, c"did ") == 0 && my_n(me, c"changesOut") == 0
+    }
+}
+
+test "a change that is lost after its account left turns no heart, and lets the next account's be checked" {
+    provide { Rt, ShelfRt } {
+        // Signed in again first, and only then signed out.
+        let (me, sent) = signing_app(true)
+        let old = item(sent, 0)
+        net_says(me, last_asked(sent, c"token new"), 200, SECOND)
+        signed_out(me)
+        let _ = keep(me, c"refresh", k(c"third"))
+        let _ = keep(me, c"token", k(c"third"))
+        let _ = keep(me, c"tokenEnds", amount(Rt.now() + 2000.0))
+        like_on_spotify(me, song(43))
+        net_says(me, last_asked(sent, c"did "), 500, c"{}")
+        assert times_asked(sent, c"has ") == 0
+        net_says(me, old, 503, c"{}")
+        assert gi(my(me, c"savedIds"), c"count") == 0
+        assert my_n(me, c"changesOut") == 0 && times_asked(sent, c"has ") == 1
+    }
+}
+
+test "nothing that was asked for the account before reaches the one that signs in right over it" {
+    provide { Rt, ShelfRt } {
+        // The renewal comes before the sign-in, or after it, or not at all.
+        for order in 0..3i64 {
+            let (me, sent) = signing_app(false)
+            let fresh = item(sent, 0)
+            api(me, k(c"/me/library/contains?uris=x"), join(k(c"has "), song_uri(7)))
+            like_on_spotify(me, song(42))
+            let old = last_asked(sent, c"token")
+            if order == 0 { net_says(me, old, 200, FIRST) }
+            let read = last_asked(sent, c"has ")
+            assert read.ok() == (order == 0)
+            net_says(me, fresh, 200, SECOND)
+            // The next account's likes are here.
+            let _ = keep(me, c"savedIds", dict())
+            if order == 0 { net_says(me, read, 200, c"[true]") }
+            if order == 1 { net_says(me, old, 200, FIRST) }
+            if order == 2 { net_says(me, old, 503, c"{}") }
+            assert gi(my(me, c"savedIds"), c"count") == 0
+            assert times_asked(sent, c"has ") == (if order == 0 { 1i64 } else { 0i64 })
+            assert times_asked(sent, c"did ") == (if order == 2 { 0i64 } else { 1i64 })
+        }
+    }
+}
+
+test "a pause that Spotify asks for at a sign-in holds up what is asked again by itself" {
+    provide { Rt, ShelfRt } {
+        let (me, sent) = signing_app(false)
+        let one = json_of(c"what", k(c"me"))
+        put(one, c"path", k(c"/me"))
+        let _ = keep(me, c"missed", json_of(c"me /me", one))
+        let _ = keep(me, c"missedAt", num(0))
+        net_says(me, item(sent, 0), 429, c"{}")
+        tick_missed(me)
+        assert times_asked(sent, c"token") == 1
     }
 }
 
