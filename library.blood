@@ -406,11 +406,17 @@ fn keep_going(me: Obj) -> bool needs { Rt } {
     let queue = my(me, c"queue")
     let first = count(queue)
     let fresh = list()
+    let there = ids_of(queue)
     for name in [c"more", c"loved", c"faded", c"tops"] {
         let rows = mo(my(me, c"home"), c"objectForKey:", k(name))
-        for i in 0..count(rows) {
+        let i: i64 = 0
+        while count(fresh) < 30 && i < count(rows) {
             let song = item(rows, i)
-            if place(queue, at(song, c"id")) < 0 && place(fresh, at(song, c"id")) < 0 && !heard_lately(me, song) && count(fresh) < 30 { let _ = mo(fresh, c"addObject:", song) }
+            if at(song, c"id").ok() && !has(there, song) && !heard_lately(me, song) {
+                let _ = mo(fresh, c"addObject:", song)
+                let _ = mo(there, c"addObject:", at(song, c"id"))
+            }
+            i += 1
         }
     }
     if count(fresh) == 0 { return false }
