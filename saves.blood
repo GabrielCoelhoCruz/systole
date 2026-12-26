@@ -4,12 +4,7 @@
 /// The main thread copies a list, and only `on_write` runs away from it.
 namespace systole
 
-/// What tells the files of a copy of the app with another identity, such as a test's, from the app's own.
-fn whose_file() -> Obj needs { Rt } {
-    let id = m(m(cls(c"NSBundle"), c"mainBundle"), c"bundleIdentifier")
-    if same(id, k(c"local.systole")) { k(c".plist") } else { join(join(k(c" "), if id.ok() { id } else { k(c"no bundle") }), k(c".plist")) }
-}
-fn list_file(me: Obj, name: std.ffi.CStr) -> Obj needs { Rt } { join(join(join(my(my(me, c"saver"), c"folder"), k(c"/")), k(name)), whose_file()) }
+fn list_file(me: Obj, name: std.ffi.CStr) -> Obj needs { Rt } { join(join(join(my(my(me, c"saver"), c"folder"), k(c"/")), k(name)), k(c".plist")) }
 /// What is saved under a name goes with it into the same file, so the two always fit each other.
 priv fn parts_of(name: std.ffi.CStr) -> [std.ffi.CStr; 2] needs { Rt } { [name, if same(k(name), k(c"queue")) { c"index" } else if same(k(name), k(c"likes")) { c"likesAbout" } else { name }] }
 

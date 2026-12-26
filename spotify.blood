@@ -12,8 +12,15 @@ fn words_of(text: std.ffi.CStr) -> Obj needs { Rt } { copy_list(mo(k(text), c"co
 fn files() -> Obj needs { Rt } { m(cls(c"NSFileManager"), c"defaultManager") }
 fn exists(path: Obj) -> bool needs { Rt } { Rt.get_bo(files(), Rt.sel(c"fileExistsAtPath:"), path) }
 
+/// What tells the sign-in and the files of another copy from those of the app itself: a build to try things in, the demo, or a
+/// program without an identity, as `blood test` runs. None of them may reach what the app on this Mac has.
+fn whose(id: Obj, demo: bool) -> Obj needs { Rt } {
+    if demo { k(c" demo") } else if same(id, k(c"local.systole")) { k(c"") } else { join(k(c" "), if id.ok() { id } else { k(c"no bundle") }) }
+}
+fn mine(name: std.ffi.CStr) -> Obj needs { Rt } { join(k(name), whose(m(m(cls(c"NSBundle"), c"mainBundle"), c"bundleIdentifier"), is_demo())) }
+
 fn support() -> Obj needs { Rt } {
-    let dir = join(m(m(files(), c"homeDirectoryForCurrentUser"), c"path"), k(c"/Library/Application Support/Systole"))
+    let dir = join(m(m(files(), c"homeDirectoryForCurrentUser"), c"path"), mine(c"/Library/Application Support/Systole"))
     let _ = Rt.send_make(files(), Rt.sel(c"createDirectoryAtPath:withIntermediateDirectories:attributes:error:"), dir, true, nil(), nil())
     dir
 }
@@ -567,10 +574,7 @@ fn tick_spotify(me: Obj) needs { Rt } {
 fn token_place() -> Obj needs { Rt } {
     let q = dict()
     put(q, c"class", k(c"genp"))
-    // Only the app itself has this one. A copy with another identity keeps a sign-in of its own, and so does a program with
-    // none, as `blood test` runs: it must never reach the sign-in of the app on this Mac.
-    let id = m(m(cls(c"NSBundle"), c"mainBundle"), c"bundleIdentifier")
-    put(q, c"svce", if same(id, k(c"local.systole")) { k(c"Systole Spotify") } else { join(k(c"Systole Spotify "), if id.ok() { id } else { k(c"no bundle") }) })
+    put(q, c"svce", mine(c"Systole Spotify"))
     put(q, c"acct", k(c"refresh"))
     q
 }
@@ -1200,6 +1204,10 @@ fn show_link(me: Obj) needs { Rt } {
 }
 
 fn connect_dialog(me: Obj) needs { Rt } {
+    if is_demo() {
+        status(me, k(c"This is the demo. Open Systole without it to connect Spotify."))
+        return
+    }
     let form = stack(true, 6.0)
     let first = label(12.0, 0.23, m(cls(c"NSColor"), c"labelColor"))
     write(first, if saved(c"soloistKey").ok() { k(c"Soloist key (saved, leave empty to keep it)") } else { k(c"Soloist key: plays Spotify on this Mac") })

@@ -332,6 +332,16 @@ test "a test has a place of its own in the keychain, not the one of the app on t
     }
 }
 
+test "only the app itself has the sign-in and the files without a name behind them" {
+    provide { Rt } {
+        let app = k(c"local.systole")
+        assert same(whose(app, false), k(c""))
+        assert same(whose(app, true), k(c" demo"))
+        assert same(whose(k(c"local.systole.dev"), false), k(c" local.systole.dev"))
+        assert same(whose(nil(), false), k(c" no bundle"))
+    }
+}
+
 /// The account whose token this request goes out with.
 fn sent_as(task: Obj, token: std.ffi.CStr) -> bool needs { Rt } { same(mo(m(task, c"originalRequest"), c"valueForHTTPHeaderField:", k(c"Authorization")), k(token)) }
 
