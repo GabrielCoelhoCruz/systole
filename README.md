@@ -107,9 +107,12 @@ There is no download yet. On an Apple Silicon Mac with macOS 15 or newer:
 
 ```sh
 git clone https://github.com/GabrielCoelhoCruz/systole && cd systole
-./build.sh             # needs blood 0.0.22 and Apple's command line tools
+./build.sh --release   # needs blood 0.0.22 and Apple's command line tools
 open Systole.app
 ```
+
+Without `--release` it builds Systole Dev, for trying changes. That copy has its own Spotify sign-in, settings and files, so it
+can't touch those of the Systole you use.
 
 ## How it works
 
