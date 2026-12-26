@@ -163,6 +163,10 @@ pub fn on_done(this: Obj, cmd: Sel, session: Obj, task: Obj, problem: Obj) needs
     }
     let json = Rt.send_oio(cls(c"NSJSONSerialization"), Rt.sel(c"JSONObjectWithData:options:error:"), bytes, 0, nil())
     let lost = unanswered(code)
+    if my(my(task, c"question"), c"changes").ok() {
+        last_changes(this, my(task, c"question"), at(json, c"access_token"))
+        return
+    }
     let signing = same(what, k(c"token new"))
     if signing || same(what, k(c"token")) {
         // A sign-in that failed says nothing about the saved one, so the window's questions can still be asked with that.
