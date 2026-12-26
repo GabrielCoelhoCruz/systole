@@ -429,7 +429,7 @@ fn answers(task: Obj, code: i64) needs { Rt } {
 
 test "a whole song is stopped once it starts to come, and a refusal is read to its end" {
     provide { Rt } {
-        for code in [200i64, 429i64, 503i64] {
+        for code in [200i64, 403i64, 404i64, 429i64, 503i64] {
             let me = stuck_app(42.0)
             // `on_data` and `on_done` look at the clock. However long this Mac takes, the timer counts as on time.
             let now = Rt.media_time()
@@ -448,10 +448,17 @@ test "a whole song is stopped once it starts to come, and a refusal is read to i
             }
             assert my_n(me, c"stuckTries") == 0
             on_done(me, Rt.sel(c"x"), nil(), task, nil())
-            // Later than any patience.
-            if code == 503 {
-                tick_stuck(me, now + 1000.0)
-                assert my_n(me, c"stuckTries") == 1
+            // A server that refuses the song has no second copy either, however long it takes.
+            if code != 429 {
+                pass_stuck(me, now, now + 100.0)
+                assert my_n(me, c"stuckTries") == 0
+                assert my_n(me, c"stuckLooks") == 1
+                assert is_taste(my(me, c"soundCheck"))
+                // Another place in the song is a new start.
+                seek(me, 90.0)
+                pass_stuck(me, now + 100.5, now + 125.0)
+                assert my(me, c"soundCheck").ok()
+                assert !is_taste(my(me, c"soundCheck"))
             } else {
                 assert my_n(me, c"stuckTries") == 0
                 assert number(my(server_at(me, m(m(task, c"originalRequest"), c"URL")), c"restsUntil")) > now
@@ -472,6 +479,25 @@ test "with no network at all the window says that it is still trying" {
             now += 0.5
         }
         assert same(m(my(me, c"status"), c"stringValue"), trying_words())
+        close_app(me)
+    }
+}
+
+test "a second copy that can't be played never takes the song's place" {
+    provide { Rt } {
+        let me = stuck_app(42.0)
+        pass_stuck(me, 0.0, 4.0)
+        network_back(me, 4.1)
+        pass_stuck(me, 4.5, 4.5)
+        let first = my(me, c"playing")
+        // A page of text, as a network's sign-in window would send.
+        let copy = player_item(k(c"/etc/hosts"))
+        assert !gb(m(copy, c"asset"), c"isPlayable")
+        assert moo(m(copy, c"asset"), c"statusOfValueForKey:error:", k(c"playable"), nil()).raw == 2
+        let _ = keep(me, c"spare", copy)
+        pass_stuck(me, 5.0, 5.5)
+        assert my(me, c"playing").raw == first.raw
+        assert clock_position(me) == 42.0
         close_app(me)
     }
 }

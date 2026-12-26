@@ -32,7 +32,10 @@ fn spare_state(me: Obj) -> Spare needs { Rt } {
     let spare = my(me, c"spare")
     if !spare.ok() { return .Nobody }
     if is_broken(spare) { return .Broken }
-    if moo(m(spare, c"asset"), c"statusOfValueForKey:error:", k(c"playable"), nil()).raw == 2 { .Ready } else { .Loading }
+    let asset = m(spare, c"asset")
+    if moo(asset, c"statusOfValueForKey:error:", k(c"playable"), nil()).raw != 2 { return .Loading }
+    // What came can be something else than a song.
+    if gb(asset, c"isPlayable") { .Ready } else { .Broken }
 }
 fn drop_spare(me: Obj) needs { Rt } {
     let _ = m(m(my(me, c"spare"), c"asset"), c"cancelLoading")
@@ -54,7 +57,12 @@ fn stop_looking(me: Obj) needs { Rt } {
 /// A small question ended.
 fn sound_checked(me: Obj, code: i64, now: f64) needs { Rt } {
     let check = my(me, c"soundCheck")
-    if is_taste(check) && code > 0 && code != 429 {
+    if is_taste(check) && code > 0 && code != 429 && !sends_song(code) {
+        // It won't send a second copy either. What becomes of the song is up to the first one, as without all this.
+        keep_n(check, c"refused", 1)
+        keep_n(me, c"stuckPauses", my_n(me, c"stuckLooks"))
+    }
+    if is_taste(check) && sends_song(code) {
         keep_n(check, c"came", 1)
         // The song needs at least two such answers before it plays, so a slow server gets that long.
         let _ = keep(me, c"songPatience", amount(next_patience(number(my(me, c"songPatience")), now - number(my(check, c"first")))))
@@ -62,13 +70,14 @@ fn sound_checked(me: Obj, code: i64, now: f64) needs { Rt } {
     if code == 429 { keep_n(me, c"stuckPauses", my_n(me, c"stuckPauses") + 1) }
     if code > 0 && keeps_up(me, now) { tick_stuck(me, now) }
 }
+fn sends_song(code: i64) -> bool { code == 200 || code == 206 }
 fn is_taste(check: Obj) -> bool needs { Rt } { check.ok() && has_start(my(check, c"what"), c"taste ") }
 /// A server that sends the whole song instead of two bytes is stopped at once. It answered.
 fn taste_came(me: Obj, task: Obj, now: f64) needs { Rt } {
     if !is_taste(my(task, c"question")) || gi(my(task, c"bytes"), c"length") <= 2 { return }
     // A refusal has words of its own, and is read when it is complete.
     let code = gi(m(task, c"response"), c"statusCode")
-    if code != 200 && code != 206 { return }
+    if !sends_song(code) { return }
     let counts = it_counts(me, task, code, now)
     let _ = m(task, c"cancel")
     if counts { sound_checked(me, code, now) }
@@ -121,6 +130,7 @@ fn what_is_known(me: Obj, check: Obj, rests: bool, now: f64) -> Check needs { Rt
     if !check.ok() { return .Unasked }
     let taste = is_taste(check)
     if taste && my_n(check, c"came") == 1 { return .Answered }
+    if my_n(check, c"refused") == 1 { return .Asked }
     // Only the first copy needs the taste. The next one is for a song that this server was quick with.
     if !taste && number(my(my(check, c"server"), c"answered")) >= number(my(check, c"first")) { return if my_n(me, c"stuckTries") > 0 { .Answered } else { .Back } }
     // The taste isn't repeated, so without an answer it all starts again.
