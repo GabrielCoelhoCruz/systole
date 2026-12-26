@@ -573,3 +573,57 @@ test "a kept shelf stays while an outage holds up the new one, and goes at a sig
         }
     }
 }
+
+/// Answers an artist's search with these songs, of which the ones in `others` are by somebody else.
+fn serve_mixed(me: Obj, ids: Vec<i64>, others: Vec<i64>, most: i64 = 1000) -> i64 needs { Rt } {
+    let n: i64 = 0
+    while n < most {
+        let one = take_question(me, c"list ")
+        if !one.ok() { return n }
+        let page = found(ids, gi(item(mo(at(one, c"path"), c"componentsSeparatedByString:", k(c"&offset=")), 1), c"integerValue"), c"A")
+        let rows = at(at(page, c"tracks"), c"items")
+        for i in 0..count(rows) {
+            for id in others { if same(at(item(rows, i), c"uri"), song_uri(id)) { put(item(rows, i), c"artists", mo(cls(c"NSArray"), c"arrayWithObject:", json_of(c"name", k(c"B")))) } }
+        }
+        list_page(me, at(one, c"what"), page, 200)
+        n += 1
+    }
+    n
+}
+
+test "a song of another artist that changed places with one past the end of the list tells of the change too" {
+    provide { Rt } {
+        for how in 0..3i64 {
+            let me = page_app()
+            open_page(me, 9, k(c"a"), k(c"A"), nil())
+            assert serve_mixed(me, up_to(51), [3], 1) == 1
+            assert count(my(me, c"rowsAll")) == 9
+            if how == 0 { lose_page(me) } else {
+                let second = take_question(me, c"list ")
+                if how == 1 {
+                    told_to_wait(me, second)
+                    tick_again(me)
+                } else {
+                    sent_twice(me, second)
+                    let _ = mo(my(me, c"later"), c"addObject:", second)
+                }
+            }
+            let now = swapped(51, 3, 50)
+            assert serve_mixed(me, now, [3]) < 13
+            assert on_screen(me) == now.slice(0, 50)
+            assert questions(me, c"list ") == 0
+        }
+    }
+}
+
+test "songs of other artists that stay where they were cost no second reading after an outage" {
+    provide { Rt } {
+        let me = page_app()
+        open_page(me, 9, k(c"a"), k(c"A"), nil())
+        assert serve_mixed(me, up_to(51), [3, 9, 20], 1) == 1
+        lose_page(me)
+        // One more than the four that were left, as the first starts with the last song read.
+        assert serve_mixed(me, up_to(51), [3, 9, 20]) == 5
+        assert count(my(me, c"rowsAll")) == 47
+    }
+}
