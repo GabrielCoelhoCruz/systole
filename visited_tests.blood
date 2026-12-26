@@ -1,4 +1,4 @@
-/// Pages you go back to: an artist, your podcasts, what you play most and a search. What was there shows at once, everything is
+/// Pages you go back to: an artist, your podcasts and what you play most. What was there shows at once, everything is
 /// asked as if it didn't, and the answers take its place.
 namespace systole
 
@@ -18,25 +18,12 @@ fn reply_with(me: Obj, what: Obj, json: Obj, code: i64) needs { Rt } {
     on_done(me, Rt.sel(c"done:"), nil(), task, nil())
 }
 fn shelf_came(me: Obj, what: Obj, json: Obj, code: i64) needs { Rt } { reply_with(me, what, json, code) }
-fn catalogue() -> Obj needs { Rt } { from_json(c"{\"data\":[{\"id\":\"u\",\"title\":\"800\",\"is_stream_gated\":false}]}") }
-fn spotify_half(me: Obj, ids: Vec<i64>, code: i64) needs { Rt } { reply_with(me, join(k(c"spot "), my(me, c"wantLarge")), if code == 200 { found(ids, 0, c"A") } else { nil() }, code) }
-/// Answers both halves of the open search.
-fn serve_search(me: Obj, ids: Vec<i64>) needs { Rt } {
-    spotify_half(me, ids, 200)
-    reply_with(me, my(me, c"wantLarge"), catalogue(), 200)
-}
 /// Whether Show all is there to press. Presses it if so.
 fn press_all(me: Obj) -> bool needs { Rt } {
     let all = my(my(me, c"strip"), c"all")
     if gb(my(me, c"strip"), c"isHidden") || gb(all, c"isHidden") { return false }
     on_act(me, Rt.sel(c"act:"), all)
     true
-}
-fn search_and_leave(me: Obj, text: std.ffi.CStr, ids: Vec<i64>) needs { Rt } {
-    look_for(me, text)
-    serve_search(me, ids)
-    visit_artist(me, c"a", c"A")
-    let _ = keep(me, c"later", list())
 }
 /// Answers the question about the shelf with `n` records or artists from `from`, out of `total`.
 fn serve_shelf(me: Obj, from: i64, n: i64, total: i64) needs { Rt } {
@@ -61,13 +48,6 @@ fn seen_artist(id: std.ffi.CStr) -> Obj needs { Rt } {
     serve_shelf(me, 0, 10, 30)
     leave(me)
     me
-}
-/// The songs of the search on screen.
-fn results(me: Obj) -> Vec<i64> needs { Rt } {
-    let out: Vec<i64> = []
-    let rows = my(me, c"rowsLarge")
-    for i in 0..count(rows) { out.push(gi(at(item(rows, i), c"title"), c"integerValue")) }
-    out
 }
 fn line_of(ids: Vec<i64>) -> Obj needs { Rt } {
     let out = list()
@@ -201,104 +181,6 @@ test "shelves have a limit of their own, and what goes over it is the shelf seen
     }
 }
 
-// ---- A search.
-
-test "Back to a search shows its results at once, and the new answers take their place one by one" {
-    provide { Rt } {
-        let me = visiting_app()
-        look_for(me, c"moon")
-        serve_search(me, [1, 2])
-        strip_arrived(me, json_of(c"artists", things(0, 3, 3)))
-        visit_artist(me, c"a", c"A")
-        let _ = keep(me, c"later", list())
-        go_back(me)
-        assert is_searching(me, c"moon")
-        assert results(me) == [1, 2, 800] && shelf_ids(me) == up_to(3)
-        assert questions(me, c"spot ") == 1
-        // Nothing goes on after old results.
-        assert !press_all(me)
-        want_more(me, 2)
-        assert questions(me, c"more ") == 0
-        spotify_half(me, [3, 4], 200)
-        assert results(me) == [3, 4, 800] && shelf_ids(me).len() == 0
-        reply_with(me, my(me, c"wantLarge"), json_of(c"data", list()), 200)
-        assert results(me) == [3, 4]
-    }
-}
-
-test "results from before stay while the network is gone, and go when Spotify answers" {
-    provide { Rt } {
-        let me = visiting_app()
-        search_and_leave(me, c"moon", [1, 2])
-        go_back(me)
-        spotify_half(me, [], 0)
-        reply_with(me, my(me, c"wantLarge"), nil(), 0)
-        assert results(me) == [1, 2, 800]
-        ask_again_now(me)
-        spotify_half(me, [3], 200)
-        assert results(me) == [3, 800]
-        // Only for the way back. Typed anew it starts empty, as ever.
-        look_for(me, c"moon")
-        assert results(me).len() == 0
-        spotify_half(me, [], 0)
-        assert results(me).len() == 0
-    }
-}
-
-test "each search on the way back has its own results" {
-    provide { Rt } {
-        let me = visiting_app()
-        search_and_leave(me, c"moon", [1, 2])
-        search_and_leave(me, c"sun", [3, 4])
-        go_back(me)
-        assert is_searching(me, c"sun") && results(me) == [3, 4, 800]
-        look_for(me, c"")
-        assert my_n(me, c"section") == 9
-        go_back(me)
-        assert is_searching(me, c"moon") && results(me) == [1, 2, 800]
-        // Repeated and left before its answer, it has nothing old to show.
-        look_for(me, c"moon")
-        visit_artist(me, c"a", c"A")
-        go_back(me)
-        assert results(me).len() == 0
-    }
-}
-
-test "only the last searches on the way back keep results, and only the first of them" {
-    provide { Rt } {
-        let me = visiting_app()
-        for i in 0..30i64 {
-            look_for(me, c"x")
-            serve_search(me, [i])
-            for n in 0..200i64 { add_new(my(me, c"spotLarge"), song(1000 + n)) }
-            open_page(me, 8, k(c"b"), k(c"B"), nil())
-        }
-        let trail = my(me, c"trail")
-        let kept: i64 = 0
-        for i in 0..count(trail) {
-            assert count(at(item(trail, i), c"spot")) <= FOUND_KEPT
-            if at(item(trail, i), c"spot").ok() { kept += 1 }
-        }
-        assert count(trail) == 30 && kept == SEARCHES_KEPT
-        go_back(me)
-        assert results(me)[0] == 29
-    }
-}
-
-test "Back to a search has this Mac's songs and the hearts as they are now" {
-    provide { Rt } {
-        let me = visiting_app()
-        keep_n(me, c"scanTurn", 1)
-        let _ = keep(me, c"local", named_songs([c"7 moon", c"99 sun"]))
-        search_and_leave(me, c"moon", [1, 2])
-        rescan(me, named_songs([c"8 moon", c"7 sun"]))
-        like_on_spotify(me, song(1))
-        go_back(me)
-        assert results(me) == [8, 1, 2, 800]
-        assert is_liked(me, item(my(me, c"rowsLarge"), 1))
-    }
-}
-
 // ---- Another account.
 
 test "signing out while a kept page waits for Spotify leaves none of it on screen, nor under Show all or Back" {
@@ -345,19 +227,6 @@ test "answers from before signing out bring nothing back, also not once someone 
     }
 }
 
-test "a search from before another account signed in isn't kept for the way back" {
-    provide { Rt } {
-        let me = visiting_app()
-        look_for(me, c"moon")
-        serve_search(me, [1, 2])
-        signed_out(me)
-        let _ = keep(me, c"refresh", k(c"next"))
-        visit_artist(me, c"a", c"A")
-        go_back(me)
-        assert is_searching(me, c"moon") && results(me).len() == 0
-    }
-}
-
 test "someone else's account leaves nothing under Show all or Back" {
     provide { Rt } {
         let me = visiting_app()
@@ -375,37 +244,17 @@ test "someone else's account leaves nothing under Show all or Back" {
 
 // ---- With the queue, which another app can replace at any time.
 
-test "after Back to a search that covered the queue, clearing it shows the queue there is now" {
+test "another queue changes no kept page" {
     provide { Rt } {
-        let me = visiting_app()
-        let _ = keep(me, c"queue", line_of([1, 2]))
-        show_section(me, 3)
-        look_for(me, c"moon")
-        serve_search(me, [5])
+        let me = seen_artist(c"a")
         visit_artist(me, c"a", c"A")
-        go_back(me)
-        assert results(me) == [5, 800]
-        swap_queue(me, line_of([7, 8, 9]))
-        assert results(me) == [5, 800]
-        look_for(me, c"")
-        assert my_n(me, c"section") == 3
-        assert on_screen(me) == [7, 8, 9] && my(me, c"rowsAll").raw == my(me, c"queue").raw
-    }
-}
-
-test "another queue changes no kept page and no search" {
-    provide { Rt } {
-        let me = visiting_app()
-        search_and_leave(me, c"moon", [1, 2])
-        visit_artist(me, c"b", c"A")
-        let _ = serve_artist(me, up_to(10), c"A")
-        serve_shelf(me, 0, 10, 30)
+        // Played from the page itself, and then replaced by another app.
         swap_queue(me, copy_list(my(me, c"rowsLarge")))
         swap_queue(me, line_of([7, 8]))
-        assert on_screen(me) == up_to(10) && shelf_ids(me) == up_to(10)
-        go_back(me)
-        go_back(me)
-        assert results(me) == [1, 2, 800]
+        assert on_screen(me) == up_to(50) && shelf_ids(me) == up_to(10)
+        leave(me)
+        visit_artist(me, c"a", c"A")
+        assert on_screen(me) == up_to(50) && shelf_ids(me) == up_to(10)
     }
 }
 

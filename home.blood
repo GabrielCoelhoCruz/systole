@@ -558,57 +558,25 @@ fn home_page(me: Obj) -> Obj needs { Rt } {
 
 // ---- Pages you open, and the way back.
 
-/// How many of the last searches on the way back have their results, and how many songs, and cards, of each.
-const SEARCHES_KEPT: i64 = 10
-const FOUND_KEPT: i64 = 50
-
 fn here(me: Obj) -> Obj needs { Rt } {
     let d = dict()
     put(d, c"section", num(my_n(me, c"section")))
     for name in [c"openList", c"openTitle", c"openArt", c"openShelf", c"openNext"] { let v = my(me, name)
         if v.ok() { let _ = moo(d, c"setObject:forKey:", v, k(name)) } }
     if my_n(me, c"section") == 4 {
-        // A later search writes over these.
+        // A later search writes over these. The songs aren't kept, as the way back can be long; that page loads again.
         put(d, c"words", m(my(me, c"searchLarge"), c"stringValue"))
         for name in [c"before", c"beforeOpen"] { put(d, name, my(me, name)) }
-        // What fills the page while it is asked again. A question for other words may have been typed since.
-        if same(my(me, c"foundFor"), at(d, c"words")) {
-            for part in [(c"spot", my(me, c"spotLarge")), (c"open", my(me, c"openLarge")), (c"shelf", my(my(me, c"strip"), c"rows"))] { if count(part.1) > 0 { put(d, part.0, some_of(part.1, 0, FOUND_KEPT)) } }
-        }
     }
     d
 }
-/// The way back can be long, so only the last searches on it have their results.
-fn trim_trail(me: Obj) needs { Rt } {
-    let trail = my(me, c"trail")
-    let left = SEARCHES_KEPT
-    let i = count(trail) - 1
-    while i >= 0 {
-        let spot = item(trail, i)
-        if at(spot, c"spot").ok() || at(spot, c"open").ok() || at(spot, c"shelf").ok() {
-            if left > 0 { left -= 1 } else { for name in [c"spot", c"open", c"shelf"] { let _ = mo(spot, c"removeObjectForKey:", k(name)) } }
-        }
-        i -= 1
-    }
-}
-/// Shows a search as it was left, under the question that `typed` has just asked. Each answer takes the place of its part.
-fn bring_found(me: Obj, spot: Obj) needs { Rt } {
-    let (songs, open, shelf) = (at(spot, c"spot"), at(spot, c"open"), at(spot, c"shelf"))
-    if my_n(me, c"section") != 4 { return }
-    if count(shelf) > 0 { show_strip(me, shelf, true) }
-    if count(songs) + count(open) == 0 { return }
-    keep_n(me, c"foundBefore", 1)
-    let _ = keep(me, c"spotLarge", songs)
-    let _ = keep(me, c"openLarge", open)
-    show_found(me, false)
-}
-/// The shelf, the way back, what a search covers and what is under Show all may be of another account, so they go. Without
+/// The shelf above a list, the way back, what a search covers and what is under Show all may be of another account, so they go. Without
 /// `wantPage`, a shelf that was asked for before finds no page to show it.
 fn forget_pages(me: Obj) needs { Rt } {
-    if my(me, c"strip").ok() { fill_shelf(me, my(me, c"strip"), list()) }
+    if my(me, c"strip").ok() && my_n(me, c"section") != 4 { fill_shelf(me, my(me, c"strip"), list()) }
     let _ = keep(me, c"trail", list())
     let _ = mb(my(me, c"back"), c"setHidden:", true)
-    for name in [c"openShelf", c"nextShelf", c"nextPages", c"wantPage", c"foundFor"] { let _ = keep(me, name, nil()) }
+    for name in [c"openShelf", c"nextShelf", c"nextPages", c"wantPage"] { let _ = keep(me, name, nil()) }
     if my_n(me, c"before") > 4 {
         keep_n(me, c"before", 10)
         for name in [c"beforeOpen", c"beforeRows"] { let _ = keep(me, name, nil()) }
@@ -622,7 +590,6 @@ fn go_to(me: Obj, spot: Obj) needs { Rt } {
 fn open_page(me: Obj, section: i64, id: Obj, title: Obj, art: Obj) needs { Rt } {
     if !my(me, c"trail").ok() { let _ = keep(me, c"trail", list()) }
     let _ = mo(my(me, c"trail"), c"addObject:", here(me))
-    trim_trail(me)
     let _ = keep(me, c"openList", id)
     let _ = keep(me, c"openTitle", title)
     let _ = keep(me, c"openArt", art)
@@ -645,7 +612,6 @@ fn go_back(me: Obj) needs { Rt } {
         // Asking again brings the results back.
         write(my(me, c"searchLarge"), at(last, c"words"))
         typed(me, at(last, c"words"), false)
-        bring_found(me, last)
         return
     }
     show_section(me, to)

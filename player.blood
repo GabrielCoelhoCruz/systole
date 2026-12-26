@@ -70,8 +70,6 @@ fn search(me: Obj, text: Obj, small: bool) needs { Rt } {
     let _ = keep(me, if small { c"openSmall" } else { c"openLarge" }, nil())
     let what = ask(me, address, small)
     if !small {
-        let _ = keep(me, c"foundFor", text)
-        keep_n(me, c"foundBefore", 0)
         let _ = keep(me, c"spotNote", nil())
         keep_n(me, c"openFailed", 0)
     }
@@ -237,10 +235,8 @@ pub fn on_done(this: Obj, cmd: Sel, session: Obj, task: Obj, problem: Obj) needs
     let question = if from_spotify { mi(what, c"substringFromIndex:", 5) } else { what }
     let small = same(question, my(this, c"wantSmall"))
     if !small && !same(question, my(this, c"wantLarge")) { return }
-    // Results from before stay until there is an answer.
-    let stays = lost && !small && my_n(this, c"section") == 4 && my_n(this, c"foundBefore") == 1
     if from_spotify {
-        if !stays { let _ = keep(this, if small { c"spotSmall" } else { c"spotLarge" }, spotify_tracks(at(at(json, c"tracks"), c"items"))) }
+        let _ = keep(this, if small { c"spotSmall" } else { c"spotLarge" }, spotify_tracks(at(at(json, c"tracks"), c"items")))
         if !small && my_n(this, c"section") == 4 {
             let _ = keep(this, c"spotNote", if how_it_ended(code, json.ok()) == Ended.Answered { nil() } else { excuse(json, code) })
             if !lost {
@@ -253,7 +249,7 @@ pub fn on_done(this: Obj, cmd: Sel, session: Obj, task: Obj, problem: Obj) needs
     }
     let found = catalogue_tracks(json)
     if small || my_n(this, c"section") == 4 {
-        if !stays { let _ = keep(this, if small { c"openSmall" } else { c"openLarge" }, found) }
+        let _ = keep(this, if small { c"openSmall" } else { c"openLarge" }, found)
         if !small { keep_n(this, c"openFailed", if is_a(at(json, c"data"), c"NSArray") { 0 } else { 1 }) }
         show_found(this, small)
         return
