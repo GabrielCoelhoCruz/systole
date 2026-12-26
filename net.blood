@@ -9,6 +9,8 @@ namespace systole
 
 /// Seconds without a word before a request is asked again. For a slow server it is more; `next_patience` learns that.
 const PATIENCE: f64 = 4.0
+/// The longest that any server is waited for.
+const MOST_PATIENCE: f64 = 20.0
 /// Seconds after a server is back before a like is sent again: the first one may just have got through.
 const GRACE: f64 = 1.0
 /// After this many seconds a question ends as it did without copies, and whoever asked it decides when to ask again.
@@ -16,7 +18,7 @@ const GIVE_UP: f64 = 60.0
 
 /// How long to wait for a server, after an answer whose longest silence was `gap`. One slow answer is enough to wait longer, and it
 /// takes several quick ones to forget that.
-pub fn next_patience(old: f64, gap: f64) -> f64 { std.num.clamp(std.num.max(gap * 2.0, old * 0.8), PATIENCE, 20.0) }
+pub fn next_patience(old: f64, gap: f64) -> f64 { std.num.clamp(std.num.max(gap * 2.0, old * 0.8), PATIENCE, MOST_PATIENCE) }
 /// Seconds from one try to reach a silent server to the next, after this many.
 pub fn next_try(tries: i64) -> f64 { if tries >= 12 { 15.0 } else { std.num.min(tries + 2, 5).to_f64() } }
 
@@ -104,7 +106,9 @@ fn can_repeat(me: Obj, q: Obj, now: f64) -> bool needs { Rt } {
 }
 /// Whether an answer would still be used. The player is a large download, and lyrics come from a small free server.
 fn is_wanted(me: Obj, what: Obj) -> bool needs { Rt } {
-    if same(what, k(c"soloist")) || same(what, k(c"check")) || has_start(what, c"words ") { return false }
+    if same(what, k(c"soloist")) || same(what, k(c"check")) || has_start(what, c"words ") || has_start(what, c"taste ") { return false }
+    // Not after a pause, a seek or another song, each of which has a turn of its own.
+    if has_start(what, c"sound ") { return same(what, my(me, c"wantSound")) && my_n(me, c"clockTurn") == my_n(me, c"stuckTurn") }
     if has_start(what, c"list ") { return waiting_list(me, what).ok() }
     if has_start(what, c"rail ") { return same(what, my(me, c"wantRail")) }
     if is_for_page(what) { return page_waits(me, what) }
@@ -143,10 +147,10 @@ fn tick_server(me: Obj, server: Obj, now: f64) needs { Rt } {
             } else if !probe.ok() || goes_first(q, probe) { probe = q }
         }
     }
-    // One that answered a moment ago isn't silent.
-    let silent = !my(server, c"answeredAt").ok() || now - number(my(server, c"answeredAt")) >= patience
-    if probe.ok() && silent && now >= number(my(server, c"tryAt")) { try_server(me, server, probe, now) }
+    if probe.ok() && !answers_now(server, patience, now) && now >= number(my(server, c"tryAt")) { try_server(me, server, probe, now) }
 }
+/// One that answered a moment ago isn't silent.
+fn answers_now(server: Obj, patience: f64, now: f64) -> bool needs { Rt } { my(server, c"answeredAt").ok() && now - number(my(server, c"answeredAt")) < patience }
 fn is_time(server: Obj, q: Obj, patience: f64, now: f64) -> bool needs { Rt } {
     if !is_get(q) {
         // From the first answer on that says the server is back. Others may follow all the time.
@@ -162,14 +166,18 @@ fn is_time(server: Obj, q: Obj, patience: f64, now: f64) -> bool needs { Rt } {
 fn goes_first(q: Obj, other: Obj) -> bool needs { Rt } {
     if is_get(q) != is_get(other) { is_get(q) } else { number(my(q, c"sent")) < number(my(other, c"sent")) }
 }
-/// Finds out in a new session whether a silent server is back. What is under way goes on in the old one, which ends after that.
-fn try_server(me: Obj, server: Obj, q: Obj, now: f64) needs { Rt } {
+/// Gives a server a new session, and says when the next one may follow. What is under way goes on in the old one, which ends after that.
+fn new_connection(me: Obj, server: Obj, now: f64) needs { Rt } {
     let tries = my_n(server, c"tries")
     keep_n(server, c"tries", tries + 1)
     let _ = keep(server, c"tryAt", amount(now + next_try(tries)))
     let old = my(server, c"net")
     let _ = keep(server, c"net", new_session(me))
     let _ = m(old, c"finishTasksAndInvalidate")
+}
+/// Finds out whether a silent server is back.
+fn try_server(me: Obj, server: Obj, q: Obj, now: f64) needs { Rt } {
+    new_connection(me, server, now)
     keep_n(q, c"tried", 1)
     if is_get(q) { send_copy(me, q, now) } else if my(server, c"check").ok() { send_copy(me, my(server, c"check"), now) } else {
         let _ = keep(server, c"check", ask_net(me, check_request(q), k(c"check"), now))
@@ -205,7 +213,8 @@ fn it_counts(me: Obj, task: Obj, code: i64, now: f64) -> bool needs { Rt } {
 /// A server answered, so what is still silent there is asked again, unless it asked for a pause.
 fn heard_from(me: Obj, task: Obj, code: i64, now: f64) needs { Rt } {
     let server = my(my(task, c"question"), c"server")
-    let _ = keep(server, c"patience", amount(next_patience(number(my(server, c"patience")), longest_gap(task, now))))
+    // How long a song takes says nothing about the rest: `songPatience` learns that.
+    if !is_taste(my(task, c"question")) { let _ = keep(server, c"patience", amount(next_patience(number(my(server, c"patience")), longest_gap(task, now)))) }
     if code == 429 {
         // Of two pauses the one that ends last.
         let _ = keep(server, c"restsUntil", amount(std.num.max(number(my(server, c"restsUntil")), now + pause_asked(m(task, c"response")))))
@@ -222,7 +231,8 @@ fn heard_from(me: Obj, task: Obj, code: i64, now: f64) needs { Rt } {
 fn trying_words() -> Obj needs { Rt } { k(c"No answer yet. Still trying…") }
 /// Says so while something you wait for is asked again, and puts back what was there before.
 fn say_trying(me: Obj, now: f64) needs { Rt } {
-    let trying = false
+    // The first look for a song says nothing yet: its server may only be slow. One that ended in a pause had an answer.
+    let trying = my_n(me, c"stuckTries") > 0 || my_n(me, c"stuckLooks") - my_n(me, c"stuckPauses") > 1
     let all = my(me, c"flying")
     for i in 0..count(all) {
         let q = item(all, i)

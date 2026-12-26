@@ -131,6 +131,7 @@ fn catalogue_tracks(json: Obj) -> Obj needs { Rt } {
 pub fn on_data(this: Obj, cmd: Sel, session: Obj, task: Obj, data: Obj) needs { Rt } {
     let _ = mo(my(task, c"bytes"), c"appendData:", data)
     heard_some(task, Rt.media_time())
+    taste_came(this, task, Rt.media_time())
 }
 
 @c_fn("systole_done")
@@ -143,6 +144,10 @@ pub fn on_done(this: Obj, cmd: Sel, session: Obj, task: Obj, problem: Obj) needs
     // Half an answer is no answer.
     let code = if !problem.ok() && is_a(answer, c"NSHTTPURLResponse") { gi(answer, c"statusCode") } else { 0 }
     if !it_counts(this, task, code, Rt.media_time()) || same(what, k(c"check")) { return }
+    if has_start(what, c"sound ") || has_start(what, c"taste ") {
+        sound_checked(this, code, Rt.media_time())
+        return
+    }
     let art = if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"art ")) { mi(what, c"substringFromIndex:", 4) } else { nil() }
     // Before anything else, as a cover that has to come later doesn't hold up the others.
     if art.ok() { end_turn(this, art) }
@@ -350,6 +355,12 @@ pub fn on_clock(this: Obj, cmd: Sel, news: Obj) needs { Rt } {
     // `timeControlStatus` says that it plays a little before this clock goes.
     let runs = m(one, c"timebase")
     put(news, c"speed", mf(cls(c"NSNumber"), c"numberWithDouble:", if runs.ok() { Rt.clock_speed(runs) } else { 0.0 }))
+    // Up to where the song has come in.
+    let parts = m(one, c"loadedTimeRanges")
+    if count(parts) > 0 {
+        let last = Rt.get_span(item(parts, count(parts) - 1), Rt.sel(c"CMTimeRangeValue"))
+        put(news, c"loaded", amount(Rt.seconds(last.start) + Rt.seconds(last.long)))
+    }
     put(news, c"long", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.seconds(Rt.get_time(one, Rt.sel(c"duration")))))
     let _ = Rt.send_main(this, Rt.sel(c"performSelectorOnMainThread:withObject:waitUntilDone:"), Rt.sel(c"clocked:"), news, false)
 }
@@ -363,7 +374,7 @@ pub fn on_clocked(this: Obj, cmd: Sel, news: Obj) needs { Rt } {
     let spot = number(at(news, c"spot"))
     // A song that can't play has no time.
     if !(spot >= 0.0) { return }
-    let _ = keep(at(news, c"song"), c"long", at(news, c"long"))
+    for name in [c"long", c"loaded"] { let _ = keep(at(news, c"song"), name, at(news, name)) }
     let before = clock_position(this)
     set_clock(this, spot, number(at(news, c"at")))
     let _ = keep(this, c"clockSpeed", at(news, c"speed"))
@@ -467,9 +478,11 @@ fn line_up(me: Obj, left: f64) needs { Rt } {
     }
     if step == Line.Drop { drop_next(me) }
     if wanted.ok() && near != Near.Far && (step == Line.Load || step == Line.Drop) {
-        let one = keep(me, c"upNext", player_item(wanted))
-        let _ = moo(m(one, c"asset"), c"loadValuesAsynchronouslyForKeys:completionHandler:", mo(k(c"playable,tracks,duration"), c"componentsSeparatedByString:", k(c",")), nil())
+        load_ahead(keep(me, c"upNext", player_item(wanted)))
     }
+}
+fn load_ahead(one: Obj) needs { Rt } {
+    let _ = moo(m(one, c"asset"), c"loadValuesAsynchronouslyForKeys:completionHandler:", mo(k(c"playable,tracks,duration"), c"componentsSeparatedByString:", k(c",")), nil())
 }
 const FAR: f64 = 1000000.0
 /// Every change to the queue or to repeat comes here, so the player never moves on to a song that isn't next any more.
@@ -760,6 +773,7 @@ fn announce(me: Obj) needs { Rt } {
 @c_fn("systole_tick")
 pub fn on_tick(this: Obj, cmd: Sel, timer: Obj) needs { Rt } {
     if is_demo() { take_picture(this) }
+    tick_stuck(this, Rt.media_time())
     tick_net(this, Rt.media_time())
     tick_spotify(this)
     tick_again(this)
