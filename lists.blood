@@ -3,13 +3,15 @@
 /// how far Spotify's pages were read (`reached`), Spotify's `total` and, for a playlist, the snapshot they came from (`mark`).
 /// Liked songs are also kept in a file, so the next launch has them at once and asks the same one question.
 /// Nothing tells whether a podcast, your podcasts or an artist's songs changed, so their kept list only fills the page while
-/// all of it is read again.
+/// all of it is read again. A list has the `shelf` above it too, which does the same.
 namespace systole
 
 /// The longest a list gets.
 const LONGEST: i64 = 2000
 /// How many songs all kept lists have together before the ones opened longest ago make room.
 const MOST_KEPT: i64 = 6000
+/// How many cards the shelves kept with them have together. Then the shelf seen longest ago goes, and its list stays.
+const MOST_SHELVED: i64 = 600
 /// How many of the newest likes are read at launch, for the hearts.
 const HEARTS: i64 = 1000
 /// How long the first page is enough to trust the likes in the file. It can't tell when a song further down got another
@@ -76,6 +78,23 @@ fn take_list(me: Obj, path: Obj, section: i64) -> Obj needs { Rt } {
         keep_n(one, c"section", section)
     }
     one
+}
+
+/// Keeps the shelf that came for the open list, to fill its place at the next visit until the new one comes.
+fn keep_shelf(me: Obj, rows: Obj) needs { Rt } {
+    let one = kept_list(me, list_path(me))
+    if !one.ok() { return }
+    // Show all adds to the rows it gets.
+    let _ = keep(one, c"shelf", if count(rows) > 0 { copy_list(rows) } else { nil() })
+    let all = my(me, c"lists")
+    let n: i64 = 0
+    // The last ones were opened last.
+    let i = count(all) - 1
+    while i >= 0 {
+        n += count(my(item(all, i), c"shelf"))
+        if n > MOST_SHELVED { let _ = keep(item(all, i), c"shelf", nil()) }
+        i -= 1
+    }
 }
 
 // ---- Liked songs in their file. It always has the likes as Spotify had them at one moment, so the check of the first page
@@ -164,6 +183,7 @@ fn forget_likes(me: Obj) needs { Rt } {
     let _ = keep(me, c"likesSave", nil())
     let _ = keep(me, c"meId", nil())
     forget_lists(me)
+    forget_pages(me)
 }
 /// Spotify said who is signed in. When the likes or the Home from the last launch are someone else's, both go, with the
 /// sidebar, and this account's are read.
@@ -174,7 +194,7 @@ fn i_am(me: Obj, id: Obj) needs { Rt } {
         forget_likes(me)
         load_rail(me)
         load_saved(me)
-        if my_n(me, c"section") == 10 { load_home(me) }
+        if my_n(me, c"section") == 10 { load_home(me) } else if my_n(me, c"section") == 11 { show_section(me, 10) }
         // The list on screen went too, with what it still waited for.
         if list_path(me).ok() {
             show_list(me, list())
@@ -246,6 +266,9 @@ fn waiting_list(me: Obj, what: Obj) -> Obj needs { Rt } {
 }
 /// A page didn't come. While somebody needs the list it is asked for again, later after each failure.
 fn put_off_list(me: Obj, what: Obj) needs { Rt } {
+    let strip = my(me, c"strip")
+    // Only a list asks again after a sign-in that failed. A shelf from before would wait for its answer for good, so it goes.
+    if my_n(strip, c"before") == 1 && Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"strip ")) && page_waits(me, what) { fill_shelf(me, strip, list()) }
     let one = waiting_list(me, what)
     if !one.ok() { return }
     let _ = keep(one, c"what", nil())

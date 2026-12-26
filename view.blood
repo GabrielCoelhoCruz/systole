@@ -426,6 +426,13 @@ fn art_failed(me: Obj, address: Obj) needs { Rt } {
     keep_n(views, c"asked", 0)
     put_off(views)
 }
+/// This view is gone, so it needs no cover any more. One that is on its way still goes to the store of covers.
+fn stop_waiting(me: Obj, view: Obj) needs { Rt } {
+    let address = my(view, c"shows")
+    if !address.ok() { return }
+    let _ = mo(mo(my(me, c"waiting"), c"objectForKey:", address), c"removeObjectIdenticalTo:", view)
+    let _ = keep(view, c"shows", nil())
+}
 /// Whether any of these views still shows this cover, and is in a window if it has to be.
 fn is_shown(views: Obj, address: Obj, in_window: bool) -> bool needs { Rt } {
     for i in 0..count(views) { if same(my(item(views, i), c"shows"), address) && (!in_window || m(item(views, i), c"window").ok()) { return true } }

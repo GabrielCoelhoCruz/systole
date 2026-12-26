@@ -584,6 +584,8 @@ fn signed_out(me: Obj) needs { Rt } {
     forget_home(me)
     forget_likes(me)
     let _ = keep(me, c"savedIds", dict())
+    // Home says how to connect again. A search still has this Mac's songs, and the open catalogue's.
+    if my_n(me, c"section") > 4 { show_section(me, 10) }
     reload(me)
     if my_n(me, c"unsaved") == 1 {
         keep_n(me, c"unsaved", 0)
@@ -1045,7 +1047,7 @@ fn spotify_section(me: Obj, section: i64) needs { Rt } {
         return
     }
 }
-/// Asks for the shelf above the open list.
+/// Asks for the shelf above the open list. The one from the last visit fills its place until the answer comes.
 fn ask_shelf(me: Obj) needs { Rt } {
     let path = shelf_path(me)
     if !path.ok() { return }
@@ -1054,6 +1056,8 @@ fn ask_shelf(me: Obj) needs { Rt } {
     let what = keep(me, c"wantPage", join(k(c"page "), number_word(n)))
     // Only an artist's records go on under Show all.
     if my_n(me, c"section") == 9 { let _ = keep(my(me, c"strip"), c"next", pages(path)) }
+    let before = my(kept_list(me, list_path(me)), c"shelf")
+    if count(before) > 0 { show_strip(me, before, true) }
     api(me, path, join(k(c"strip "), what))
 }
 
