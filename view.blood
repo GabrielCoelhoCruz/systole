@@ -691,12 +691,12 @@ pub fn on_keys(this: Obj, cmd: Sel, field: Obj, text: Obj, key: Sel) -> bool nee
     true
 }
 
-// ---- Dragging: in "Up next", in a playlist of yours, and from a list onto a playlist. What is dragged is the row's number.
+// ---- Dragging: in "Up next", in a playlist of yours, and from a list onto a playlist. What is dragged is the row's number, with more words after it for a song in the large list.
 
 @c_fn("systole_writer")
 pub fn on_writer(this: Obj, cmd: Sel, table: Obj, row: i64) -> Obj needs { Rt } {
     let fits = if is_table(this, table, c"tableNext") { my_n(this, c"follow") == 0 } else { is_table(this, table, c"tableLarge") && is_song(item(rows_of(this, table), row)) }
-    if fits { m(num(row), c"stringValue") } else { nil() }
+    if !fits { nil() } else if is_table(this, table, c"tableLarge") { drag_note(this, row) } else { number_word(row) }
 }
 @c_fn("systole_hover")
 pub fn on_hover(this: Obj, cmd: Sel, table: Obj, info: Obj, row: i64, how: u64) -> u64 needs { Rt } {
@@ -707,14 +707,15 @@ pub fn on_hover(this: Obj, cmd: Sel, table: Obj, info: Obj, row: i64, how: u64) 
 }
 @c_fn("systole_drop")
 pub fn on_drop(this: Obj, cmd: Sel, table: Obj, info: Obj, row: i64, how: u64) -> bool needs { Rt } {
-    let rows = dragged(info)
+    let words = dragged_words(info)
+    let rows = dragged(words)
     if rows.len() == 0 { return false }
     if is_table(this, table, c"tableLists") {
         let songs = list()
         for r in rows { let _ = mo(songs, c"addObject:", item(my(this, c"rowsLarge"), r)) }
         let to = item(rows_of(this, table), row)
         add_to_list(this, at(to, c"list"), uris_of(songs), at(to, c"title"))
-    } else if is_table(this, table, c"tableLarge") { move_songs(this, rows, row) } else { reorder(this, rows[0], row) }
+    } else if is_table(this, table, c"tableLarge") { return drop_songs(this, words, row) } else { reorder(this, rows[0], row) }
     true
 }
 
