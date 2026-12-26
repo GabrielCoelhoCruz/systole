@@ -218,7 +218,7 @@ fn check_list(me: Obj, one: Obj) needs { Rt } {
     keep_n(one, c"from", 0)
     keep_n(one, c"marking", 1)
     // Until a change of our own is through, an answer could still be from before it.
-    if count(my(one, c"rows")) > 0 && my_n(me, c"changesOut") > 0 {
+    if my_n(me, c"changesOut") > 0 && (count(my(one, c"rows")) > 0 || under_way(me, my(one, c"openList"), nil())) {
         ask_soon(one)
         return
     }
@@ -486,6 +486,7 @@ fn read_on(me: Obj, one: Obj, json: Obj) needs { Rt } {
         if from > 0 { save_likes_soon(me) } else { share_likes(me, json) }
     }
     if is_open(me, one) {
+        keep_n(me, c"readings", my_n(me, c"readings") + 1)
         keep_n(me, c"loaded", if whole && my_n(one, c"unsure") == 0 { 1 } else { 0 })
         keep_n(me, c"closed", 0)
         status(me, if n == 0 && done { k(c"Nothing here yet.") } else { k(c"") })

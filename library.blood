@@ -11,10 +11,24 @@ fn change(me: Obj, how: std.ffi.CStr, path: Obj, body: Obj, what: Obj) needs { R
     }
     keep_n(me, c"changesMade", my_n(me, c"changesMade") + 1)
     keep_n(me, c"changesOut", my_n(me, c"changesOut") + 1)
-    ask_spotify(me, k(how), path, body, join(k(c"did "), what))
+    let asked = join(k(c"did "), what)
+    if !my(me, c"underWay").ok() { let _ = keep(me, c"underWay", list()) }
+    let _ = mo(my(me, c"underWay"), c"addObject:", asked)
+    ask_spotify(me, k(how), path, body, asked)
+}
+/// Whether Spotify hasn't answered yet about a change to this playlist, of this kind or, without one, of any.
+fn under_way(me: Obj, id: Obj, kind: Obj) -> bool needs { Rt } {
+    let all = my(me, c"underWay")
+    for i in 0..count(all) {
+        let words = mo(item(all, i), c"componentsSeparatedByString:", k(c" "))
+        if same(item(words, 2), id) && (!kind.ok() || same(item(words, 1), kind)) { return true }
+    }
+    false
 }
 /// Ends a request that never left this Mac. True when it was a change, which has to be taken back on screen.
 fn never_sent(me: Obj, what: Obj) -> bool needs { Rt } {
+    // A first page can be waiting for the snapshot that this would have told.
+    if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"about ")) { learn_mark(me, mi(what, c"substringFromIndex:", 6), nil()) }
     if !Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"did ")) { return false }
     did(me, what, nil(), -1)
     true
@@ -24,7 +38,14 @@ fn never_sent(me: Obj, what: Obj) -> bool needs { Rt } {
 fn did(me: Obj, what: Obj, json: Obj, code: i64) needs { Rt } {
     let kind = item(mo(what, c"componentsSeparatedByString:", k(c" ")), 1)
     keep_n(me, c"changesOut", my_n(me, c"changesOut") - 1)
-    if same(kind, k(c"order")) { keep_n(me, c"moving", 0) }
+    let waits = my(me, c"underWay")
+    // Two parts can have the same words, and each has an answer of its own.
+    for i in 0..count(waits) {
+        if same(item(waits, i), what) {
+            let _ = mi(waits, c"removeObjectAtIndex:", i)
+            break
+        }
+    }
     let good = code >= 200 && code < 300
     if !good {
         let about = item(mo(what, c"componentsSeparatedByString:", k(c" ")), 2)
@@ -228,7 +249,7 @@ fn take_from_list(me: Obj, songs: Obj) needs { Rt } {
     let uris = uris_of(songs)
     if my_n(me, c"section") != 7 || count(uris) == 0 { return }
     // Spotify could take them out before it makes the move, which goes by place, and move another song.
-    if my_n(me, c"moving") > 0 {
+    if under_way(me, my(me, c"openList"), k(c"order")) {
         say_briefly(me, k(c"Spotify is still moving a song. Try again in a moment."))
         return
     }
