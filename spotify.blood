@@ -853,13 +853,17 @@ fn asked_too_fast(me: Obj, task: Obj, what: Obj) -> bool needs { Rt } {
 }
 fn tick_again(me: Obj) needs { Rt } {
     let all = my(me, c"again")
-    // One at a time, or the same pause would be asked for once more.
-    if count(all) == 0 || number(at(item(all, 0), c"at")) > Rt.now() { return }
-    let first = item(all, 0)
-    // Another answer of this server may have asked for a longer pause.
-    if Rt.media_time() < number(my(server_at(me, mo(cls(c"NSURL"), c"URLWithString:", at(first, c"path"))), c"restsUntil")) { return }
-    let _ = mi(all, c"removeObjectAtIndex:", 0)
-    api(me, at(first, c"path"), at(first, c"what"))
+    for i in 0..count(all) {
+        let one = item(all, i)
+        // Another answer of its server may have asked for a longer pause. The other servers go on.
+        let server = server_at(me, mo(cls(c"NSURL"), c"URLWithString:", at(one, c"path")))
+        if number(at(one, c"at")) <= Rt.now() && Rt.media_time() >= number(my(server, c"restsUntil")) {
+            let _ = mi(all, c"removeObjectAtIndex:", i)
+            api(me, at(one, c"path"), at(one, c"what"))
+            // One at a time, or the same pause would be asked for once more.
+            return
+        }
+    }
 }
 
 // ---- What the window opens with: the sidebar, likes and Home, and what is saved. No answer means asking again later.
