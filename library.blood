@@ -34,9 +34,8 @@ fn never_sent(me: Obj, what: Obj) -> bool needs { Rt } {
     true
 }
 
-/// `code` is Spotify's: 0 when its answer was lost, -1 when the change was never sent.
-fn did(me: Obj, what: Obj, json: Obj, code: i64) needs { Rt } {
-    let kind = item(mo(what, c"componentsSeparatedByString:", k(c" ")), 1)
+/// Nobody waits for this change any more.
+fn change_over(me: Obj, what: Obj) needs { Rt } {
     keep_n(me, c"changesOut", my_n(me, c"changesOut") - 1)
     let waits = my(me, c"underWay")
     // Two parts can have the same words, and each has an answer of its own.
@@ -46,6 +45,11 @@ fn did(me: Obj, what: Obj, json: Obj, code: i64) needs { Rt } {
             break
         }
     }
+}
+/// `code` is Spotify's: 0 when its answer was lost, -1 when the change was never sent.
+fn did(me: Obj, what: Obj, json: Obj, code: i64) needs { Rt } {
+    let kind = item(mo(what, c"componentsSeparatedByString:", k(c" ")), 1)
+    change_over(me, what)
     let good = code >= 200 && code < 300
     if !good {
         let about = item(mo(what, c"componentsSeparatedByString:", k(c" ")), 2)
@@ -509,7 +513,11 @@ fn with_words(me: Obj, all: Obj, words: Obj) -> Obj needs { Rt } {
     let rule = moo(cls(c"NSPredicate"), c"predicateWithFormat:argumentArray:", k(c"title CONTAINS[cd] %@ OR artist CONTAINS[cd] %@"), twice)
     let odd = odd_letters()
     // With a digit in the words `CONTAINS[cd]` is less strict: "80's" finds "80’s" too. Folded text can't tell, so the rule itself answers.
-    if has_any(words, odd) || has_any(words, m(cls(c"NSCharacterSet"), c"decimalDigitCharacterSet")) { return copy_list(mo(all, c"filteredArrayUsingPredicate:", rule)) }
+    if has_any(words, odd) || has_any(words, m(cls(c"NSCharacterSet"), c"decimalDigitCharacterSet")) {
+        // Text of other songs than these is of no use to the next letter.
+        if !same(my(me, c"foldedOf"), all) { forget_folded(me) }
+        return copy_list(mo(all, c"filteredArrayUsingPredicate:", rule))
+    }
     // The copy has the same songs, not copies of them, so a title or artist changed inside a song would go unnoticed. Put another song in its place.
     if !same(my(me, c"foldedOf"), all) {
         let _ = keep(me, c"folded", folded_songs(all, odd))

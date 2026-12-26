@@ -581,14 +581,54 @@ fn drop_token(me: Obj) needs { Rt } {
 /// All that signing out does apart from the keychain, so a test can do it too. Nothing of the account stays on this Mac.
 fn signed_out(me: Obj) needs { Rt } {
     for name in [c"refresh", c"token"] { let _ = keep(me, name, nil()) }
+    forget_questions(me)
     forget_home(me)
     forget_likes(me)
     let _ = keep(me, c"savedIds", dict())
+    // All of a shelf can't be asked for again, so Home takes its place.
+    let section = my_n(me, c"section")
+    if section >= 5 && section != 10 { show_section(me, if section == 11 { 10 } else { section }) }
     reload(me)
     if my_n(me, c"unsaved") == 1 {
         keep_n(me, c"unsaved", 0)
         status(me, k(c""))
     }
+}
+/// Another account may come next, so nothing asked for this one is asked again or answered, and no way leads back to its pages.
+/// A sign-in on its way and what the open catalogue is asked go on.
+fn forget_questions(me: Obj) needs { Rt } {
+    let later = copy_list(my(me, c"later"))
+    for i in 0..count(later) { let _ = never_sent(me, at(item(later, i), c"what")) }
+    let _ = keep(me, c"later", list())
+    let again = my(me, c"again")
+    let i = count(again) - 1
+    while i >= 0 {
+        if is_api(at(item(again, i), c"path")) { let _ = mi(again, c"removeObjectAtIndex:", i) }
+        i -= 1
+    }
+    let missed = my(me, c"missed")
+    let names = m(missed, c"allKeys")
+    for i in 0..count(names) { if is_api(at(mo(missed, c"objectForKey:", item(names, i)), c"path")) { let _ = mo(missed, c"removeObjectForKey:", item(names, i)) } }
+    let all = copy_list(my(me, c"flying"))
+    for i in 0..count(all) {
+        let q = item(all, i)
+        let what = my(q, c"what")
+        if same(what, k(c"token")) {
+            ignore_question(me, q)
+            keep_n(me, c"tokenAsked", 0)
+        } else if is_api(m(m(my(q, c"request"), c"URL"), c"absoluteString")) {
+            // A change is let through, as you made it before you signed out.
+            if is_get(q) { end_question(me, q) } else {
+                ignore_question(me, q)
+                change_over(me, what)
+            }
+        }
+    }
+    let _ = keep(me, c"doubts", nil())
+    keep_n(me, c"quietly", 0)
+    let _ = keep(me, c"trail", list())
+    for name in [c"openShelf", c"nextShelf"] { let _ = keep(me, name, nil()) }
+    if my_n(me, c"before") >= 5 { let _ = keep(me, c"beforeRows", nil()) }
 }
 /// Keeps the sign-in for the next launch.
 fn store_token(me: Obj, token: Obj) needs { Rt } {
@@ -787,6 +827,7 @@ fn token_arrived(me: Obj, json: Obj, signing: bool) needs { Rt } {
         // Signing in again also counts: it may have allowed more than before.
         let first = !my(me, c"refresh").ok() || signing
         if first {
+            forget_questions(me)
             forget_home(me)
             forget_likes(me)
         }
@@ -808,6 +849,8 @@ fn token_arrived(me: Obj, json: Obj, signing: bool) needs { Rt } {
 
 fn api(me: Obj, path: Obj, what: Obj) needs { Rt } { ask_spotify(me, k(c"GET"), path, nil(), what) }
 
+/// Whether an address is of Spotify's Web API, in full or from its root.
+fn is_api(path: Obj) -> bool needs { Rt } { has_start(path, c"/") || path.ok() && Rt.get_bo(path, Rt.sel(c"hasPrefix:"), join(site(c"spotifyApi", c"https://api.spotify.com/v1"), k(c"/"))) }
 fn ask_spotify(me: Obj, how: Obj, path: Obj, body: Obj, what: Obj) needs { Rt } {
     if is_demo() { return }
     if !my(me, c"refresh").ok() {
@@ -815,8 +858,7 @@ fn ask_spotify(me: Obj, how: Obj, path: Obj, body: Obj, what: Obj) needs { Rt } 
         return
     }
     // Songs, covers and lyrics from elsewhere are asked for again too, and the token is for Spotify only.
-    let api_home = site(c"spotifyApi", c"https://api.spotify.com/v1")
-    if !Rt.get_bo(path, Rt.sel(c"hasPrefix:"), k(c"/")) && !Rt.get_bo(path, Rt.sel(c"hasPrefix:"), join(api_home, k(c"/"))) {
+    if !is_api(path) {
         fetch(me, path, what)
         return
     }
@@ -878,6 +920,15 @@ fn asked_too_fast(me: Obj, task: Obj, what: Obj) -> bool needs { Rt } {
 }
 fn tick_again(me: Obj) needs { Rt } {
     let all = my(me, c"again")
+    let left = count(all) - 1
+    while left >= 0 {
+        let what = at(item(all, left), c"what")
+        if !is_needed(me, what) {
+            let _ = mi(all, c"removeObjectAtIndex:", left)
+            stop_asking(me, what)
+        }
+        left -= 1
+    }
     for i in 0..count(all) {
         let one = item(all, i)
         // Another answer of its server may have asked for a longer pause. The other servers go on.
@@ -904,8 +955,35 @@ fn is_for_page(what: Obj) -> bool needs { Rt } {
 }
 fn page_waits(me: Obj, what: Obj) -> bool needs { Rt } {
     if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"strip ")) { return same(mi(what, c"substringFromIndex:", 6), my(me, c"wantPage")) }
-    let question = if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"spot ")) { mi(what, c"substringFromIndex:", 5) } else { what }
-    same(question, my(me, c"wantLarge")) || same(question, my(me, c"wantSmall"))
+    same(search_in(what), my(me, c"wantLarge")) || is_small(me, what) && gb(my(me, c"popover"), c"isShown")
+}
+/// The search a question belongs to: Spotify's half of one names it after "spot".
+fn search_in(what: Obj) -> Obj needs { Rt } { if has_start(what, c"spot ") { mi(what, c"substringFromIndex:", 5) } else { what } }
+/// Whether this is the mini player's last search.
+fn is_small(me: Obj, what: Obj) -> bool needs { Rt } { same(search_in(what), my(me, c"wantSmall")) }
+/// Whether somebody still waits for an answer. The page, search or song it was asked for can be gone.
+fn is_needed(me: Obj, what: Obj) -> bool needs { Rt } {
+    if is_for_page(what) { return page_waits(me, what) }
+    if has_start(what, c"list ") {
+        let one = waiting_list(me, what)
+        // Home can wait for the first page of the likes.
+        return one.ok() && (is_open(me, one) || for_hearts(me, one) || my_n(me, c"homeLikes") == 1 && one.raw == liked_list(me).raw)
+    }
+    // A newer reload of the sidebar can have taken over.
+    if has_start(what, c"rail ") { return same(what, my(me, c"wantRail")) }
+    if has_start(what, c"more ") { return same(what, my(me, c"wantMore")) }
+    let words = mo(what, c"componentsSeparatedByString:", k(c" "))
+    if has_start(what, c"about ") { return my_n(me, c"section") == 7 && same(item(words, 1), my(me, c"openList")) }
+    // Asked for a page or the playing song, it is of no use once that has gone. After a failed change it always is.
+    if has_start(what, c"has ") { return count(words) >= 3 || same(item(words, 1), page_uri(me)) || same(item(words, 1), at(current(me), c"id")) }
+    true
+}
+/// Nobody needs this any more, so it isn't asked again. Whoever comes back to it starts anew.
+fn stop_asking(me: Obj, what: Obj) needs { Rt } {
+    let one = waiting_list(me, what)
+    if one.ok() { let _ = keep(one, c"what", nil()) }
+    let _ = never_sent(me, what)
+    if is_small(me, what) { keep_n(me, c"smallCut", 1) }
 }
 /// Puts a question aside for the next round, unless nobody needs it any more. False when it isn't one that is asked again like this.
 fn miss(me: Obj, what: Obj, path: Obj) -> bool needs { Rt } {
@@ -917,18 +995,13 @@ fn miss(me: Obj, what: Obj, path: Obj) -> bool needs { Rt } {
         return true
     }
     let rail = Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"rail "))
-    if is_for_page(what) {
-        if !page_waits(me, what) { return true }
-        // Other results can still come, and don't make the search whole.
-        if same(what, join(k(c"spot "), my(me, c"wantLarge"))) { let _ = keep(me, c"spotNote", excuse(nil(), 0)) }
-    } else if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"has ")) {
-        // Asked for a page or the playing song, it is of no use once that has gone. After a failed change it always is.
-        let words = mo(what, c"componentsSeparatedByString:", k(c" "))
-        let uri = item(words, 1)
-        if count(words) < 3 && !same(uri, page_uri(me)) && !same(uri, at(current(me), c"id")) { return true }
-    } else if !rail && !same(what, k(c"me")) && !Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"home ")) { return false }
-    // A newer reload of the sidebar took over from this one.
-    if rail && !same(what, my(me, c"wantRail")) { return true }
+    if !rail && !is_for_page(what) && !has_start(what, c"has ") && !same(what, k(c"me")) && !has_start(what, c"home ") { return false }
+    if !is_needed(me, what) {
+        stop_asking(me, what)
+        return true
+    }
+    // Other results can still come, and don't make the search whole.
+    if same(what, join(k(c"spot "), my(me, c"wantLarge"))) { let _ = keep(me, c"spotNote", excuse(nil(), 0)) }
     if !my(me, c"missed").ok() { let _ = keep(me, c"missed", dict()) }
     let missed = my(me, c"missed")
     if gi(missed, c"count") == 0 { let _ = keep(me, c"missedAt", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.now())) }
@@ -970,9 +1043,7 @@ fn tick_missed(me: Obj) needs { Rt } {
         let path = at(item(all, i), c"path")
         // The open catalogue needs no sign-in.
         let open = Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"large ")) || Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"small "))
-        if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"rail ")) { load_rail(me) } else if !is_for_page(what) || page_waits(me, what) {
-            if open { fetch(me, path, what) } else { api(me, path, what) }
-        }
+        if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"rail ")) { load_rail(me) } else if !is_needed(me, what) { stop_asking(me, what) } else if open { fetch(me, path, what) } else { api(me, path, what) }
     }
     keep_n(me, c"quietly", my_n(me, c"tokenAsked"))
 }
