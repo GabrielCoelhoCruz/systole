@@ -601,7 +601,7 @@ fn signed_out(me: Obj) needs { Rt } {
 /// Another account may come next, so nothing read for this one is asked again or answered. `forget_pages` ends the ways back.
 /// What the open catalogue is asked goes on, and so do changes, with the token they wait for.
 fn forget_questions(me: Obj) needs { Rt } {
-    part_with_token(me, true)
+    part_with_token(me)
     let changes = list()
     let later = my(me, c"later")
     for i in 0..count(later) { if is_change(item(later, i)) { let _ = mo(changes, c"addObject:", item(later, i)) } }
@@ -770,19 +770,16 @@ fn ask_token(me: Obj, form: Obj, what: Obj) needs { Rt } {
 }
 
 /// A move goes by places, so it can't wait: when it is sent, another device may have changed the playlist.
-fn is_late_move(one: Obj) -> bool needs { Rt } { has_start(at(one, c"what"), c"did order ") && Rt.media_time() - number(at(one, c"since")) > PATIENCE }
+fn is_late_move(one: Obj) -> bool needs { Rt } { has_start(at(one, c"what"), c"did order ") && is_long_ago(at(one, c"since")) }
 fn is_change(one: Obj) -> bool needs { Rt } { has_start(at(one, c"what"), c"did ") }
 /// The account changes, or may, while the token of the one before is still on its way. From here on that token is only for the
 /// changes that wait for it, so they go to the right account and the next one keeps its own token.
-/// `left` says that the account signed out, so what is on screen is no longer its own.
-fn part_with_token(me: Obj, left: bool) needs { Rt } {
+fn part_with_token(me: Obj) needs { Rt } {
     keep_n(me, c"tokenAsked", 0)
     let all = my(me, c"flying")
     for i in 0..count(all) {
         let q = item(all, i)
-        if !same(my(q, c"what"), k(c"token")) { continue }
-        if left { keep_n(q, c"left", 1) }
-        if my(q, c"changes").ok() { continue }
+        if !same(my(q, c"what"), k(c"token")) || my(q, c"changes").ok() { continue }
         let changes = keep(q, c"changes", list())
         let others = list()
         let later = my(me, c"later")
@@ -797,12 +794,12 @@ fn last_changes(me: Obj, q: Obj, token: Obj) needs { Rt } {
         let one = item(changes, i)
         let what = at(one, c"what")
         // The songs of a new playlist are added once it is there, which would be with the next account's token.
-        if text_of(token) && !has_start(what, c"did made ") && !is_late_move(one) { send_spotify(me, token, at(one, c"how"), at(one, c"path"), at(one, c"body"), what) } else if my_n(q, c"left") == 1 {
-            // The hearts on screen are not that account's, so none turns back.
+        if text_of(token) && !has_start(what, c"did made ") && !is_late_move(one) { send_spotify(me, token, at(one, c"how"), at(one, c"path"), at(one, c"body"), what) } else {
+            // The hearts on screen may be another account's, so none turns back.
             end_change(me, what)
             settle_doubts(me)
-            say_briefly(me, k(c"Your last change before you signed out wasn't made."))
-        } else { let _ = never_sent(me, what) }
+            say_briefly(me, k(c"The last change before the new sign-in wasn't made."))
+        }
     }
 }
 /// The browser's answer led to no token. The saved sign-in, a renewal of it and what waits for that go on.
@@ -817,7 +814,11 @@ fn token_arrived(me: Obj, json: Obj, signing: bool) needs { Rt } {
         sign_in_failed(me, json)
         return
     }
-    if signing { part_with_token(me, false) }
+    if signing {
+        // Whoever signs in may be somebody else, also without a sign-out before.
+        forget_questions(me)
+        let _ = keep(me, c"savedIds", dict())
+    }
     keep_n(me, c"tokenAsked", 0)
     if !text_of(token) {
         let waited = my(me, c"later")
@@ -908,7 +909,7 @@ fn ask_spotify(me: Obj, how: Obj, path: Obj, body: Obj, what: Obj) needs { Rt } 
         put(d, c"what", what)
         put(d, c"how", how)
         put(d, c"body", body)
-        if has_start(what, c"did order ") { put(d, c"since", amount(Rt.media_time())) }
+        if has_start(what, c"did order ") { put(d, c"since", amount(Rt.now())) }
         let _ = mo(my(me, c"later"), c"addObject:", d)
         if my_n(me, c"tokenAsked") == 0 { ask_token(me, join(k(c"grant_type=refresh_token&refresh_token="), escaped(my(me, c"refresh"))), k(c"token")) }
         return

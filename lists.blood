@@ -237,11 +237,17 @@ fn ask_about(me: Obj, one: Obj) needs { Rt } {
     let n = my_n(me, c"asked") + 1
     keep_n(me, c"asked", n)
     let _ = keep(one, c"about", join(join(id, k(c" ")), number_word(n)))
+    let _ = keep(one, c"markAsked", amount(Rt.now()))
     api(me, about_path(id), join(k(c"about "), my(one, c"about")))
+}
+/// Whether another device may well have changed a playlist since. By the clock on the wall, which goes on while the Mac sleeps.
+fn is_long_ago(then: Obj) -> bool needs { Rt } {
+    let gone = Rt.now() - number(then)
+    gone < 0.0 || gone > PATIENCE
 }
 /// Asks for the first page, which tells whether the kept songs still hold.
 fn check_list(me: Obj, one: Obj) needs { Rt } {
-    for name in [c"coming", c"held", c"nextMark", c"cameAt", c"proof"] { let _ = keep(one, name, nil()) }
+    for name in [c"coming", c"held", c"nextMark", c"proof"] { let _ = keep(one, name, nil()) }
     keep_n(one, c"from", 0)
     keep_n(one, c"marking", 1)
     // Until a change of our own is through, an answer could still be from before it.
@@ -437,7 +443,6 @@ fn list_page(me: Obj, what: Obj, answer: Obj, code: i64) needs { Rt } {
         read_on(me, one, json)
         return
     }
-    let _ = keep(one, c"cameAt", amount(Rt.media_time()))
     if my_n(one, c"section") == 7 && count(my(one, c"rows")) > 0 && my_n(one, c"marking") == 1 {
         // The snapshot decides, and it isn't here yet.
         let _ = keep(one, c"held", json)
@@ -454,8 +459,8 @@ fn learn_mark(me: Obj, about: Obj, said: Obj) needs { Rt } {
     }
     if !same(my(one, c"about"), about) || my_n(one, c"marking") == 0 { return }
     keep_n(one, c"marking", 0)
-    // Long after the first page it can be of another version than those songs.
-    let mark = if my(one, c"cameAt").ok() && Rt.media_time() - number(my(one, c"cameAt")) > PATIENCE { nil() } else { said }
+    // It was asked for with the first page. One that was held up can be of a later version than those songs.
+    let mark = if is_long_ago(my(one, c"markAsked")) { nil() } else { said }
     let _ = keep(one, c"nextMark", mark)
     let held = my(one, c"held")
     if held.ok() {
@@ -491,6 +496,10 @@ fn proof_came(me: Obj, one: Obj, mark: Obj) needs { Rt } {
     if misses > 3 { return }
     keep_n(one, c"tries", misses - 1)
     put_off(one)
+    // Not before Spotify allows it, when it asked for a pause instead of an answer.
+    let server = server_at(me, mo(cls(c"NSURL"), c"URLWithString:", site(c"spotifyApi", c"https://api.spotify.com/v1")))
+    let free = Rt.now() + number(my(server, c"restsUntil")) - Rt.media_time()
+    if free > number(my(one, c"askAt")) { let _ = keep(one, c"askAt", amount(free)) }
 }
 fn first_page(me: Obj, one: Obj, json: Obj) needs { Rt } {
     let page = list_rows(one, json, 0)

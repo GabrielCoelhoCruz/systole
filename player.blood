@@ -170,7 +170,7 @@ pub fn on_done(this: Obj, cmd: Sel, session: Obj, task: Obj, problem: Obj) needs
     let signing = same(what, k(c"token new"))
     if signing || same(what, k(c"token")) {
         let quiet = !signing && (lost || code == 429) && miss_waiting(this)
-        if !signing && code == 429 { let _ = keep(this, c"missedAt", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.now() + std.num.max(pause_asked(answer) - PAUSE, 0.0))) }
+        if code == 429 { let _ = keep(this, c"missedAt", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.now() + std.num.max(pause_asked(answer) - PAUSE, 0.0))) }
         if !signing { keep_n(this, c"quietly", 0) }
         if !quiet { token_arrived(this, json, signing) }
         return

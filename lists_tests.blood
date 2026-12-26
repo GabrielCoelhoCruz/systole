@@ -1126,7 +1126,7 @@ test "a playlist that another device changed while it was read moves nothing unt
                 if fails { say_page(me, old, 0) }
                 if !in_time {
                     // It was held up for longer than a server is waited for.
-                    let _ = keep(grown(me), c"cameAt", num(0))
+                    let _ = keep(grown(me), c"markAsked", num(0))
                     say_mark(me, k(c"two"))
                 }
                 if fails { try_now(me) }
@@ -1209,5 +1209,47 @@ test "a move that had to wait for a new token is dropped, as the playlist can be
                 assert my_n(me, c"changesOut") == (if late { 1i64 } else { 2i64 })
             }
         }
+    }
+}
+
+test "a snapshot that was held up isn't trusted when the first page took even longer" {
+    provide { Rt } {
+        let now = swapped(75, 3, 60)
+        let me = own_opened()
+        let _ = keep(grown(me), c"markAsked", amount(Rt.now() - 5.6))
+        say_mark(me, k(c"two"))
+        // It left Spotify before the change.
+        say_page(me, up_to(75))
+        say_page(me, now)
+        say_mark(me, k(c"two"))
+        assert drag_up(me, 3) == -1
+        try_now(me)
+        assert serve(me, now, c"two") == 2 && drag_up(me, 3) == 3
+    }
+}
+
+test "a playlist isn't read again before the pause that Spotify asked for is over" {
+    provide { Rt, ShelfRt } {
+        let me = own_opened()
+        let sent = fake_net(me)
+        for name in [c"token", c"refresh"] { let _ = keep(me, name, k(c"t")) }
+        let _ = keep(me, c"tokenEnds", amount(Rt.now() + 2000.0))
+        say_mark(me, k(c"one"))
+        say_page(me, up_to(75))
+        net_gives(me, last_asked(sent, c"list "), 200, answer(up_to(75), 50))
+        let proof = last_asked(sent, c"about ")
+        let one = Rt.send_plist(m(cls(c"NSHTTPURLResponse"), c"alloc"), Rt.sel(c"initWithURL:statusCode:HTTPVersion:headerFields:"), m(m(proof, c"originalRequest"), c"URL"), 429, 0, json_of(c"Retry-After", k(c"300")))
+        let _ = keep(proof, c"sentResponse", m(one, c"autorelease"))
+        on_done(me, Rt.sel(c"done:"), nil(), proof, nil())
+        let wait = number(my(grown(me), c"askAt")) - Rt.now()
+        assert wait > 290.0 && wait < 301.0
+        assert drag_up(me, 3) == -1
+    }
+}
+
+test "time goes on while the Mac sleeps, and a clock that was set back says nothing" {
+    provide { Rt } {
+        assert !is_long_ago(amount(Rt.now() - 1.0))
+        assert is_long_ago(amount(Rt.now() - 5.0)) && is_long_ago(amount(Rt.now() + 60.0)) && is_long_ago(nil())
     }
 }
