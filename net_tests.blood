@@ -1,0 +1,494 @@
+/// Asking again when a server goes silent: what is asked twice, what never is, and which answer counts. Nothing here has an answer
+/// from a network: every address is on this Mac, where nobody listens.
+namespace systole
+
+fn net_app() -> Obj needs { Rt } {
+    let me = list_app()
+    let _ = keep(me, c"net", new_session(me))
+    let _ = keep(me, c"token", k(c"t"))
+    let _ = keep(me, c"tokenEnds", amount(Rt.now() + 3000.0))
+    me
+}
+fn request_for(how: std.ffi.CStr, address: std.ffi.CStr) -> Obj needs { Rt } {
+    let r = mo(cls(c"NSMutableURLRequest"), c"requestWithURL:", mo(cls(c"NSURL"), c"URLWithString:", k(address)))
+    let _ = mo(r, c"setHTTPMethod:", k(how))
+    r
+}
+fn get_it(me: Obj, what: std.ffi.CStr, now: f64) -> Obj needs { Rt } { ask_net(me, request_for(c"GET", c"http://127.0.0.1:1/v1/me/tracks"), k(what), now) }
+fn sign_again(me: Obj, now: f64) -> Obj needs { Rt } { ask_net(me, request_for(c"POST", c"http://127.0.0.1:1/api/token"), k(c"token"), now) }
+fn send_like(me: Obj, now: f64) -> Obj needs { Rt } { turn_like(me, c"PUT", now) }
+/// Likes the song, or with DELETE takes that back.
+fn turn_like(me: Obj, how: std.ffi.CStr, now: f64) -> Obj needs { Rt } {
+    for name in [c"changesMade", c"changesOut"] { keep_n(me, name, my_n(me, name) + 1) }
+    ask_net(me, request_for(how, c"http://127.0.0.1:1/v1/me/library?uris=spotify%3Atrack%3A1"), k(c"did like spotify:track:1"), now)
+}
+/// Lets the app's timer run from one moment to another.
+fn pass(me: Obj, from: f64, to: f64) needs { Rt } {
+    let now = from
+    while now <= to {
+        tick_net(me, now)
+        now += 0.5
+    }
+}
+fn sent(q: Obj) -> i64 needs { Rt } { my_n(q, c"copies") }
+fn copy_at(q: Obj, i: i64) -> Obj needs { Rt } { item(my(q, c"tasks"), i) }
+/// The question that finds out whether the server of `q` is back, if there is one.
+fn check_of(q: Obj) -> Obj needs { Rt } { my(my(q, c"server"), c"check") }
+
+test "a request that hears nothing is asked again in a new session, and the first answer is the only one that counts" {
+    provide { Rt } {
+        let me = net_app()
+        let q = get_it(me, c"me", 0.0)
+        pass(me, 0.0, 3.5)
+        assert sent(q) == 1
+        pass(me, 4.0, 4.0)
+        assert sent(q) == 2
+        assert my(my(q, c"server"), c"net").ok()
+        assert my(my(q, c"server"), c"net").raw != my(me, c"net").raw
+        let (first, second) = (copy_at(q, 0), copy_at(q, 1))
+        assert it_counts(me, second, 200, 4.2)
+        // The late one, answered or cancelled.
+        assert !it_counts(me, first, 200, 4.3)
+        assert count(my(q, c"tasks")) == 0
+        assert count(my(me, c"flying")) == 0
+        assert gi(first, c"state") >= 2
+    }
+}
+
+test "a copy that fails says nothing while another is under way, but the last one does" {
+    provide { Rt } {
+        let me = net_app()
+        let q = get_it(me, c"me", 0.0)
+        pass(me, 0.0, 4.0)
+        assert !it_counts(me, copy_at(q, 1), 0, 4.5)
+        assert it_counts(me, copy_at(q, 0), 0, 36.0)
+        // After a minute the first failure ends it, as it did without copies.
+        let long = get_it(me, c"me", 100.0)
+        pass(me, 100.0, 161.0)
+        assert it_counts(me, copy_at(long, 0), 0, 161.0)
+        assert !it_counts(me, copy_at(long, 1), 200, 161.1)
+    }
+}
+
+test "a request that fails at once is not asked again here, so the pauses after a failure stay as they are" {
+    provide { Rt } {
+        let me = net_app()
+        let q = get_it(me, c"me", 0.0)
+        assert it_counts(me, copy_at(q, 0), 0, 0.1)
+        pass(me, 0.5, 30.0)
+        assert sent(q) == 1
+    }
+}
+
+test "one request at a time looks whether the server is back, and then all that waits is asked again at once" {
+    provide { Rt } {
+        let me = net_app()
+        let all = [get_it(me, c"me", 0.0), get_it(me, c"devices", 0.1), get_it(me, c"home a", 0.2), get_it(me, c"home b", 0.3)]
+        pass(me, 0.5, 20.0)
+        let total: i64 = 0
+        for q in all { total += sent(q) }
+        // At 4, 6, 9, 13 and 18 seconds.
+        assert total == 4 + 5
+        let last = all[0]
+        for q in all { if number(my(q, c"sent")) > number(my(last, c"sent")) { last = q } }
+        let before: i64 = total - sent(last)
+        assert it_counts(me, item(my(last, c"tasks"), count(my(last, c"tasks")) - 1), 200, 20.1)
+        total = -sent(last)
+        for q in all { total += sent(q) }
+        assert total == before + 3
+    }
+}
+
+test "a slow server that works is asked twice once, and then it gets the time it needs" {
+    provide { Rt } {
+        let me = net_app()
+        let now = 0.0
+        let extra: i64 = 0
+        for _ in 0..8i64 {
+            let q = get_it(me, c"me", now)
+            pass(me, now, now + 5.5)
+            extra += sent(q) - 1
+            assert it_counts(me, copy_at(q, 0), 200, now + 6.0)
+            now += 6.0
+        }
+        assert extra <= 1
+    }
+}
+
+test "a server that got quick again is waited for less after some answers" {
+    provide { Rt } {
+        assert next_patience(0.0, 0.2) == 4.0
+        assert next_patience(4.0, 6.0) == 12.0
+        assert next_patience(4.0, 50.0) == 20.0
+        let wait = 12.0
+        for _ in 0..5i64 { wait = next_patience(wait, 0.2) }
+        assert wait == 4.0
+    }
+}
+
+test "a slow page among quick ones is asked again ever more rarely" {
+    provide { Rt } {
+        let me = net_app()
+        let slow = get_it(me, c"me", 0.0)
+        for i in 1..60i64 {
+            let now = i.to_f64() * 0.5
+            let quick = get_it(me, c"devices", now)
+            assert it_counts(me, copy_at(quick, 0), 200, now + 0.1)
+            tick_net(me, now + 0.2)
+        }
+        assert sent(slow) >= 2
+        assert sent(slow) <= 4
+    }
+}
+
+test "an answer that stops halfway is asked again, and one that keeps coming is not" {
+    provide { Rt } {
+        let me = net_app()
+        let q = get_it(me, c"me", 0.0)
+        for i in 1..20i64 {
+            heard_some(copy_at(q, 0), i.to_f64())
+            tick_net(me, i.to_f64() + 0.1)
+        }
+        assert sent(q) == 1
+        pass(me, 19.5, 24.0)
+        assert sent(q) == 2
+    }
+}
+
+test "what changes something is never sent twice, except one like at a time" {
+    provide { Rt } {
+        for what in [c"did add p spotify:track:1", c"did order p", c"did take p", c"did made x", c"did keep spotify:album:1", c"did device", c"did edit p", c"did cover p", c"token new"] {
+            for how in [c"POST", c"PUT", c"DELETE"] {
+                let me = net_app()
+                keep_n(me, c"changesOut", 1)
+                let q = ask_net(me, request_for(how, c"http://127.0.0.1:1/v1/x/library"), k(what), 0.0)
+                pass(me, 0.0, 10.0)
+                // Also not when the server is known to answer.
+                let other = get_it(me, c"me", 10.0)
+                assert it_counts(me, copy_at(other, 0), 200, 10.1)
+                pass(me, 10.5, 40.0)
+                assert sent(q) == 1
+            }
+        }
+    }
+}
+
+test "a like waits for a harmless question to be answered, and goes out again once" {
+    provide { Rt } {
+        let me = net_app()
+        let q = send_like(me, 0.0)
+        pass(me, 0.0, 9.0)
+        assert sent(q) == 1
+        let check = check_of(q)
+        assert same(m(my(check, c"request"), c"HTTPMethod"), k(c"GET"))
+        assert same(m(m(my(check, c"request"), c"URL"), c"path"), k(c"/v1/me"))
+        assert it_counts(me, item(my(check, c"tasks"), count(my(check, c"tasks")) - 1), 200, 9.1)
+        // The first one may get through at the same moment.
+        assert sent(q) == 1
+        pass(me, 9.5, 12.0)
+        assert sent(q) == 2
+        assert it_counts(me, copy_at(q, 1), 200, 12.1)
+        assert !it_counts(me, copy_at(q, 0), 200, 12.2)
+    }
+}
+
+test "a like isn't sent again while another change is under way, which could be about the same song" {
+    provide { Rt } {
+        let me = net_app()
+        let q = send_like(me, 0.0)
+        let other = send_like(me, 1.0)
+        pass(me, 0.0, 5.0)
+        let answered = get_it(me, c"me", 6.0)
+        assert it_counts(me, copy_at(answered, 0), 200, 6.1)
+        pass(me, 6.5, 40.0)
+        assert sent(q) == 1
+        assert sent(other) == 1
+    }
+}
+
+test "a sign-in is sent once, however long it stays silent, and nothing looks after its server" {
+    provide { Rt } {
+        let me = net_app()
+        let q = sign_again(me, 0.0)
+        pass(me, 0.0, 40.0)
+        assert sent(q) == 1
+        assert !check_of(q).ok()
+        // Its end is what it was without copies, a no too.
+        assert it_counts(me, copy_at(q, 0), 400, 40.1)
+        let lost = sign_again(me, 50.0)
+        pass(me, 50.0, 86.0)
+        assert it_counts(me, copy_at(lost, 0), 0, 86.1)
+    }
+}
+
+test "a like whose check ended without an answer has another one" {
+    provide { Rt } {
+        let me = net_app()
+        let q = send_like(me, 0.0)
+        pass(me, 0.0, 4.0)
+        assert it_counts(me, copy_at(check_of(q), 0), 0, 4.2)
+        pass(me, 4.5, 9.0)
+        let check = check_of(q)
+        assert my_n(check, c"over") == 0
+        assert it_counts(me, copy_at(check, 0), 200, 9.1)
+        pass(me, 9.5, 11.0)
+        assert sent(q) == 2
+    }
+}
+
+test "a server that asks for a pause isn't asked for anything else until it is over" {
+    provide { Rt } {
+        let me = net_app()
+        let all = [get_it(me, c"me", 0.0), get_it(me, c"devices", 0.1), get_it(me, c"home a", 0.2)]
+        pass(me, 0.0, 4.0)
+        // Without a number of seconds it is three.
+        assert it_counts(me, copy_at(all[0], 1), 429, 4.2)
+        pass(me, 4.5, 7.0)
+        for i in 1..3u64 { assert sent(all[i]) == 1 }
+        // After it one of them tries first.
+        pass(me, 7.5, 7.5)
+        assert sent(all[1]) + sent(all[2]) == 3
+    }
+}
+
+test "a pause that Spotify asks for reaches the app, also from a copy" {
+    provide { Rt } {
+        let me = net_app()
+        let q = get_it(me, c"me", 0.0)
+        pass(me, 0.0, 4.0)
+        assert it_counts(me, copy_at(q, 1), 429, 4.5)
+        assert !it_counts(me, copy_at(q, 0), 200, 4.6)
+    }
+}
+
+test "nothing goes out for somebody who signed out, or with a token that is over" {
+    provide { Rt } {
+        let me = net_app()
+        let sign = sign_again(me, 0.0)
+        let r = request_for(c"GET", c"http://127.0.0.1:1/v1/me/tracks")
+        let _ = moo(r, c"setValue:forHTTPHeaderField:", k(c"Bearer t"), k(c"Authorization"))
+        let asked = ask_net(me, r, k(c"me"), 0.0)
+        let _ = keep(me, c"refresh", k(c"somebody else"))
+        let _ = keep(me, c"token", k(c"another"))
+        pass(me, 0.0, 30.0)
+        assert sent(sign) == 1
+        assert sent(asked) == 1
+        let _ = keep(me, c"token", k(c"t"))
+        let _ = keep(me, c"tokenEnds", amount(Rt.now() - 1.0))
+        pass(me, 30.5, 40.0)
+        assert sent(asked) == 1
+    }
+}
+
+test "a page that was left is not asked for again" {
+    provide { Rt } {
+        let me = net_app()
+        let _ = keep(me, c"wantPage", k(c"page 2"))
+        let _ = keep(me, c"wantLarge", k(c"large 4"))
+        let old = [get_it(me, c"strip page 1", 0.0), get_it(me, c"more 1", 0.0), get_it(me, c"spot large 3", 0.0), get_it(me, c"large 3", 0.0), get_it(me, c"rail 1", 0.0), get_it(me, c"list 9", 0.0)]
+        let now = [get_it(me, c"strip page 2", 0.0), get_it(me, c"spot large 4", 0.0)]
+        pass(me, 0.0, 30.0)
+        for q in old { assert sent(q) == 1 }
+        for q in now { assert sent(q) > 1 }
+    }
+}
+
+test "a silent server leaves the others alone" {
+    provide { Rt } {
+        let me = net_app()
+        let silent = get_it(me, c"me", 0.0)
+        let other = ask_net(me, request_for(c"GET", c"http://localhost:1/x"), k(c"art x"), 0.0)
+        assert it_counts(me, copy_at(other, 0), 200, 0.1)
+        pass(me, 0.5, 20.0)
+        assert sent(silent) > 2
+        assert !my(my(other, c"server"), c"net").ok()
+    }
+}
+
+test "an app that stood still doesn't take its own silence for the server's" {
+    provide { Rt } {
+        let me = net_app()
+        let q = get_it(me, c"me", 0.0)
+        let other = get_it(me, c"devices", 0.1)
+        tick_net(me, 0.5)
+        // Seven seconds later the answers wait in line behind the timer.
+        tick_net(me, 7.5)
+        assert sent(q) == 1
+        let _ = keep(me, c"netTick", amount(0.5))
+        assert it_counts(me, copy_at(other, 0), 200, 7.6)
+        assert sent(q) == 1
+    }
+}
+
+test "the player's download and lyrics are asked for once" {
+    provide { Rt } {
+        let me = net_app()
+        let both = [get_it(me, c"soloist", 0.0), get_it(me, c"words spotify:track:1", 0.0)]
+        pass(me, 0.0, 40.0)
+        for q in both { assert sent(q) == 1 }
+    }
+}
+
+test "the window says that it is still trying, and stops when an answer came" {
+    provide { Rt } {
+        let me = net_app()
+        let label = keep(me, c"status", m(new(c"NSTextField"), c"autorelease"))
+        write(label, k(c"Loading…"))
+        let art = get_it(me, c"art x", 0.0)
+        pass(me, 0.0, 5.0)
+        assert same(m(label, c"stringValue"), k(c"Loading…"))
+        end_question(me, art)
+        let q = get_it(me, c"me", 6.0)
+        pass(me, 6.0, 11.0)
+        assert same(m(label, c"stringValue"), trying_words())
+        assert it_counts(me, copy_at(q, 0), 200, 11.1)
+        tick_net(me, 11.5)
+        assert same(m(label, c"stringValue"), k(c"Loading…"))
+        // What the page said by then stays.
+        let next = get_it(me, c"me", 12.0)
+        pass(me, 12.0, 26.0)
+        assert same(m(label, c"stringValue"), trying_words())
+        status(me, k(c"Nothing here yet."))
+        assert it_counts(me, copy_at(next, 0), 200, 26.1)
+        tick_net(me, 26.5)
+        assert same(m(label, c"stringValue"), k(c"Nothing here yet."))
+    }
+}
+
+/// A change that got its answer, as `did` leaves the app.
+fn change_done(me: Obj, q: Obj, now: f64) needs { Rt } {
+    let tasks = my(q, c"tasks")
+    assert it_counts(me, item(tasks, count(tasks) - 1), 200, now)
+    keep_n(me, c"changesOut", my_n(me, c"changesOut") - 1)
+}
+
+test "a like that was taken back is never sent again, also after the later change is done" {
+    provide { Rt } {
+        let me = net_app()
+        let liked = send_like(me, 0.0)
+        pass(me, 0.0, 4.0)
+        let unliked = turn_like(me, c"DELETE", 4.2)
+        change_done(me, unliked, 4.5)
+        assert my_n(me, c"changesOut") == 1
+        pass(me, 5.0, 40.0)
+        assert sent(liked) == 1
+    }
+}
+
+test "of two changes that waited for the same sign-in none is sent again" {
+    provide { Rt } {
+        let me = net_app()
+        // Both were made before either went out.
+        for name in [c"changesMade", c"changesOut"] { keep_n(me, name, 2) }
+        let address = c"http://127.0.0.1:1/v1/me/library?uris=spotify%3Atrack%3A1"
+        let liked = ask_net(me, request_for(c"PUT", address), k(c"did like spotify:track:1"), 0.0)
+        let unliked = ask_net(me, request_for(c"DELETE", address), k(c"did like spotify:track:1"), 0.0)
+        change_done(me, unliked, 0.2)
+        pass(me, 0.5, 5.5)
+        // The server is there, so whatever may be sent again goes out.
+        assert it_counts(me, copy_at(get_it(me, c"me", 6.0), 0), 200, 6.1)
+        pass(me, 6.5, 40.0)
+        assert sent(liked) == 1
+    }
+}
+
+test "a like goes out again a second after the server is back, also while pages keep coming" {
+    provide { Rt } {
+        let me = net_app()
+        let q = send_like(me, 0.0)
+        pass(me, 0.0, 9.0)
+        for i in 0..3i64 {
+            let now = 9.1 + i.to_f64() * 0.5
+            assert sent(q) == 1
+            let page = get_it(me, c"me", now - 0.05)
+            assert it_counts(me, copy_at(page, 0), 200, now)
+            tick_net(me, now + 0.1)
+        }
+        // 1.1 seconds after the first answer, with the last one just in.
+        assert sent(q) == 2
+        // Once is enough while the pages go on.
+        for i in 3..9i64 {
+            let now = 9.1 + i.to_f64() * 0.5
+            let page = get_it(me, c"me", now - 0.05)
+            assert it_counts(me, copy_at(page, 0), 200, now)
+            tick_net(me, now + 0.1)
+        }
+        assert sent(q) == 2
+    }
+}
+
+test "a shorter pause that comes later doesn't end a longer one" {
+    provide { Rt } {
+        let me = net_app()
+        let (long, short) = (get_it(me, c"me", 0.0), get_it(me, c"devices", 0.0))
+        let other = get_it(me, c"home a", 0.0)
+        assert it_counts(me, copy_at(long, 0), 429, 0.1)
+        let server = my(long, c"server")
+        // It asked for sixty seconds, and the second answer for the three that go without a number.
+        let _ = keep(server, c"restsUntil", amount(60.1))
+        assert it_counts(me, copy_at(short, 0), 429, 0.2)
+        assert number(my(server, c"restsUntil")) == 60.1
+        pass(me, 0.5, 30.0)
+        assert sent(other) == 1
+        // One that is longer counts.
+        let last = get_it(me, c"home b", 59.0)
+        assert it_counts(me, copy_at(last, 0), 429, 59.1)
+        assert number(my(server, c"restsUntil")) > 62.0
+    }
+}
+
+/// The server asks for a pause of so many seconds.
+fn asks_for_pause(me: Obj, task: Obj, seconds: std.ffi.CStr) needs { Rt } {
+    let one = Rt.send_plist(m(cls(c"NSHTTPURLResponse"), c"alloc"), Rt.sel(c"initWithURL:statusCode:HTTPVersion:headerFields:"), m(m(task, c"originalRequest"), c"URL"), 429, 0, json_of(c"Retry-After", k(seconds)))
+    let _ = moo(task, c"setValue:forKey:", m(one, c"autorelease"), k(c"response"))
+    on_done(me, Rt.sel(c"done:"), nil(), task, nil())
+}
+
+test "a page that was asked to wait shortly also waits for the longer pause of its server" {
+    provide { Rt } {
+        let me = net_app()
+        let _ = keep(me, c"refresh", k(c"r"))
+        let now = Rt.media_time()
+        let like = send_like(me, now - 4.0)
+        pass(me, now - 4.0, now)
+        let page = get_it(me, c"me", now)
+        asks_for_pause(me, copy_at(check_of(like), 0), c"60")
+        asks_for_pause(me, copy_at(page, 0), c"3")
+        // Its own three seconds are over.
+        let all = my(me, c"again")
+        assert count(all) == 1
+        put(item(all, 0), c"at", amount(Rt.now() - 1.0))
+        tick_again(me)
+        assert count(all) == 1
+        assert count(my(me, c"flying")) == 1
+        // And now the server's sixty.
+        let _ = keep(my(like, c"server"), c"restsUntil", amount(Rt.media_time() - 1.0))
+        tick_again(me)
+        assert count(all) == 0
+    }
+}
+
+test "a pause of one server holds back only its own pages, and one page goes out at a time" {
+    provide { Rt } {
+        let me = net_app()
+        let _ = keep(me, c"refresh", k(c"r"))
+        let now = Rt.media_time()
+        let page = get_it(me, c"me", now)
+        let others = [
+            ask_net(me, request_for(c"GET", c"http://localhost:1/v1/tracks/a"), k(c"large 1"), now),
+            ask_net(me, request_for(c"GET", c"http://localhost:1/v1/tracks/b"), k(c"large 2"), now),
+        ]
+        asks_for_pause(me, copy_at(page, 0), c"3")
+        for q in others { asks_for_pause(me, copy_at(q, 0), c"3") }
+        let _ = keep(my(page, c"server"), c"restsUntil", amount(now + 60.0))
+        let _ = keep(my(others[0], c"server"), c"restsUntil", amount(now - 1.0))
+        let all = my(me, c"again")
+        for i in 0..3i64 { put(item(all, i), c"at", amount(Rt.now() - 1.0)) }
+        for left in [2i64, 1, 1] {
+            tick_again(me)
+            assert count(all) == left
+        }
+        assert same(at(item(all, 0), c"what"), k(c"me"))
+        assert count(my(me, c"flying")) == 2
+    }
+}
