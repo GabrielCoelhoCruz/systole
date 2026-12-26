@@ -223,14 +223,15 @@ pub fn on_ready(this: Obj, cmd: Sel, note: Obj) needs { Rt } {
     let _ = Rt.send_osoo(m(cls(c"NSNotificationCenter"), c"defaultCenter"), Rt.sel(c"addObserver:selector:name:object:"), this, Rt.sel(c"ended:"), k(c"AVPlayerItemDidPlayToEndTimeNotification"), nil())
     let _ = Rt.send_osoo(m(cls(c"NSNotificationCenter"), c"defaultCenter"), Rt.sel(c"addObserver:selector:name:object:"), this, Rt.sel(c"scrolled:"), k(c"NSViewBoundsDidChangeNotification"), m(my(this, c"homePage"), c"contentView"))
     let _ = Rt.send_timer(cls(c"NSTimer"), Rt.sel(c"scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:"), 0.5, this, Rt.sel(c"tick:"), nil(), true)
-    let keys = m(cls(c"MPRemoteCommandCenter"), c"sharedCommandCenter")
-    for name in [c"togglePlayPauseCommand", c"playCommand", c"pauseCommand", c"nextTrackCommand", c"previousTrackCommand"] {
-        let _ = Rt.send_os(m(keys, name), Rt.sel(c"addTarget:action:"), this, Rt.sel(c"key:"))
-    }
     if is_demo() {
         start_demo(this)
         show_track(this)
         return
+    }
+    // The demo leaves these keys to the app that plays music.
+    let keys = m(cls(c"MPRemoteCommandCenter"), c"sharedCommandCenter")
+    for name in [c"togglePlayPauseCommand", c"playCommand", c"pauseCommand", c"nextTrackCommand", c"previousTrackCommand"] {
+        let _ = Rt.send_os(m(keys, name), Rt.sel(c"addTarget:action:"), this, Rt.sel(c"key:"))
     }
     start_scan(this)
     start_spotify(this)
