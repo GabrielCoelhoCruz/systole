@@ -118,6 +118,22 @@ test "the filter sees songs that came, went or changed places since the last let
     }
 }
 
+test "a digit in the words lets go of folded text from before a scan, and keeps text that still fits" {
+    provide { Rt } {
+        let me = m(new(c"NSObject"), c"autorelease")
+        let old = list()
+        for title in [c"Blue", c"B2 Bomber"] { let _ = mo(old, c"addObject:", tuned(k(title), nil())) }
+        assert count(with_words(me, old, k(c"b"))) == 2
+        let kept = my(me, c"folded")
+        assert count(with_words(me, old, k(c"b2"))) == 1
+        assert my(me, c"folded").raw == kept.raw
+        let new_songs = list()
+        let _ = mo(new_songs, c"addObject:", tuned(k(c"B2 Blues"), nil()))
+        assert count(with_words(me, new_songs, k(c"b2"))) == 1
+        assert !my(me, c"folded").ok() && !my(me, c"foldedOf").ok()
+    }
+}
+
 test "the folded text goes when the filter is cleared and at a sign-out" {
     provide { Rt } {
         let me = page_app()

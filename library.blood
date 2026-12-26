@@ -509,7 +509,11 @@ fn with_words(me: Obj, all: Obj, words: Obj) -> Obj needs { Rt } {
     let rule = moo(cls(c"NSPredicate"), c"predicateWithFormat:argumentArray:", k(c"title CONTAINS[cd] %@ OR artist CONTAINS[cd] %@"), twice)
     let odd = odd_letters()
     // With a digit in the words `CONTAINS[cd]` is less strict: "80's" finds "80’s" too. Folded text can't tell, so the rule itself answers.
-    if has_any(words, odd) || has_any(words, m(cls(c"NSCharacterSet"), c"decimalDigitCharacterSet")) { return copy_list(mo(all, c"filteredArrayUsingPredicate:", rule)) }
+    if has_any(words, odd) || has_any(words, m(cls(c"NSCharacterSet"), c"decimalDigitCharacterSet")) {
+        // Text of other songs than these is of no use to the next letter.
+        if !same(my(me, c"foldedOf"), all) { forget_folded(me) }
+        return copy_list(mo(all, c"filteredArrayUsingPredicate:", rule))
+    }
     // The copy has the same songs, not copies of them, so a title or artist changed inside a song would go unnoticed. Put another song in its place.
     if !same(my(me, c"foldedOf"), all) {
         let _ = keep(me, c"folded", folded_songs(all, odd))

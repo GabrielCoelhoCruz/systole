@@ -67,6 +67,11 @@ fn send_copy(me: Obj, q: Obj, now: f64) needs { Rt } {
     for name in [c"began", c"heard"] { let _ = keep(task, name, amount(now)) }
     let _ = keep(q, c"sent", amount(now))
     keep_n(q, c"copies", my_n(q, c"copies") + 1)
+    // The list can have changed since the first one was sent.
+    if my_n(q, c"copies") > 1 {
+        let one = waiting_list(me, my(q, c"what"))
+        if one.ok() { keep_n(one, c"latePage", 1) }
+    }
     let _ = mo(my(q, c"tasks"), c"addObject:", task)
     let _ = m(task, c"resume")
 }
@@ -77,12 +82,15 @@ fn heard_some(task: Obj, now: f64) needs { Rt } {
     let _ = keep(my(task, c"question"), c"heard", amount(now))
 }
 fn longest_gap(task: Obj, now: f64) -> f64 needs { Rt } { std.num.max(number(my(task, c"gap")), now - number(my(task, c"heard"))) }
-/// Nothing that still comes for this question counts.
-fn end_question(me: Obj, q: Obj) needs { Rt } {
+/// Nothing that still comes for this question counts, though what was sent goes on.
+fn ignore_question(me: Obj, q: Obj) needs { Rt } {
     keep_n(q, c"over", 1)
     let _ = mo(my(me, c"flying"), c"removeObjectIdenticalTo:", q)
     // The next look at this server needs a new one.
     if my(my(q, c"server"), c"check").raw == q.raw { let _ = keep(my(q, c"server"), c"check", nil()) }
+}
+fn end_question(me: Obj, q: Obj) needs { Rt } {
+    ignore_question(me, q)
     let left = copy_list(my(q, c"tasks"))
     for i in 0..count(left) { let _ = m(item(left, i), c"cancel") }
 }
@@ -109,10 +117,7 @@ fn is_wanted(me: Obj, what: Obj) -> bool needs { Rt } {
     if same(what, k(c"soloist")) || same(what, k(c"check")) || has_start(what, c"words ") || has_start(what, c"taste ") { return false }
     // Not after a pause, a seek or another song, each of which has a turn of its own.
     if has_start(what, c"sound ") { return same(what, my(me, c"wantSound")) && my_n(me, c"clockTurn") == my_n(me, c"stuckTurn") }
-    if has_start(what, c"list ") { return waiting_list(me, what).ok() }
-    if has_start(what, c"rail ") { return same(what, my(me, c"wantRail")) }
-    if is_for_page(what) { return page_waits(me, what) }
-    !has_start(what, c"more ") || same(what, my(me, c"wantMore"))
+    is_needed(me, what)
 }
 
 // ---- Asking again.

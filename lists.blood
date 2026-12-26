@@ -215,7 +215,7 @@ fn ask_about(me: Obj, one: Obj) needs { Rt } {
 /// Asks for the first page, which tells whether the kept songs still hold.
 fn check_list(me: Obj, one: Obj) needs { Rt } {
     for name in [c"coming", c"held", c"nextMark"] { let _ = keep(one, name, nil()) }
-    keep_n(one, c"from", 0)
+    for name in [c"from", c"resumed"] { keep_n(one, name, 0) }
     keep_n(one, c"marking", 1)
     // Until a change of our own is through, an answer could still be from before it.
     if my_n(me, c"changesOut") > 0 && (count(my(one, c"rows")) > 0 || my_n(one, c"section") == 7 && under_way(me, my(one, c"openList"), nil())) {
@@ -225,9 +225,21 @@ fn check_list(me: Obj, one: Obj) needs { Rt } {
     ask_about(me, one)
     ask_page(me, one, 0)
 }
-fn ask_page(me: Obj, one: Obj, from: i64) needs { Rt } {
+/// How far a list is read.
+fn most_read(one: Obj) -> i64 needs { Rt } { if my_n(one, c"section") == 9 { SEARCHED } else { LONGEST } }
+/// Whether a page that comes late is held against the ones before it. A playlist can have a song twice, so its songs don't tell.
+fn is_checked(one: Obj) -> bool needs { Rt } { my_n(one, c"section") != 7 }
+/// `resumed` is for a page that comes late, as the list can have changed since the one before it.
+fn ask_page(me: Obj, one: Obj, start: i64, resumed: bool = false) needs { Rt } {
     let _ = keep(one, c"askAt", nil())
+    keep_n(one, c"latePage", 0)
     if !my(me, c"refresh").ok() { return }
+    // Then it starts with the last one read, to see whether that is still there.
+    let overlaps = resumed && start > 1 && my(one, c"lastRead").ok()
+    let from = if overlaps { start - 1 } else { start }
+    keep_n(one, c"overlaps", if overlaps { 1 } else { 0 })
+    // This holds for the pages after it too: a song that moved can turn up on any of them.
+    if resumed { keep_n(one, c"resumed", 1) }
     keep_n(one, c"from", from)
     let n = my_n(me, c"asked") + 1
     keep_n(me, c"asked", n)
@@ -258,7 +270,7 @@ fn tick_lists(me: Obj) needs { Rt } {
         let one = item(all, i)
         let open = is_open(me, one)
         if due(one) && (open || for_hearts(me, one)) {
-            if my_n(one, c"from") == 0 { check_list(me, one) } else { ask_page(me, one, my_n(one, c"reached")) }
+            if my_n(one, c"from") == 0 { check_list(me, one) } else { ask_page(me, one, my_n(one, c"reached"), is_checked(one)) }
             // Nobody waits for the hearts, so a sign-in that fails for them says nothing.
             if !open { keep_n(me, c"quietly", my_n(me, c"tokenAsked")) }
         }
@@ -321,14 +333,34 @@ fn rest_after(one: Obj, page: Obj, total: i64) -> i64 needs { Rt } {
     for i in 0..n { if !same(at(item(page, i), c"id"), at(item(rows, i), c"id")) { return -1 } }
     n
 }
-/// The songs to show. While a changed list loads, the old ones fill in for what hasn't come yet.
+/// The songs to show. While a changed list loads, the old ones fill in for what hasn't come yet. One that moved up is shown
+/// in its new place only, except in a playlist, which can have a song twice.
 fn shown(one: Obj) -> Obj needs { Rt } {
     let coming = my(one, c"coming")
     let rows = my(one, c"rows")
     if !coming.ok() { return rows }
     let out = copy_list(coming)
     let old = place(rows, at(m(coming, c"lastObject"), c"id"))
-    for i in (if old >= 0 { old + 1 } else { count(coming) })..count(rows) { let _ = mo(out, c"addObject:", item(rows, i)) }
+    let start = if old >= 0 { old + 1 } else { count(coming) }
+    let there = if is_checked(one) { ids_of(coming) } else { nil() }
+    for i in start..count(rows) { if !has(there, item(rows, i)) { let _ = mo(out, c"addObject:", item(rows, i)) } }
+    out
+}
+/// What tells one thing on a page from another, also one that can't be shown here.
+fn raw_id(row: Obj) -> Obj needs { Rt } {
+    let one = row
+    for name in [c"track", c"item", c"show", c"episode"] { if !at(one, c"uri").ok() && !at(one, c"id").ok() && is_a(at(one, name), c"NSDictionary") { one = at(one, name) } }
+    if at(one, c"uri").ok() { at(one, c"uri") } else { at(one, c"id") }
+}
+/// The list changed while it was read, so what is known of it doesn't go with the rest. One that was left waits for its next opening.
+fn start_over(me: Obj, one: Obj) needs { Rt } {
+    distrust(one)
+    if is_open(me, one) || for_hearts(me, one) { check_list(me, one) }
+}
+/// The songs whose ids aren't in the set.
+fn without(songs: Obj, ids: Obj) -> Obj needs { Rt } {
+    let out = list()
+    for i in 0..count(songs) { if !has(ids, item(songs, i)) { let _ = mo(out, c"addObject:", item(songs, i)) } }
     out
 }
 fn list_rows(one: Obj, json: Obj, from: i64) -> Obj needs { Rt } {
@@ -391,11 +423,45 @@ fn list_page(me: Obj, what: Obj, answer: Obj, code: i64) needs { Rt } {
     if !first {
         // From here on a snapshot could be of a later state than the first page.
         keep_n(one, c"marking", 0)
-        let coming = my(one, c"coming")
+        // One that was sent twice is asked for as after an outage, which finds out whether the list changed.
+        if my_n(one, c"latePage") == 1 && my_n(one, c"overlaps") == 0 && is_checked(one) {
+            ask_page(me, one, my_n(one, c"from"), true)
+            return
+        }
+        let resumed = my_n(one, c"resumed") == 1
+        let changed = number(at(json, c"total")).to_i64() != my_n(one, c"total")
+        if my_n(one, c"overlaps") == 1 {
+            let items = at(json, c"items")
+            if !same(raw_id(item(items, 0)), my(one, c"lastRead")) {
+                start_over(me, one)
+                return
+            }
+            // That one is known.
+            let rest = json_of(c"items", some_of(items, 1, count(items) - 1))
+            for name in [c"total", c"next"] { put(rest, name, at(json, name)) }
+            json = rest
+            keep_n(one, c"from", my_n(one, c"from") + 1)
+        }
+        // The pages after an overlap end elsewhere, but the list ends where it always does.
+        let room = most_read(one) - my_n(one, c"from")
+        if resumed && room > 0 && count(at(json, c"items")) > room {
+            let rest = json_of(c"items", some_of(at(json, c"items"), 0, room))
+            put(rest, c"total", at(json, c"total"))
+            put(rest, c"next", k(c"more"))
+            json = rest
+        }
+        let rows = if my(one, c"coming").ok() { my(one, c"coming") } else { my(one, c"rows") }
         let more = list_rows(one, json, my_n(one, c"from"))
-        let _ = mo(if coming.ok() { coming } else { my(one, c"rows") }, c"addObjectsFromArray:", more)
+        // Only a playlist can have a song twice.
+        let fresh = if is_checked(one) { without(more, ids_of(rows)) } else { more }
+        changed = changed || count(fresh) < count(more)
+        if changed && resumed {
+            start_over(me, one)
+            return
+        }
+        let _ = mo(rows, c"addObjectsFromArray:", fresh)
         // Changed elsewhere while it loaded: good enough to show, not to keep.
-        if number(at(json, c"total")).to_i64() != my_n(one, c"total") {
+        if changed {
             keep_n(one, c"drifted", 1)
             keep_n(one, c"unsure", 1)
         }
@@ -459,6 +525,7 @@ fn read_on(me: Obj, one: Obj, json: Obj) needs { Rt } {
     let read = count(at(json, c"items"))
     let from = my_n(one, c"from")
     if from > 0 { keep_n(one, c"reached", from + read) }
+    if my_n(one, c"reached") == from + read && read > 0 { let _ = keep(one, c"lastRead", raw_id(item(at(json, c"items"), read - 1))) }
     let coming = my(one, c"coming")
     let n = count(if coming.ok() { coming } else { my(one, c"rows") })
     // A page with nothing on it has none after it, whatever it says.
@@ -549,7 +616,7 @@ fn drop_question(one: Obj) needs { Rt } {
     let busy = my(one, c"what").ok() || my(one, c"held").ok() || my(one, c"askAt").ok()
     // What a changed list had loaded so far could mix songs from before and after.
     if my(one, c"coming").ok() || my_n(one, c"section") == 7 { keep_n(one, c"from", 0) }
-    for name in [c"what", c"held", c"coming"] { let _ = keep(one, name, nil()) }
+    for name in [c"what", c"held", c"coming", c"lastRead"] { let _ = keep(one, name, nil()) }
     if busy { ask_soon(one) }
 }
 /// `uris`, which commas keep apart, were liked or unliked.

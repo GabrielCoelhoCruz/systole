@@ -1,0 +1,410 @@
+/// What an outage leaves behind: retries that outlive a sign-out or their page, and lists that changed before the rest of them came.
+namespace systole
+
+/// An app with a token, whose session leads to a port of this Mac where nobody answers.
+fn signed_app() -> Obj needs { Rt } {
+    let me = page_app()
+    keep_n(me, c"tokenAsked", 0)
+    let _ = keep(me, c"token", k(c"t"))
+    let _ = keep(me, c"tokenEnds", amount(Rt.now() + 3000.0))
+    me
+}
+/// Types in the mini player's field.
+fn look_small(me: Obj, text: std.ffi.CStr) needs { Rt } {
+    let _ = keep(me, c"tableSmall", m(new(c"NSTableView"), c"autorelease"))
+    let field = keep(me, c"searchSmall", m(new(c"NSTextFieldCell"), c"autorelease"))
+    write(field, k(text))
+    typed(me, k(text), true)
+}
+/// Puts a question in the line of those that Spotify asked to wait, with its pause over.
+fn told_to_wait(me: Obj, one: Obj) needs { Rt } {
+    let d = dict()
+    for name in [c"path", c"what"] { put(d, name, at(one, name)) }
+    put(d, c"at", num(0))
+    if !my(me, c"again").ok() { let _ = keep(me, c"again", list()) }
+    let _ = mo(my(me, c"again"), c"addObject:", d)
+}
+/// Whether each song is there once.
+fn all_once(ids: Vec<i64>) -> bool {
+    let seen = Set.new<i64>()
+    for id in ids { if !seen.insert(id) { return false } }
+    true
+}
+fn swapped(n: i64, a: u64, b: u64) -> Vec<i64> {
+    let ids = up_to(n)
+    ids[a] = b.to_i64()
+    ids[b] = a.to_i64()
+    ids
+}
+/// Answers the questions about your podcasts, from the place each asks for.
+fn serve_shows(me: Obj, ids: Vec<i64>, most: i64 = 1000) -> i64 needs { Rt } {
+    let n: i64 = 0
+    while n < most {
+        let one = take_question(me, c"list ")
+        if !one.ok() { return n }
+        let from = gi(item(mo(at(one, c"path"), c"componentsSeparatedByString:", k(c"&offset=")), 1), c"integerValue")
+        let page = things(from, std.num.min(50, ids.len().to_i64() - from), ids.len().to_i64())
+        let rows = at(page, c"items")
+        for i in 0..count(rows) { for name in [c"id", c"name"] { put(item(rows, i), name, number_word(ids[(from + i).to_u64()])) } }
+        list_page(me, at(one, c"what"), page, 200)
+        n += 1
+    }
+    n
+}
+/// The next page of the open list is lost, and then it is time to ask again.
+fn lose_page(me: Obj) needs { Rt } {
+    list_page(me, at(take_question(me, c"list "), c"what"), nil(), 0)
+    ask_again_now(me)
+}
+
+test "after a sign-out nothing that failed, waited or was put off is asked for the next account" {
+    provide { Rt } {
+        let me = page_app()
+        let _ = keep(me, c"popover", open_popover())
+        look_small(me, c"moon")
+        let search = take_question(me, c"spot ")
+        assert miss(me, at(search, c"what"), at(search, c"path"))
+        told_to_wait(me, search)
+        show_section(me, 9)
+        like_on_spotify(me, song(3))
+        assert count(my(me, c"later")) > 0 && gi(my(me, c"missed"), c"count") == 1
+        signed_out(me)
+        // Only the like goes on, as before.
+        assert count(my(me, c"later")) == 1 && questions(me, c"did like ") == 1
+        // Somebody else signs in.
+        let _ = keep(me, c"refresh", k(c"second"))
+        keep_n(me, c"tokenAsked", 1)
+        ask_again_now(me)
+        tick_again(me)
+        assert count(my(me, c"later")) == 1
+    }
+}
+
+test "after a sign-out the page has none of the account's songs, and its shelf takes no answer" {
+    provide { Rt } {
+        let me = page_app()
+        show_section(me, 14)
+        list_page(me, at(take_question(me, c"list "), c"what"), answer(up_to(50), 0), 200)
+        assert count(my(me, c"rowsAll")) == 50
+        let shelf = at(take_question(me, c"strip "), c"what")
+        assert page_waits(me, shelf)
+        signed_out(me)
+        assert count(my(me, c"rowsAll")) == 0 && count(my(me, c"rowsLarge")) == 0
+        assert !page_waits(me, shelf)
+    }
+}
+
+test "all of a shelf goes at a sign-out, and Back doesn't bring it back" {
+    provide { Rt } {
+        let me = page_app()
+        let _ = keep(me, c"nextShelf", rows_for(up_to(5)))
+        open_page(me, 11, nil(), k(c"Recent"), nil())
+        assert count(my(me, c"rowsAll")) == 5
+        open_page(me, 8, k(c"album"), k(c"Album"), nil())
+        look_for(me, c"moon")
+        signed_out(me)
+        assert count(my(me, c"trail")) == 0
+        look_for(me, c"")
+        assert count(my(me, c"rowsAll")) == 0
+        let _ = keep(me, c"refresh", k(c"second"))
+        let _ = keep(me, c"nextShelf", rows_for(up_to(5)))
+        open_page(me, 11, nil(), k(c"Recent"), nil())
+        signed_out(me)
+        assert count(my(me, c"rowsAll")) == 0
+    }
+}
+
+test "answers on their way at a sign-out don't count, and the open catalogue goes on" {
+    provide { Rt } {
+        let me = signed_app()
+        look_small(me, c"moon")
+        api(me, k(c"/me"), k(c"me"))
+        like_on_spotify(me, song(3))
+        ask_token(me, k(c"refresh_token=old"), k(c"token"))
+        let all = copy_list(my(me, c"flying"))
+        assert count(all) == 5
+        signed_out(me)
+        let going: i64 = 0
+        for i in 0..5i64 { if it_counts(me, copy_at(item(all, i), 0), 200, Rt.media_time()) { going += 1 } }
+        // The other half of the search, and the like.
+        assert going == 2
+        assert my_n(me, c"changesOut") == 1
+        // Or the next account's token would never be asked for.
+        assert my_n(me, c"tokenAsked") == 0
+    }
+}
+
+test "a sign-in on its way outlives the end of the old one" {
+    provide { Rt } {
+        let me = signed_app()
+        ask_token(me, k(c"code=new"), k(c"token new"))
+        let q = item(my(me, c"flying"), 0)
+        signed_out(me)
+        assert my_n(me, c"tokenAsked") == 1
+        assert it_counts(me, copy_at(q, 0), 200, Rt.media_time())
+    }
+}
+
+test "an artist whose songs changed places during an outage has each once and misses none" {
+    provide { Rt } {
+        for pair in [(9u64, 10u64), (0, 10), (3, 47)] {
+            let me = page_app()
+            open_page(me, 9, k(c"a"), k(c"A"), nil())
+            assert serve_artist(me, up_to(50), c"A", 1) == 1
+            let now = swapped(50, pair.0, pair.1)
+            lose_page(me)
+            let _ = serve_artist(me, now, c"A")
+            assert on_screen(me) == now
+        }
+    }
+}
+
+test "a podcast added, or swapped for another, during an outage neither doubles nor drops one" {
+    provide { Rt } {
+        let more: Vec<i64> = [900]
+        for i in 0..60i64 { more.push(i) }
+        // One of the first went and one at the end came, so there are as many as before.
+        let other = from_to(1, 61)
+        for now in [more, other] {
+            let me = page_app()
+            show_section(me, 12)
+            assert serve_shows(me, up_to(60), 1) == 1
+            lose_page(me)
+            let _ = serve_shows(me, now)
+            assert on_screen(me) == now
+        }
+    }
+}
+
+/// The questions with this start that wait for a token.
+test "an artist opened again shows no song twice while the rest of the new order is out of reach" {
+    provide { Rt } {
+        let me = page_app()
+        open_page(me, 9, k(c"a"), k(c"A"), nil())
+        let _ = serve_artist(me, up_to(50), c"A")
+        show_section(me, 10)
+        show_section(me, 9)
+        let now = swapped(50, 0, 10)
+        assert serve_artist(me, now, c"A", 1) == 1
+        list_page(me, at(take_question(me, c"list "), c"what"), nil(), 0)
+        assert all_once(on_screen(me))
+        assert count(my(me, c"rowsAll")) == 49
+    }
+}
+
+test "a playlist that has a song twice still shows both while it is read again" {
+    provide { Rt } {
+        let me = list_app()
+        let ids = up_to(120)
+        ids[70] = 5
+        open_at(me, 7, c"a")
+        let _ = serve(me, ids, c"one")
+        open_at(me, 7, c"a")
+        assert serve(me, ids, c"two", 1) == 1
+        assert on_screen(me) == ids
+    }
+}
+
+test "a silent server isn't asked again about a list that was left, until you are back" {
+    provide { Rt } {
+        let me = net_app()
+        open_at(me, 9, c"a")
+        let _ = keep(kept_list(me, list_path(me)), c"what", k(c"list 9"))
+        let q = get_it(me, c"list 9", 0.0)
+        let has = get_it(me, c"has spotify:artist:a", 0.0)
+        keep_n(me, c"section", 10)
+        pass(me, 0.0, 30.0)
+        assert sent(q) == 1 && sent(has) == 1
+        keep_n(me, c"section", 9)
+        pass(me, 30.5, 40.0)
+        assert sent(q) > 1 && sent(has) > 1
+    }
+}
+
+test "the likes are asked again on any page while the hearts or Home need them" {
+    provide { Rt } {
+        for name in [c"heartsWanted", c"homeLikes"] {
+            let me = net_app()
+            open_at(me, 5, c"")
+            let _ = keep(liked_list(me), c"what", k(c"list 9"))
+            keep_n(me, name, 1)
+            keep_n(me, c"section", 1)
+            let q = get_it(me, c"list 9", 0.0)
+            pass(me, 0.0, 30.0)
+            assert sent(q) > 1
+        }
+    }
+}
+
+test "what Spotify asked to wait isn't asked once its page is left, and the page asks anew when it is back" {
+    provide { Rt } {
+        let me = page_app()
+        open_page(me, 9, k(c"a"), k(c"A"), nil())
+        let one = kept_list(me, list_path(me))
+        for start in [c"list ", c"strip ", c"has "] { told_to_wait(me, take_question(me, start)) }
+        assert count(my(me, c"again")) == 3
+        show_section(me, 1)
+        for _ in 0..3 { tick_again(me) }
+        assert count(my(me, c"later")) == 0 && count(my(me, c"again")) == 0
+        assert !my(one, c"what").ok()
+        show_section(me, 9)
+        assert questions(me, c"list ") == 1
+    }
+}
+
+test "a closed mini player's failed search is not asked again, and opening it searches once more" {
+    provide { Rt } {
+        let me = page_app()
+        let _ = keep(me, c"popover", open_popover())
+        look_small(me, c"moon")
+        let search = take_question(me, c"spot ")
+        assert miss(me, at(search, c"what"), at(search, c"path"))
+        // While it is open it is asked again.
+        ask_again_now(me)
+        assert questions(me, c"spot ") == 1
+        search = take_question(me, c"spot ")
+        assert miss(me, at(search, c"what"), at(search, c"path"))
+        let _ = keep(me, c"popover", m(new(c"NSPopover"), c"autorelease"))
+        for _ in 0..3 { ask_again_now(me) }
+        assert questions(me, c"spot ") == 0
+        assert gi(my(me, c"missed"), c"count") == 0
+        search_small_again(me)
+        assert questions(me, c"spot ") == 1
+        // Only what was cut short.
+        search_small_again(me)
+        assert questions(me, c"spot ") == 1
+    }
+}
+
+/// Spotify answers this question.
+/// The requests under way with this name.
+/// Signs in anew without storing it, as nothing here may touch the keychain.
+/// Signed in, but Spotify hasn't said yet who this is.
+test "a mini player's search that was cut short isn't asked for the next account" {
+    provide { Rt } {
+        for late in [false, true] {
+            let me = page_app()
+            let _ = keep(me, c"popover", open_popover())
+            look_small(me, c"moon")
+            let search = take_question(me, c"spot ")
+            let small = my(me, c"wantSmall")
+            let _ = keep(me, c"popover", m(new(c"NSPopover"), c"autorelease"))
+            if !late {
+                assert miss(me, at(search, c"what"), at(search, c"path"))
+                assert my_n(me, c"smallCut") == 1
+            }
+            signed_out(me)
+            let _ = keep(me, c"refresh", k(c"second"))
+            // The open catalogue's half fails only now.
+            if late { assert miss(me, small, k(c"http://127.0.0.1:9/moon")) }
+            search_small_again(me)
+            assert questions(me, c"spot ") == 0
+            // Words typed from here on are the new account's.
+            look_small(me, c"sun")
+            assert questions(me, c"spot ") == 1
+        }
+    }
+}
+
+test "clearing a search after a sign-out doesn't bring back the shelf or page from before it" {
+    provide { Rt } {
+        for section in [11i64, 7, 9, 13, 2] {
+            let me = page_app()
+            let _ = keep(me, c"nextShelf", rows_for(up_to(50)))
+            open_page(me, 11, nil(), k(c"Recent"), nil())
+            if section != 11 { open_page(me, section, k(c"a"), k(c"A"), nil()) }
+            look_for(me, c"moon")
+            signed_out(me)
+            look_for(me, c"")
+            assert count(my(me, c"rowsAll")) == 0
+            assert !my(me, c"openShelf").ok()
+            assert my_n(me, c"section") == if section == 2 { 2 } else { 10 }
+        }
+    }
+}
+
+/// Your own playlist of 60 songs, whose second page an outage held up, now read to its end. Gives the question about its snapshot.
+test "a list that Spotify asked to wait for looks whether it changed meanwhile" {
+    provide { Rt } {
+        let me = page_app()
+        open_page(me, 9, k(c"a"), k(c"A"), nil())
+        assert serve_artist(me, up_to(50), c"A", 1) == 1
+        told_to_wait(me, take_question(me, c"list "))
+        tick_again(me)
+        assert questions(me, c"list ") == 1
+        let now = swapped(50, 9, 10)
+        let _ = serve_artist(me, now, c"A")
+        assert on_screen(me) == now
+        // A first page has nothing before it.
+        show_section(me, 12)
+        let first = take_question(me, c"list ")
+        told_to_wait(me, first)
+        tick_again(me)
+        assert same(at(take_question(me, c"list "), c"path"), at(first, c"path"))
+    }
+}
+
+/// Opens your own playlist "a".
+/// The server is silent for so long that this question is sent once more.
+fn sent_twice(me: Obj, one: Obj) needs { Rt } {
+    let q = ask_net(me, request_for(c"GET", c"http://127.0.0.1:1/v1/x"), at(one, c"what"), 0.0)
+    pass(me, 0.0, 4.0)
+    assert sent(q) == 2
+    end_question(me, q)
+}
+/// Holds up the next question with this start: by a silent server, or by one that asks for a pause. Gives the question that comes through.
+/// The mark a playlist's question asks for, answered.
+test "a page that was sent twice looks whether the list changed meanwhile" {
+    provide { Rt } {
+        // The fourth went and another came at the end, so nothing is there twice and there are as many as before.
+        let now = from_to(0, 60)
+        let _ = now.try_remove(3)
+        now.push(900)
+        for section in [9i64, 12] {
+            let me = page_app()
+            open_page(me, section, k(c"a"), k(c"A"), nil())
+            let _ = if section == 9 { serve_artist(me, up_to(60), c"A", 1) } else { serve_shows(me, up_to(60), 1) }
+            let one = take_question(me, c"list ")
+            sent_twice(me, one)
+            let _ = mo(my(me, c"later"), c"addObject:", one)
+            let _ = if section == 9 { serve_artist(me, now, c"A") } else { serve_shows(me, now) }
+            let seen = on_screen(me)
+            assert seen == now.slice(0, seen.len())
+            assert seen.len() >= 50
+        }
+    }
+}
+
+test "a list that stayed the same goes on after a page that was sent twice, with one more question" {
+    provide { Rt } {
+        let me = page_app()
+        show_section(me, 12)
+        assert serve_shows(me, up_to(60), 1) == 1
+        let one = take_question(me, c"list ")
+        sent_twice(me, one)
+        let _ = mo(my(me, c"later"), c"addObject:", one)
+        assert serve_shows(me, up_to(60)) == 2
+        assert on_screen(me) == up_to(60)
+    }
+}
+
+test "a list that goes on after an outage ends where it always does" {
+    provide { Rt } {
+        let me = page_app()
+        open_page(me, 9, k(c"a"), k(c"A"), nil())
+        assert serve_artist(me, up_to(200), c"A", 1) == 1
+        lose_page(me)
+        let _ = serve_artist(me, up_to(200), c"A")
+        assert on_screen(me) == up_to(50)
+        // The longest a list gets.
+        for total in [2000i64, 2001] {
+            let long = page_app()
+            open_at(long, 5, c"")
+            assert serve(long, up_to(total), c"", 2) == 2
+            lose_page(long)
+            let _ = serve(long, up_to(total), c"")
+            assert count(my(long, c"rowsAll")) == LONGEST
+            assert my_n(liked_list(long), c"reached") == LONGEST
+        }
+    }
+}
