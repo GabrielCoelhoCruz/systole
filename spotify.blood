@@ -769,6 +769,8 @@ fn ask_token(me: Obj, form: Obj, what: Obj) needs { Rt } {
     fetch_request(me, r, what)
 }
 
+/// A move goes by places, so it can't wait: when it is sent, another device may have changed the playlist.
+fn is_late_move(one: Obj) -> bool needs { Rt } { has_start(at(one, c"what"), c"did order ") && is_long_ago(at(one, c"since")) }
 fn is_change(one: Obj) -> bool needs { Rt } { has_start(at(one, c"what"), c"did ") }
 /// The account changes, or may, while the token of the one before is still on its way. From here on that token is only for the
 /// changes that wait for it, so they go to the right account and the next one keeps its own token.
@@ -792,7 +794,7 @@ fn last_changes(me: Obj, q: Obj, token: Obj) needs { Rt } {
         let one = item(changes, i)
         let what = at(one, c"what")
         // The songs of a new playlist are added once it is there, which would be with the next account's token.
-        if text_of(token) && !has_start(what, c"did made ") { send_spotify(me, token, at(one, c"how"), at(one, c"path"), at(one, c"body"), what) } else {
+        if text_of(token) && !has_start(what, c"did made ") && !is_late_move(one) { send_spotify(me, token, at(one, c"how"), at(one, c"path"), at(one, c"body"), what) } else {
             // The hearts on screen may be another account's, so none turns back.
             end_change(me, what)
             settle_doubts(me)
@@ -879,7 +881,10 @@ fn token_arrived(me: Obj, json: Obj, signing: bool) needs { Rt } {
     show_link(me)
     let later = my(me, c"later")
     let _ = keep(me, c"later", list())
-    for i in 0..count(later) { ask_spotify(me, at(item(later, i), c"how"), at(item(later, i), c"path"), at(item(later, i), c"body"), at(item(later, i), c"what")) }
+    for i in 0..count(later) {
+        let one = item(later, i)
+        if is_late_move(one) { let _ = never_sent(me, at(one, c"what")) } else { ask_spotify(me, at(one, c"how"), at(one, c"path"), at(one, c"body"), at(one, c"what")) }
+    }
     cover_goes_on(me)
 }
 
@@ -904,6 +909,7 @@ fn ask_spotify(me: Obj, how: Obj, path: Obj, body: Obj, what: Obj) needs { Rt } 
         put(d, c"what", what)
         put(d, c"how", how)
         put(d, c"body", body)
+        if has_start(what, c"did order ") { put(d, c"since", amount(Rt.now())) }
         let _ = mo(my(me, c"later"), c"addObject:", d)
         if my_n(me, c"tokenAsked") == 0 { ask_token(me, join(k(c"grant_type=refresh_token&refresh_token="), escaped(my(me, c"refresh"))), k(c"token")) }
         return

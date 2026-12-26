@@ -1091,3 +1091,172 @@ test "a page that is no playlist doesn't wait for a move in the playlist that wa
         }
     }
 }
+
+/// Spotify answers the next question of this kind.
+fn say_page(me: Obj, ids: Vec<i64>, code: i64 = 200) needs { Rt } {
+    let one = take_question(me, c"list ")
+    let parts = mo(at(one, c"path"), c"componentsSeparatedByString:", k(c"&offset="))
+    list_page(me, at(one, c"what"), if code == 200 { answer(ids, gi(item(parts, 1), c"integerValue")) } else { nil() }, code)
+}
+fn say_mark(me: Obj, mark: Obj) needs { Rt } { learn_mark(me, mi(at(take_question(me, c"about "), c"what"), c"substringFromIndex:", 6), mark) }
+/// Your playlist "a", opened for the first time, with nothing answered yet.
+fn own_opened() -> Obj needs { Rt } {
+    let me = own_list([])
+    forget_lists(me)
+    let _ = asked_now(me)
+    open_at(me, 7, c"a")
+    me
+}
+/// The pause before the next try is over.
+fn try_now(me: Obj) needs { Rt } {
+    let _ = keep(grown(me), c"askAt", num(0))
+    tick_lists(me)
+}
+
+test "a playlist that another device changed while it was read moves nothing until it is read in one piece" {
+    provide { Rt } {
+        let old = up_to(75)
+        let now = swapped(75, 3, 60)
+        // The snapshot comes in time or only after the change. The second page comes at once or fails first.
+        for in_time in [true, false] {
+            for fails in [true, false] {
+                let me = own_opened()
+                if in_time { say_mark(me, k(c"one")) }
+                say_page(me, old)
+                if fails { say_page(me, old, 0) }
+                if !in_time {
+                    // It was held up for longer than a server is waited for.
+                    let _ = keep(grown(me), c"markAsked", num(0))
+                    say_mark(me, k(c"two"))
+                }
+                if fails { try_now(me) }
+                say_page(me, now)
+                // Two versions in one: song 3 is there twice, and song 60 isn't.
+                let asked = copy_list(my(me, c"later"))
+                assert count(my(me, c"rowsAll")) == 75 && drag_up(me, 3) == -1
+                let _ = keep(me, c"later", asked)
+                say_mark(me, k(c"two"))
+                assert drag_up(me, 3) == -1
+                try_now(me)
+                assert serve(me, now, c"two") == 2
+                assert on_screen(me) == now
+                assert drag_up(me, 3) == 3
+            }
+        }
+    }
+}
+
+test "songs of a playlist read in one piece can be moved once Spotify says it is still the same" {
+    provide { Rt } {
+        let me = own_opened()
+        say_mark(me, k(c"one"))
+        say_page(me, up_to(120))
+        say_page(me, up_to(120))
+        say_page(me, up_to(120))
+        let asked = copy_list(my(me, c"later"))
+        assert count(asked) == 1 && drag_up(me, 119) == -1
+        let _ = keep(me, c"later", asked)
+        say_mark(me, k(c"one"))
+        assert drag_up(me, 119) == 119
+        // One page is one answer, so it needs no other.
+        let short = own_opened()
+        say_mark(short, k(c"one"))
+        say_page(short, up_to(20))
+        assert count(my(short, c"later")) == 0 && drag_up(short, 19) == 19
+    }
+}
+
+test "a playlist that never stays the same while it is read isn't read without end" {
+    provide { Rt } {
+        let me = own_opened()
+        let read: i64 = 0
+        for n in 0..10i64 {
+            while count(my(me, c"later")) > 0 {
+                // Another snapshot each time.
+                let about = take_question(me, c"about ")
+                if about.ok() { learn_mark(me, mi(at(about, c"what"), c"substringFromIndex:", 6), number_word(my_n(me, c"asked") + n * 1000)) } else {
+                    say_page(me, up_to(75))
+                    read += 1
+                }
+            }
+            if my(grown(me), c"askAt").ok() { try_now(me) }
+        }
+        assert read == 8 && drag_up(me, 3) == -1
+        assert on_screen(me) == up_to(75)
+        // Opened again, it is tried again.
+        open_at(me, 7, c"a")
+        assert serve(me, up_to(75), c"one") == 2
+        assert drag_up(me, 3) == 3
+    }
+}
+
+test "a move that had to wait for a new token is dropped, as the playlist can be another by then" {
+    provide { Rt, ShelfRt } {
+        for late in [true, false] {
+            for leaves in [true, false] {
+                let me = shelf_network_app()
+                let sent = fake_net(me)
+                let _ = keep(me, c"tokenEnds", num(0))
+                change(me, c"PUT", k(c"/playlists/a/items"), json_of(c"range_start", num(9)), k(c"order a"))
+                like_on_spotify(me, song(42))
+                if late { put(item(my(me, c"later"), 0), c"since", num(0)) }
+                let old = last_asked(sent, c"token")
+                if leaves { signed_out(me) }
+                net_says(me, old, 200, c"{\"access_token\":\"first\"}")
+                assert times_asked(sent, c"did order ") == (if late { 0i64 } else { 1i64 })
+                // Only a move goes by places.
+                assert times_asked(sent, c"did like ") == 1
+                assert my_n(me, c"changesOut") == (if late { 1i64 } else { 2i64 })
+            }
+        }
+    }
+}
+
+test "a snapshot that was held up isn't trusted when the first page took even longer" {
+    provide { Rt } {
+        let now = swapped(75, 3, 60)
+        let me = own_opened()
+        let _ = keep(grown(me), c"markAsked", amount(Rt.now() - 5.6))
+        say_mark(me, k(c"two"))
+        // It left Spotify before the change.
+        say_page(me, up_to(75))
+        say_page(me, now)
+        say_mark(me, k(c"two"))
+        assert drag_up(me, 3) == -1
+        try_now(me)
+        assert serve(me, now, c"two") == 2 && drag_up(me, 3) == 3
+    }
+}
+
+test "a playlist isn't read again before the pause that Spotify asked for is over" {
+    provide { Rt, ShelfRt } {
+        let me = own_opened()
+        let sent = fake_net(me)
+        for name in [c"token", c"refresh"] { let _ = keep(me, name, k(c"t")) }
+        let _ = keep(me, c"tokenEnds", amount(Rt.now() + 2000.0))
+        say_mark(me, k(c"one"))
+        say_page(me, up_to(75))
+        net_gives(me, last_asked(sent, c"list "), 200, answer(up_to(75), 50))
+        let proof = last_asked(sent, c"about ")
+        let one = Rt.send_plist(m(cls(c"NSHTTPURLResponse"), c"alloc"), Rt.sel(c"initWithURL:statusCode:HTTPVersion:headerFields:"), m(m(proof, c"originalRequest"), c"URL"), 429, 0, json_of(c"Retry-After", k(c"300")))
+        let _ = keep(proof, c"sentResponse", m(one, c"autorelease"))
+        on_done(me, Rt.sel(c"done:"), nil(), proof, nil())
+        assert my(grown(me), c"askAt").ok()
+        let asked = times_asked(sent, c"list ")
+        try_now(me)
+        assert times_asked(sent, c"list ") == asked && drag_up(me, 3) == -1
+        // Any answer can ask for it, also after the next reading was planned.
+        let server = server_at(me, m(m(proof, c"originalRequest"), c"URL"))
+        assert number(my(server, c"restsUntil")) > Rt.media_time() + 290.0
+        let _ = keep(server, c"restsUntil", nil())
+        try_now(me)
+        assert times_asked(sent, c"list ") == asked + 1
+    }
+}
+
+test "time goes on while the Mac sleeps, and a clock that was set back says nothing" {
+    provide { Rt } {
+        assert !is_long_ago(amount(Rt.now() - 1.0))
+        assert is_long_ago(amount(Rt.now() - 5.0)) && is_long_ago(amount(Rt.now() + 60.0)) && is_long_ago(nil())
+    }
+}
