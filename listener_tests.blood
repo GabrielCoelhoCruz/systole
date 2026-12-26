@@ -139,6 +139,32 @@ test "only the answer that Soloist gives when asked lets the phone's song take o
     }
 }
 
+test "the phone's song takes over also when Spotify had refused another one before" {
+    provide { Rt, KeysRt } {
+        let me = asked_app()
+        defer empty_player(me)
+        recorded(me)
+        ours_plays(me)
+        some_time_later(me)
+        soloist_says(me, state_of(3, c"Song 3", c"paused", true, 30000))
+        choose(me, rows_for([4]), 0)
+        let no = json_of(c"type", k(c"error"))
+        put(no, c"message", k(c"No"))
+        soloist_says(me, no)
+        some_time_later(me)
+        soloist_says(me, state_of(3, c"Song 3", c"paused", true, 30000))
+        // No song came for the one that was refused.
+        assert my_n(me, c"spAsked") == 1
+        play_next(me, songs_of(1))
+        advance(me, false)
+        assert !is_spotify(current(me))
+        for _ in 0..2 { soloist_says(me, state_of(3, c"Song 3", c"playing", false, 31000)) }
+        assert same(at(current(me), c"id"), song_uri(3))
+        assert my_n(me, c"follow") == 1
+        assert my_n(me, c"spAsked") == 0
+    }
+}
+
 test "clearing a search shows the queue as it is by then" {
     provide { Rt } {
         let me = page_app()

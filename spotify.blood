@@ -380,7 +380,10 @@ fn own_options(me: Obj) needs { Rt } {
 fn spotify_item(me: Obj, entity: Obj) needs { Rt } {
     let uri = at(entity, c"uri")
     if !text_of(uri) || gi(uri, c"length") == 0 { return }
-    if same(uri, my(me, c"spUri")) && !is_resumed(me) {
+    let resumed = same(uri, my(me, c"spUri")) && is_resumed(me)
+    // It is no answer to a song that was asked for before the one that plays here.
+    if resumed { keep_n(me, c"spAsked", 0) }
+    if same(uri, my(me, c"spUri")) && !resumed {
         // The first word of a song can come without its name; this is the rest of it.
         let named = text_of(at(at(at(entity, c"decorations"), c"identity"), c"name"))
         let fuller = entity_track(entity)
