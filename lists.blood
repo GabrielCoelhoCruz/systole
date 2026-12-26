@@ -57,12 +57,18 @@ fn kept_songs(me: Obj) -> i64 needs { Rt } {
     n
 }
 fn make_room(me: Obj) needs { Rt } {
+    // Counted once, as this runs each time a list opens and most often nothing has to go.
+    let n = kept_songs(me)
+    if n <= MOST_KEPT { return }
     let all = copy_list(my(me, c"lists"))
     // Likes that go before they are written would be read from Spotify once more at the next launch.
     let unwritten = if my(me, c"likesSave").ok() { liked_list(me) } else { nil() }
     for i in 0..count(all) {
         let one = item(all, i)
-        if kept_songs(me) > MOST_KEPT && !is_open(me, one) && !for_hearts(me, one) && one.raw != unwritten.raw { forget_list(me, one) }
+        if n > MOST_KEPT && !is_open(me, one) && !for_hearts(me, one) && one.raw != unwritten.raw {
+            n -= count(my(one, c"rows"))
+            forget_list(me, one)
+        }
     }
 }
 /// The list kept under this path, now the last to make room, or a new one.
@@ -279,8 +285,9 @@ fn tick_lists(me: Obj) needs { Rt } {
     let all = copy_list(my(me, c"lists"))
     for i in 0..count(all) {
         let one = item(all, i)
+        if !due(one) { continue }
         let open = is_open(me, one)
-        if due(one) && (open || for_hearts(me, one)) {
+        if open || for_hearts(me, one) {
             if my_n(one, c"from") == 0 { check_list(me, one) } else { ask_page(me, one, my_n(one, c"reached")) }
             // Nobody waits for the hearts, so a sign-in that fails for them says nothing.
             if !open { keep_n(me, c"quietly", my_n(me, c"tokenAsked")) }
