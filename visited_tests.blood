@@ -346,7 +346,7 @@ test "shelves count too, and neither the open page nor likes to be written make 
             open_page(me, 9, number_word(i), k(c"A"), nil())
             assert serve_artist(me, up_to(50), c"A") == 5
             serve_shelf(me, 0, 10, 10)
-            assert kept_songs(me) <= MOST_KEPT
+            assert kept_size(me) <= MOST_KEPT
             assert kept_list(me, list_path(me)).ok() && liked_list(me).ok()
         }
         assert !kept_list(me, k(c"/artists/0")).ok()
@@ -370,7 +370,7 @@ test "Liked songs that were saved long ago outlast the artists seen since" {
             let _ = serve_artist(me, up_to(50), c"A")
             serve_shelf(me, 0, 10, 10)
         }
-        assert kept_songs(me) <= MOST_KEPT
+        assert kept_size(me) <= MOST_KEPT
         assert !kept_list(me, k(c"/artists/0")).ok()
         let _ = keep(me, c"later", list())
         open_at(me, 5, c"")
@@ -379,20 +379,21 @@ test "Liked songs that were saved long ago outlast the artists seen since" {
     }
 }
 
-test "a shelf that comes last makes room too" {
+test "a shelf that comes last takes the room of the page seen longest ago, never of a playlist" {
     provide { Rt } {
-        let me = visiting_app()
-        for list_of in [(c"a", 2000i64), (c"b", 2000i64), (c"c", 1946i64)] {
+        let me = seen_artist(c"old")
+        for list_of in [(c"a", 2000i64), (c"b", 2000i64), (c"c", 1876i64)] {
             open_at(me, 7, list_of.0)
             let _ = serve(me, up_to(list_of.1), c"one")
         }
         let _ = keep(me, c"later", list())
         visit_artist(me, c"a", c"A")
         let _ = serve_artist(me, up_to(50), c"A")
-        assert kept_songs(me) == MOST_KEPT
+        assert kept_list(me, k(c"/artists/old")).ok() && kept_size(me) == 5991
         serve_shelf(me, 0, 10, 10)
-        assert kept_songs(me) <= MOST_KEPT
-        assert kept_list(me, k(c"/artists/a")).ok()
+        assert kept_size(me) <= MOST_KEPT
+        assert kept_list(me, k(c"/artists/a")).ok() && !kept_list(me, k(c"/artists/old")).ok()
+        for id in [c"a", c"b", c"c"] { assert kept_list(me, songs_path(k(id))).ok() }
     }
 }
 
@@ -520,7 +521,7 @@ test "Back to a search that was repeated never shows the results from before" {
     }
 }
 
-test "liking whole playlists doesn't let the kept lists grow past their limit" {
+test "after liking whole playlists the kept lists are back within their limit once the likes are written" {
     provide { Rt } {
         let me = visiting_app()
         open_at(me, 5, c"")
@@ -535,14 +536,10 @@ test "liking whole playlists doesn't let the kept lists grow past their limit" {
             first += 10000
         }
         let _ = keep(me, c"likesSave", nil())
-        let likes = liked_list(me)
-        assert count(my(likes, c"rows")) == LONGEST && my_n(likes, c"total") == 6000
-        assert spot_of(m(my(likes, c"rows"), c"lastObject")) + 1 == my_n(likes, c"reached")
-        assert kept_songs(me) <= MOST_KEPT
         open_at(me, 7, c"c")
         let _ = serve(me, up_to(2000), c"one")
         assert kept_songs(me) <= MOST_KEPT
-        assert liked_list(me).ok() && kept_list(me, list_path(me)).ok()
+        assert kept_list(me, list_path(me)).ok()
     }
 }
 
@@ -557,7 +554,7 @@ test "searches that found nothing are let go of too, once they are old" {
         }
         assert count(my(me, c"lists")) == 50
         // Each takes some room, also with nothing in it.
-        assert kept_songs(me) >= 50
+        assert kept_size(me) >= 50
         let all = my(me, c"lists")
         for i in 0..50i64 { long_ago(item(all, i), c"readAt", 601.0) }
         visit_artist(me, c"a", c"A")
@@ -736,3 +733,142 @@ test "a song picked twice on a kept page is one like, also in the kept likes" {
         assert same(at(take_question(me, c"did like "), c"what"), k(c"did like spotify:track:70,spotify:track:71"))
     }
 }
+
+test "a page that waits to be asked again isn't fresh, whatever an older answer said" {
+    provide { Rt } {
+        let me = seen_artist(c"a")
+        let one = kept_list(me, k(c"/artists/a"))
+        assert songs_hold(one)
+        // A change of our own was on its way when a new record came, so the songs had to wait.
+        ask_soon(one)
+        visit_artist(me, c"a", c"A")
+        assert questions(me, c"list ") == 1
+    }
+}
+
+test "searches and shelves never push out the likes or a playlist" {
+    provide { Rt } {
+        let me = visiting_app()
+        open_at(me, 5, c"")
+        let _ = serve(me, up_to(2000), c"")
+        let _ = keep(me, c"likesSave", nil())
+        for id in [c"a", c"b"] {
+            open_at(me, 7, id)
+            let _ = serve(me, up_to(2000), c"one")
+        }
+        for i in 0..30i64 {
+            look_for(me, c"x")
+            let _ = keep(me, c"searchedFor", number_word(i))
+            serve_search(me, up_to(30))
+        }
+        assert liked_list(me).ok() && kept_list(me, songs_path(k(c"a"))).ok() && kept_list(me, songs_path(k(c"b"))).ok()
+        assert kept_size(me) <= MOST_KEPT + 3
+    }
+}
+
+test "Back fixes a duplicate and a missing track after the artist search total changed between pages" {
+    provide { Rt } {
+        let me = page_app()
+        let _ = shelf(me, c"strip", c"")
+        open_page(me, 9, k(c"a"), k(c"A"), nil())
+        let query = take_question(me, c"strip ")
+        answer_records(me, at(query, c"what"), things(0, 3, 3))
+        // The artist's first ten songs were 0..9. A new match appears at the top
+        // before the second page arrives, moving 9 onto that page again.
+        assert serve_artist(me, up_to(11), c"A", 1) == 1
+        let now: Vec<i64> = [99, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        assert serve_artist(me, now, c"A") == 1
+        assert on_screen(me) == [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 9, 10]
+        assert my_n(kept_list(me, list_path(me)), c"unsure") == 1
+        open_page(me, 8, k(c"2"), k(c"2"), nil())
+        let _ = asked_now(me)
+        go_back(me)
+        assert my_n(me, c"section") == 9
+        let again = take_question(me, c"strip ")
+        answer_records(me, at(again, c"what"), things(0, 3, 3))
+        let _ = serve_artist(me, now, c"A")
+        assert on_screen(me) == now
+    }
+}
+
+test "a late first visit does not undo a newer record discovered under Show all" {
+    provide { Rt } {
+        let me = page_app()
+        let strip = shelf(me, c"strip", c"")
+        open_page(me, 9, k(c"a"), k(c"A"), nil())
+        let old = at(take_question(me, c"list "), c"what")
+        answer_records(me, at(take_question(me, c"strip "), c"what"), things(0, 10, 30))
+        open_page(me, 8, k(c"2"), k(c"2"), nil())
+        let _ = asked_now(me)
+        go_back(me)
+        assert my_n(me, c"section") == 9
+        // Press Show all as soon as there are records to click. On main this
+        // must wait for the network, on the PR the cached shelf already shows.
+        let ready = count(my(strip, c"rows")) > 0
+        if ready { on_act(me, Rt.sel(c"act:"), my(strip, c"all")) }
+        answer_records(me, at(take_question(me, c"strip "), c"what"), things(1, 10, 31))
+        if !ready { on_act(me, Rt.sel(c"act:"), my(strip, c"all")) }
+        assert my_n(me, c"section") == 11 && on_screen(me)[0] == 1
+        list_page(me, old, found([1, 2], 0, c"A"), 200)
+        go_back(me)
+        assert my_n(me, c"section") == 9
+        answer_records(me, at(take_question(me, c"strip "), c"what"), things(1, 10, 31))
+        let _ = serve_artist(me, [3, 1, 2], c"A")
+        assert on_screen(me) == [3, 1, 2]
+    }
+}
+
+
+test "a complete refresh removes the heart of a track previously pushed out of the cache" {
+    provide { Rt } {
+        let me = page_app()
+        let ids = up_to(2000)
+        show_section(me, 5)
+        assert serve(me, ids, c"") == 40
+        assert has_heart(me, 1999)
+        // Open a playlist containing the last liked song, then like one other song there.
+        open_page(me, 7, k(c"mix"), k(c"Mix"), nil())
+        let _ = serve(me, [1999, 3000], c"one")
+        like_on_spotify(me, item(my(me, c"rowsLarge"), 1))
+        did(me, at(take_question(me, c"did like "), c"what"), nil(), 200)
+        assert has_heart(me, 3000) && has_heart(me, 1999)
+        // On another device un-like the old last song. Now the current list fits in full.
+        let now: Vec<i64> = [3000]
+        for id in 0..1999i64 { now.push(id) }
+        show_section(me, 5)
+        assert serve(me, now, c"") == 40
+        assert on_screen(me) == now && my_n(me, c"loaded") == 1
+        open_page(me, 7, k(c"mix"), k(c"Mix"), nil())
+        assert on_screen(me) == [1999, 3000]
+        assert is_liked(me, item(my(me, c"rowsLarge"), 1))
+        // The next click must save this song, not delete it again.
+        let wrong = is_liked(me, item(my(me, c"rowsLarge"), 0))
+        like_on_spotify(me, item(my(me, c"rowsLarge"), 0))
+        let change = take_question(me, c"did like ")
+        assert !wrong && same(at(change, c"how"), k(c"PUT"))
+    }
+}
+
+test "a bulk like that never left the Mac must not lose existing offline likes" {
+    provide { Rt } {
+        let me = page_app()
+        show_section(me, 5)
+        let _ = serve(me, up_to(2000), c"")
+        assert on_screen(me) == up_to(2000)
+        open_page(me, 7, k(c"mix"), k(c"Mix"), nil())
+        let _ = serve(me, from_to(5000, 5200), c"one")
+        like_all(me, my(me, c"rowsLarge"))
+        assert questions(me, c"did like ") == 5
+        token_arrived(me, dict(), false)
+        assert my_n(me, c"changesOut") == 0 && !has_heart(me, 5000)
+        keep_n(me, c"tokenAsked", 1)
+        show_section(me, 5)
+        let retry = take_question(me, c"list ")
+        list_page(me, at(retry, c"what"), nil(), 0)
+        assert has_heart(me, 1999)
+        assert on_screen(me) == up_to(2000)
+    }
+}
+
+/// Answers the question `what` about the records.
+fn answer_records(me: Obj, what: Obj, json: Obj) needs { Rt } { shelf_came(me, what, json, 200) }

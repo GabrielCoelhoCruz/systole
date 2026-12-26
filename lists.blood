@@ -9,7 +9,8 @@ namespace systole
 
 /// The longest a list gets.
 const LONGEST: i64 = 2000
-/// How many songs and lists all kept lists come to together before the ones opened longest ago make room.
+/// How many songs all kept lists have together before the ones opened longest ago make room.
+/// With their shelves and the searches they may take as much, for which only `is_page` ones make room.
 const MOST_KEPT: i64 = 6000
 /// How many of the newest likes are read at launch, for the hearts.
 const HEARTS: i64 = 1000
@@ -55,25 +56,51 @@ fn forget_lists(me: Obj) needs { Rt } {
     keep_n(me, c"heartsWanted", 0)
 }
 fn forget_list(me: Obj, one: Obj) needs { Rt } { let _ = mo(my(me, c"lists"), c"removeObjectIdenticalTo:", one) }
+/// The songs of the lists. The results of a search aren't among them, so they push out no list.
 fn kept_songs(me: Obj) -> i64 needs { Rt } {
     let all = my(me, c"lists")
     let n: i64 = 0
-    // Each counts for one more than it has, so those without any songs don't pile up.
-    for i in 0..count(all) {
-        n += 1
-        for part in [c"rows", c"shelf", c"open"] { n += count(my(item(all, i), part)) }
-    }
+    for i in 0..count(all) { if my_n(item(all, i), c"section") != 4 { n += count(my(item(all, i), c"rows")) } }
     n
+}
+/// All that a list takes. It counts for one more than it has, so those without any songs don't pile up.
+fn size_of(one: Obj) -> i64 needs { Rt } {
+    let n: i64 = 1
+    for part in [c"rows", c"shelf", c"open"] { n += count(my(one, part)) }
+    n
+}
+fn kept_size(me: Obj) -> i64 needs { Rt } {
+    let all = my(me, c"lists")
+    let n: i64 = 0
+    for i in 0..count(all) { n += size_of(item(all, i)) }
+    n
+}
+/// A search, an artist, your podcasts or what you play most: one page to read again, or a few.
+fn is_page(one: Obj) -> bool needs { Rt } {
+    for section in [4i64, 9i64, 12i64, 14i64] { if my_n(one, c"section") == section { return true } }
+    false
 }
 fn make_room(me: Obj) needs { Rt } {
     let all = copy_list(my(me, c"lists"))
-    // A search that is too old to go back to is of no use any more.
-    for i in 0..count(all) { if my_n(item(all, i), c"section") == 4 && !is_fresh(item(all, i), c"readAt", FOUND_HOLDS) { forget_list(me, item(all, i)) } }
-    // The likes can take 40 pages to read again, and may still have to be written. With the open list they always fit.
-    let likes = liked_list(me)
+    // Likes that go before they are written would be read from Spotify once more at the next launch.
+    let unwritten = if my(me, c"likesSave").ok() { liked_list(me) } else { nil() }
+    let songs = kept_songs(me)
     for i in 0..count(all) {
         let one = item(all, i)
-        if kept_songs(me) > MOST_KEPT && !is_open(me, one) && one.raw != likes.raw { forget_list(me, one) }
+        // A search that is too old to go back to is of no use any more.
+        if my_n(one, c"section") == 4 { if !is_fresh(one, c"readAt", FOUND_HOLDS) { forget_list(me, one) } } else if songs > MOST_KEPT && !is_open(me, one) && !for_hearts(me, one) && one.raw != unwritten.raw {
+            songs -= count(my(one, c"rows"))
+            forget_list(me, one)
+        }
+    }
+    let size = kept_size(me)
+    let left = copy_list(my(me, c"lists"))
+    for i in 0..count(left) {
+        let one = item(left, i)
+        if size > MOST_KEPT && is_page(one) && !is_open(me, one) {
+            size -= size_of(one)
+            forget_list(me, one)
+        }
     }
 }
 /// The list kept under this path, now the last to make room, or a new one.
@@ -97,8 +124,9 @@ fn is_fresh(one: Obj, when: std.ffi.CStr, seconds: f64) -> bool needs { Rt } {
     let age = Rt.now() - number(my(one, when))
     my(one, when).ok() && age >= 0.0 && age < seconds
 }
-/// Whether the kept songs are an artist's that need no question. Without the records nothing would tell of a new one.
-fn songs_hold(one: Obj) -> bool needs { Rt } { my_n(one, c"section") == 9 && count(my(one, c"rows")) > 0 && my(one, c"shelf").ok() && !my(one, c"what").ok() && is_fresh(one, c"wholeAt", SONGS_HOLD) }
+/// Whether the kept songs are an artist's that need no question. Without the records nothing would tell of a new one, and songs that
+/// changed while they were read can have one twice and miss another.
+fn songs_hold(one: Obj) -> bool needs { Rt } { my_n(one, c"section") == 9 && count(my(one, c"rows")) > 0 && my(one, c"shelf").ok() && my_n(one, c"unsure") == 0 && !my(one, c"what").ok() && !my(one, c"askAt").ok() && is_fresh(one, c"wholeAt", SONGS_HOLD) }
 /// Keeps the shelf that came for this list. Other records than before, or more or fewer, mean that the songs may be others too.
 fn learn_shelf(me: Obj, one: Obj, rows: Obj, next: Obj, total: i64) needs { Rt } {
     if !one.ok() { return }
@@ -109,8 +137,13 @@ fn learn_shelf(me: Obj, one: Obj, rows: Obj, next: Obj, total: i64) needs { Rt }
     keep_n(one, c"shelfTotal", total)
     make_room(me)
     if !news || my_n(one, c"section") != 9 { return }
-    // Under Show all nobody sees the songs, so they wait for the next visit.
-    if is_open(me, one) { check_list(me, one) } else { let _ = keep(one, c"wholeAt", nil()) }
+    if is_open(me, one) {
+        check_list(me, one)
+        return
+    }
+    // Under Show all nobody sees the songs, so they wait for the next visit. An answer still on its way is from before the news.
+    drop_question(one)
+    let _ = keep(one, c"wholeAt", nil())
 }
 
 // ---- Liked songs in their file. It always has the likes as Spotify had them at one moment, so the check of the first page
@@ -372,13 +405,6 @@ fn shown(one: Obj) -> Obj needs { Rt } {
     for i in (if old >= 0 { old + 1 } else { count(coming) })..count(rows) { let _ = mo(out, c"addObject:", item(rows, i)) }
     out
 }
-/// New songs on top push the oldest off the end of a list that got too long.
-fn cut_off(one: Obj, rows: Obj) -> Obj needs { Rt } {
-    if count(rows) <= LONGEST { return rows }
-    let left = some_of(rows, 0, LONGEST)
-    keep_n(one, c"reached", spot_of(m(left, c"lastObject")) + 1)
-    left
-}
 fn list_rows(one: Obj, json: Obj, from: i64) -> Obj needs { Rt } {
     if my_n(one, c"section") == 13 {
         let episodes = episode_rows(at(json, c"items"), my(one, c"openTitle"))
@@ -490,8 +516,7 @@ fn first_page(me: Obj, one: Obj, json: Obj) needs { Rt } {
             lose_hearts(me, rows, all)
         }
         keep_n(one, c"reached", if rest >= 0 { std.num.max(my_n(one, c"reached") + by, read) } else { read })
-        // Those that go are still liked, so this comes after the hearts.
-        let _ = keep(one, c"rows", cut_off(one, all))
+        let _ = keep(one, c"rows", all)
         let _ = keep(one, c"mark", my(one, c"nextMark"))
         keep_n(one, c"unsure", 0)
     } else {
@@ -612,8 +637,7 @@ fn list_liked(me: Obj, uris: Obj, on: bool) needs { Rt } {
     if !one.ok() { return }
     drop_question(one)
     let rows = copy_list(my(one, c"rows"))
-    let _ = keep(one, c"rows", if on { cut_off(one, with_liked(me, one, rows, ids)) } else { without_liked(one, rows, ids) })
-    make_room(me)
+    let _ = keep(one, c"rows", if on { with_liked(me, one, rows, ids) } else { without_liked(one, rows, ids) })
     save_likes_soon(me)
 }
 /// A copy of each of these songs that this app has at hand, by id.
