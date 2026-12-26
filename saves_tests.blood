@@ -219,6 +219,9 @@ test "whenever the app stops, the file has a queue and the place that belongs to
         }
         finish_saves(me)
         assert seen > 0
+        let all = read_list(path, c"queue")
+        assert count(at(all, c"queue")) == 300
+        assert number(at(all, c"index")).to_i64() == 299
         throw_away(folder)
     }
 }
