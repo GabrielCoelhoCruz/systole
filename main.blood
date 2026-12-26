@@ -94,10 +94,6 @@ pub fn on_act(this: Obj, cmd: Sel, sender: Obj) needs { Rt } {
 
 fn typed(me: Obj, text: Obj, small: bool) needs { Rt } {
     if !small && open_link(me, text) { return }
-    if small {
-        keep_n(me, c"smallCut", 0)
-        keep_n(me, c"smallTurn", my_n(me, c"accountTurn"))
-    }
     if gi(text, c"length") == 0 {
         if small {
             let _ = keep(me, c"wantSmall", nil())
@@ -126,9 +122,6 @@ fn open_window(me: Obj) needs { Rt } {
     let _ = mb(m(cls(c"NSApplication"), c"sharedApplication"), c"activateIgnoringOtherApps:", true)
 }
 
-/// Searches again when the mini player was closed before all of its results came.
-fn search_small_again(me: Obj) needs { Rt } { if my_n(me, c"smallCut") == 1 { typed(me, m(my(me, c"searchSmall"), c"stringValue"), true) } }
-
 fn flip_popover(me: Obj, from: Obj) needs { Rt } {
     let pop = my(me, c"popover")
     if gb(pop, c"isShown") {
@@ -137,7 +130,6 @@ fn flip_popover(me: Obj, from: Obj) needs { Rt } {
     }
     if gi(m(my(me, c"searchSmall"), c"stringValue"), c"length") == 0 { let _ = keep(me, c"rowsSmall", my(me, c"queue")) }
     reload(me)
-    search_small_again(me)
     // An empty rect stands for the whole button.
     let _ = Rt.send_popover(pop, Rt.sel(c"showRelativeToRect:ofView:preferredEdge:"), 0.0, 0.0, 0.0, 0.0, from, 1)
     let _ = mb(m(cls(c"NSApplication"), c"sharedApplication"), c"activateIgnoringOtherApps:", true)

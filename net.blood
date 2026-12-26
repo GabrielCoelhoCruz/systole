@@ -112,7 +112,10 @@ fn is_wanted(me: Obj, what: Obj) -> bool needs { Rt } {
     if same(what, k(c"soloist")) || same(what, k(c"check")) || has_start(what, c"words ") || has_start(what, c"taste ") { return false }
     // Not after a pause, a seek or another song, each of which has a turn of its own.
     if has_start(what, c"sound ") { return same(what, my(me, c"wantSound")) && my_n(me, c"clockTurn") == my_n(me, c"stuckTurn") }
-    is_needed(me, what)
+    if has_start(what, c"list ") { return waiting_list(me, what).ok() }
+    if has_start(what, c"rail ") { return same(what, my(me, c"wantRail")) }
+    if is_for_page(what) { return page_waits(me, what) }
+    !has_start(what, c"more ") || same(what, my(me, c"wantMore"))
 }
 
 // ---- Asking again.

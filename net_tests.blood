@@ -475,8 +475,8 @@ test "a pause of one server holds back only its own pages, and one page goes out
         let now = Rt.media_time()
         let page = get_it(me, c"me", now)
         let others = [
-            ask_net(me, request_for(c"GET", c"http://localhost:1/v1/tracks/a"), k(c"art a"), now),
-            ask_net(me, request_for(c"GET", c"http://localhost:1/v1/tracks/b"), k(c"art b"), now),
+            ask_net(me, request_for(c"GET", c"http://localhost:1/v1/tracks/a"), k(c"large 1"), now),
+            ask_net(me, request_for(c"GET", c"http://localhost:1/v1/tracks/b"), k(c"large 2"), now),
         ]
         asks_for_pause(me, copy_at(page, 0), c"3")
         for q in others { asks_for_pause(me, copy_at(q, 0), c"3") }

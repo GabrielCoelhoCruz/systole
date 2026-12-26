@@ -9,6 +9,13 @@ fn signed_app() -> Obj needs { Rt } {
     let _ = keep(me, c"tokenEnds", amount(Rt.now() + 3000.0))
     me
 }
+/// Somebody else signs in, without a word to the keychain.
+fn sign_in_next(me: Obj) needs { Rt } {
+    let _ = keep(me, c"refresh", k(c"second"))
+    let _ = keep(me, c"token", k(c"t2"))
+    let _ = keep(me, c"tokenEnds", amount(Rt.now() + 3000.0))
+    keep_n(me, c"tokenAsked", 0)
+}
 /// Types in the mini player's field.
 fn look_small(me: Obj, text: std.ffi.CStr) needs { Rt } {
     let _ = keep(me, c"tableSmall", m(new(c"NSTableView"), c"autorelease"))
@@ -180,99 +187,33 @@ test "a playlist that has a song twice still shows both while it is read again" 
     }
 }
 
-test "a silent server isn't asked again about a list that was left, until you are back" {
-    provide { Rt } {
-        let me = net_app()
-        open_at(me, 9, c"a")
-        let _ = keep(kept_list(me, list_path(me)), c"what", k(c"list 9"))
-        let q = get_it(me, c"list 9", 0.0)
-        let has = get_it(me, c"has spotify:artist:a", 0.0)
-        keep_n(me, c"section", 10)
-        pass(me, 0.0, 30.0)
-        assert sent(q) == 1 && sent(has) == 1
-        keep_n(me, c"section", 9)
-        pass(me, 30.5, 40.0)
-        assert sent(q) > 1 && sent(has) > 1
-    }
-}
-
-test "the likes are asked again on any page while the hearts or Home need them" {
-    provide { Rt } {
-        for name in [c"heartsWanted", c"homeLikes"] {
-            let me = net_app()
-            open_at(me, 5, c"")
-            let _ = keep(liked_list(me), c"what", k(c"list 9"))
-            keep_n(me, name, 1)
-            keep_n(me, c"section", 1)
-            let q = get_it(me, c"list 9", 0.0)
-            pass(me, 0.0, 30.0)
-            assert sent(q) > 1
-        }
-    }
-}
-
-test "what Spotify asked to wait isn't asked once its page is left, and the page asks anew when it is back" {
-    provide { Rt } {
-        let me = page_app()
-        open_page(me, 9, k(c"a"), k(c"A"), nil())
-        let one = kept_list(me, list_path(me))
-        for start in [c"list ", c"strip ", c"has "] { told_to_wait(me, take_question(me, start)) }
-        assert count(my(me, c"again")) == 3
-        show_section(me, 1)
-        for _ in 0..3 { tick_again(me) }
-        assert count(my(me, c"later")) == 0 && count(my(me, c"again")) == 0
-        assert !my(one, c"what").ok()
-        show_section(me, 9)
-        assert questions(me, c"list ") == 1
-    }
-}
-
-test "a closed mini player's failed search is not asked again, and opening it searches once more" {
-    provide { Rt } {
-        let me = page_app()
-        let _ = keep(me, c"popover", open_popover())
-        look_small(me, c"moon")
-        let search = take_question(me, c"spot ")
-        assert miss(me, at(search, c"what"), at(search, c"path"))
-        // While it is open it is asked again.
-        ask_again_now(me)
-        assert questions(me, c"spot ") == 1
-        search = take_question(me, c"spot ")
-        assert miss(me, at(search, c"what"), at(search, c"path"))
-        let _ = keep(me, c"popover", m(new(c"NSPopover"), c"autorelease"))
-        for _ in 0..3 { ask_again_now(me) }
-        assert questions(me, c"spot ") == 0
-        assert gi(my(me, c"missed"), c"count") == 0
-        search_small_again(me)
-        assert questions(me, c"spot ") == 1
-        // Only what was cut short.
-        search_small_again(me)
-        assert questions(me, c"spot ") == 1
-    }
-}
-
-test "a mini player's search that was cut short isn't asked for the next account" {
+test "a mini player's search from before a sign-out isn't asked for the next account, however it ended" {
     provide { Rt } {
         for late in [false, true] {
-            let me = page_app()
-            let _ = keep(me, c"popover", open_popover())
-            look_small(me, c"moon")
-            let search = take_question(me, c"spot ")
-            let small = my(me, c"wantSmall")
-            let _ = keep(me, c"popover", m(new(c"NSPopover"), c"autorelease"))
-            if !late {
-                assert miss(me, at(search, c"what"), at(search, c"path"))
-                assert my_n(me, c"smallCut") == 1
+            for shut in [false, true] {
+                let me = signed_app()
+                let _ = keep(me, c"popover", open_popover())
+                look_small(me, c"moon")
+                assert flying_as(me, c"spot small ") == 1
+                let all = my(me, c"flying")
+                let half = item(all, if starts(my(item(all, 0), c"what"), c"spot ") { 0 } else { 1 })
+                let small = my(me, c"wantSmall")
+                if shut { let _ = keep(me, c"popover", m(new(c"NSPopover"), c"autorelease")) }
+                // Spotify's half failed before, or fails now.
+                let task = copy_at(half, 0)
+                if !late { on_done(me, Rt.sel(c"done:"), nil(), task, num(1)) }
+                signed_out(me)
+                if late { on_done(me, Rt.sel(c"done:"), nil(), task, num(1)) }
+                sign_in_next(me)
+                // The open catalogue's half fails only now. It is asked again there, which is no business of Spotify's.
+                assert miss(me, small, k(c"http://127.0.0.1:9/moon"))
+                ask_again_now(me)
+                tick_again(me)
+                assert flying_as(me, c"spot ") == 0 && questions(me, c"spot ") == 0
+                // Words typed from here on are the new account's.
+                look_small(me, c"sun")
+                assert flying_as(me, c"spot small ") == 1
             }
-            signed_out(me)
-            let _ = keep(me, c"refresh", k(c"second"))
-            // The open catalogue's half fails only now.
-            if late { assert miss(me, small, k(c"http://127.0.0.1:9/moon")) }
-            search_small_again(me)
-            assert questions(me, c"spot ") == 0
-            // Words typed from here on are the new account's.
-            look_small(me, c"sun")
-            assert questions(me, c"spot ") == 1
         }
     }
 }
@@ -301,88 +242,6 @@ fn sent_twice(me: Obj, one: Obj) needs { Rt } {
     assert sent(q) == 2
     end_question(me, q)
 }
-test "an answer to a page that was sent twice starts nothing once its list was left, which is read from its start when you are back" {
-    provide { Rt } {
-        for section in [9i64, 12] {
-            let me = page_app()
-            open_page(me, section, k(c"a"), k(c"A"), nil())
-            let step = if section == 9 { 10i64 } else { 50 }
-            let _ = if section == 9 { serve_artist(me, up_to(60), c"A", 1) } else { serve_shows(me, up_to(60), 1) }
-            let one = kept_list(me, list_path(me))
-            let second = take_question(me, c"list ")
-            sent_twice(me, second)
-            show_section(me, 1)
-            // The third song went to the end meanwhile, which this page can't tell.
-            let now = from_to(0, 60)
-            let _ = now.try_remove(3)
-            now.push(900)
-            let page = if section == 9 { found(now, step, c"A") } else { things(step, 10, 60) }
-            list_page(me, at(second, c"what"), page, 200)
-            assert questions(me, c"list ") == 0
-            ask_again_now(me)
-            assert questions(me, c"list ") == 0
-            assert count(my(one, c"rows")) == step + 10
-            show_section(me, section)
-            assert count(my(me, c"rowsAll")) == step + 10
-            let first = take_question(me, c"list ")
-            assert !Rt.get_bo(at(first, c"path"), Rt.sel(c"containsString:"), k(c"&offset="))
-            let _ = mo(my(me, c"later"), c"addObject:", first)
-            let _ = if section == 9 { serve_artist(me, now, c"A") } else { serve_shows(me, now) }
-            let seen = on_screen(me)
-            assert seen.len() >= 50 && seen == now.slice(0, seen.len())
-        }
-    }
-}
-
-test "what waited for a new token isn't sent once its page was left, but a change is" {
-    provide { Rt } {
-        let me = page_app()
-        open_page(me, 9, k(c"a"), k(c"A"), nil())
-        let one = kept_list(me, list_path(me))
-        assert questions(me, c"list ") == 1 && questions(me, c"strip ") == 1 && questions(me, c"has ") == 1
-        like_on_spotify(me, song(3))
-        show_section(me, 1)
-        token_arrived(me, json_of(c"access_token", k(c"fake")), false)
-        for start in [c"list ", c"strip ", c"has "] { assert flying_as(me, start) == 0 }
-        assert flying_as(me, c"did like ") == 1
-        assert !my(one, c"what").ok()
-        show_section(me, 9)
-        for start in [c"list ", c"strip ", c"has "] { assert flying_as(me, start) == 1 }
-    }
-}
-
-test "what a playlist says about itself isn't asked again once it was left, and it loads whole when you are back" {
-    provide { Rt } {
-        let me = page_app()
-        open_page(me, 7, k(c"a"), k(c"A"), nil())
-        let _ = serve(me, up_to(60), c"one")
-        assert my_n(me, c"loaded") == 1
-        for page_first in [true, false] {
-            show_section(me, 1)
-            show_section(me, 7)
-            let page = take_question(me, c"list ")
-            // Its first page waits for the snapshot, and that for Spotify's pause.
-            if page_first { list_page(me, at(page, c"what"), answer(up_to(60), 0), 200) }
-            told_to_wait(me, take_question(me, c"about "))
-            show_section(me, 1)
-            tick_again(me)
-            assert questions(me, c"about ") == 0 && count(my(me, c"again")) == 0
-            // Back before that page came, or after.
-            show_section(me, 7)
-            if !page_first { list_page(me, at(page, c"what"), answer(up_to(60), 0), 200) }
-            assert questions(me, c"list ") == 1
-            let _ = serve(me, up_to(60), c"one")
-            assert on_screen(me) == up_to(60)
-            assert my_n(me, c"loaded") == 1
-        }
-        // While it is open it is asked again.
-        show_section(me, 7)
-        told_to_wait(me, take_question(me, c"about "))
-        tick_again(me)
-        assert questions(me, c"about ") == 1
-    }
-}
-
 test "a sign-out on a playlist takes its name and cover along with its songs" {
     provide { Rt } {
         let me = page_app()
