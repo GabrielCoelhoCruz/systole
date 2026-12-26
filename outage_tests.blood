@@ -650,3 +650,135 @@ test "the name goes at once when another account signs in without a sign-out" {
         assert same(said_from(me), k(c"Playing from Mine"))
     }
 }
+
+/// The next page of the open list as Spotify has it now, `n` entries long where it asked from.
+fn say_next(me: Obj, ids: Vec<i64>) needs { Rt } {
+    if my_n(me, c"section") == 9 { let _ = serve_artist(me, ids, c"A", 1) } else if my_n(me, c"section") == 12 { let _ = serve_shows(me, ids, 1) } else { say_page(me, ids) }
+}
+fn ids_shown(me: Obj) -> Vec<i64> needs { Rt } { on_screen(me) }
+fn list_opened(section: i64) -> Obj needs { Rt } {
+    let me = visiting_app()
+    if section == 9 { visit_artist(me, c"a", c"A") } else { open_page(me, section, nil(), k(c"L"), nil()) }
+    me
+}
+
+test "a list whose order changed between two pages is read once more, and then is right" {
+    provide { Rt } {
+        // An artist's songs and your podcasts.
+        for section in [9i64, 12] {
+            let first: u64 = if section == 9 { 9 } else { 49 }
+            let old = up_to(if section == 9 { 50 } else { 120 })
+            let now = swapped(old.len().to_i64(), first, first + 1)
+            for fails in [true, false] {
+                let me = list_opened(section)
+                say_next(me, old)
+                if fails {
+                    lose_page(me)
+                    ask_again_now(me)
+                }
+                let n: i64 = 0
+                while questions(me, c"list ") > 0 && n < 50 {
+                    say_next(me, now)
+                    n += 1
+                }
+                assert !all_once(ids_shown(me))
+                // Later, without a visit in between.
+                ask_again_now(me)
+                assert questions(me, c"list ") == 1
+                while questions(me, c"list ") > 0 && n < 50 {
+                    say_next(me, now)
+                    n += 1
+                }
+                assert ids_shown(me) == now
+                ask_again_now(me)
+                assert questions(me, c"list ") == 0
+            }
+        }
+    }
+}
+
+test "a podcast that was taken away between two pages is noticed, as there are fewer" {
+    provide { Rt } {
+        let me = list_opened(12)
+        say_next(me, up_to(120))
+        let now = up_to(120)
+        let _ = now.try_remove(3)
+        while questions(me, c"list ") > 0 { say_next(me, now) }
+        ask_again_now(me)
+        assert questions(me, c"list ") == 1
+        while questions(me, c"list ") > 0 { say_next(me, now) }
+        assert ids_shown(me) == now
+    }
+}
+
+test "a list that changes at every reading is read again only once in a visit" {
+    provide { Rt } {
+        let me = list_opened(9)
+        let read: i64 = 0
+        for _ in 0..5 {
+            while questions(me, c"list ") > 0 {
+                // One song comes on both pages each time.
+                say_next(me, if read % 5 == 0 { up_to(50) } else { swapped(50, 9, 10) })
+                read += 1
+            }
+            ask_again_now(me)
+        }
+        assert read == 10
+        // A search can count its finds differently on every page, and that alone says nothing.
+        let steady = list_opened(9)
+        say_next(steady, up_to(200))
+        while questions(steady, c"list ") > 0 { say_next(steady, up_to(190)) }
+        ask_again_now(steady)
+        assert questions(steady, c"list ") == 0
+        // A page that isn't open any more waits for the next visit.
+        let gone = list_opened(9)
+        say_next(gone, up_to(50))
+        while questions(gone, c"list ") > 0 { say_next(gone, swapped(50, 9, 10)) }
+        leave(gone)
+        ask_again_now(gone)
+        assert questions(gone, c"list ") == 0
+    }
+}
+
+test "likes, albums and playlists are read as before when a song comes twice" {
+    provide { Rt } {
+        for section in [5i64, 7, 8] {
+            let me = list_app()
+            open_at(me, section, c"a")
+            if section == 7 { say_mark(me, k(c"one")) }
+            let now = swapped(120, 49, 50)
+            say_page(me, up_to(120))
+            say_page(me, now)
+            say_page(me, now)
+            assert !all_once(on_screen(me)) && questions(me, c"list ") == 0
+            assert !my(kept_list(me, list_path(me)), c"askAt").ok()
+        }
+    }
+}
+
+test "songs stay on screen while a list is read once more, also when that is cut short" {
+    provide { Rt } {
+        for section in [9i64, 12] {
+            let me = list_opened(section)
+            // Those around the end of the second page went to the top.
+            let page: i64 = if section == 9 { 10 } else { 50 }
+            let old = up_to(page * 5)
+            let now = from_to(page, page * 2 + 1)
+            for i in 0..page { now.push(i) }
+            for i in page * 2 + 1..page * 5 { now.push(i) }
+            say_next(me, old)
+            say_next(me, old)
+            while questions(me, c"list ") > 0 { say_next(me, now) }
+            let before = ids_shown(me)
+            assert before.len() == old.len() && !all_once(before)
+            ask_again_now(me)
+            say_next(me, now)
+            assert ids_shown(me) == before
+            lose_page(me)
+            assert ids_shown(me) == before
+            ask_again_now(me)
+            while questions(me, c"list ") > 0 { say_next(me, now) }
+            assert ids_shown(me) == now
+        }
+    }
+}
