@@ -83,7 +83,7 @@ fn search(me: Obj, text: Obj, small: bool) needs { Rt } {
 }
 
 /// Search results: this Mac first, then Spotify, then the open catalogue.
-priv fn show_found(me: Obj, small: bool) needs { Rt } {
+fn show_found(me: Obj, small: bool) needs { Rt } {
     let rows = copy_list(my(me, if small { c"matchSmall" } else { c"matchLarge" }))
     let _ = mo(rows, c"addObjectsFromArray:", copy_list(my(me, if small { c"spotSmall" } else { c"spotLarge" })))
     let _ = mo(rows, c"addObjectsFromArray:", copy_list(my(me, if small { c"openSmall" } else { c"openLarge" })))
