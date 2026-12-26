@@ -24,16 +24,21 @@ fn place(tracks: Obj, id: Obj) -> i64 needs { Rt } {
 fn fetch(me: Obj, address: Obj, what: Obj) needs { Rt } {
     let url = mo(cls(c"NSURL"), c"URLWithString:", address)
     if !url.ok() { return }
-    fetch_request(me, mo(cls(c"NSURLRequest"), c"requestWithURL:", url), what)
+    let _ = fetch_request(me, mo(cls(c"NSURLRequest"), c"requestWithURL:", url), what)
 }
 
-fn fetch_request(me: Obj, request: Obj, what: Obj) needs { Rt } {
-    if is_demo() { return }
+fn fetch_request(me: Obj, request: Obj, what: Obj) -> Obj needs { Rt } {
+    if is_demo() { return nil() }
     let task = mo(my(me, c"net"), c"dataTaskWithRequest:", request)
     let _ = mo(task, c"setTaskDescription:", what)
     let _ = keep(task, c"bytes", m(cls(c"NSMutableData"), c"data"))
     let _ = m(task, c"resume")
+    task
 }
+/// Marks a question to Spotify with the sign-in it was asked for. The marks start at one, as other questions have none.
+fn for_account(me: Obj, task: Obj) needs { Rt } { if task.ok() { keep_n(task, c"signIn", my_n(me, c"signIns") + 1) } }
+/// Whether this was asked before signing out, or in as somebody else. Its answer is about that account.
+fn is_from_before(me: Obj, task: Obj) -> bool needs { Rt } { my(task, c"signIn").ok() && my_n(task, c"signIn") != my_n(me, c"signIns") + 1 }
 
 /// Sets when to ask again for what `o` waits for, later after each failure; `due` tells when it is time.
 fn put_off(o: Obj) needs { Rt } {
@@ -74,6 +79,8 @@ fn search(me: Obj, text: Obj, small: bool) needs { Rt } {
     let what = ask(me, address, small)
     if !small {
         let _ = keep(me, c"searchedFor", text)
+        // What comes now is newer, also when the page is left before all of it is there.
+        forget_list(me, kept_list(me, search_path(text)))
         let _ = keep(me, c"spotNote", nil())
         keep_n(me, c"openFailed", 0)
     }
@@ -108,10 +115,7 @@ fn keep_found(me: Obj) needs { Rt } {
     let _ = keep(one, c"shelf", copy_list(my(strip, c"rows")))
     let _ = keep(one, c"shelfNext", my(strip, c"next"))
     // More of the same results makes the first ones no newer.
-    if !same(my(one, c"asked"), my(me, c"foundBy")) {
-        let _ = keep(one, c"asked", my(me, c"foundBy"))
-        let _ = keep(one, c"readAt", right_now())
-    }
+    let _ = keep(one, c"readAt", my(me, c"foundAt"))
     make_room(me)
 }
 /// Shows a search as it was left, without asking. False when it isn't kept or was too long ago.
@@ -119,7 +123,7 @@ fn found_before(me: Obj, words: Obj) -> bool needs { Rt } {
     let one = kept_list(me, search_path(words))
     if !my(me, c"refresh").ok() || !is_fresh(one, c"readAt", FOUND_HOLDS) { return false }
     let _ = keep(me, c"searchedFor", words)
-    let _ = keep(me, c"foundBy", my(one, c"asked"))
+    let _ = keep(me, c"foundAt", my(one, c"readAt"))
     let _ = keep(me, c"matchLarge", local_matches(me, words))
     let _ = keep(me, c"spotLarge", my(one, c"rows"))
     let _ = keep(me, c"openLarge", my(one, c"open"))
@@ -130,6 +134,16 @@ fn found_before(me: Obj, words: Obj) -> bool needs { Rt } {
     show_strip(me, copy_list(my(one, c"shelf")), my(one, c"shelfNext"))
     show_found(me, false)
     true
+}
+
+/// Takes Spotify's part out of both searches, for when its account goes.
+fn forget_found(me: Obj) needs { Rt } {
+    for small in [false, true] {
+        let name = if small { c"spotSmall" } else { c"spotLarge" }
+        let had = count(my(me, name)) > 0
+        let _ = keep(me, name, nil())
+        if had && (if small { my(me, c"wantSmall").ok() } else { my_n(me, c"section") == 4 }) { show_found(me, small) }
+    }
 }
 
 /// Songs on this Mac whose title or artist has the text.
@@ -177,6 +191,11 @@ pub fn on_done(this: Obj, cmd: Sel, session: Obj, task: Obj, problem: Obj) needs
     let art = if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"art ")) { mi(what, c"substringFromIndex:", 4) } else { nil() }
     // Before anything else, as a cover that has to come later doesn't hold up the others.
     if art.ok() { end_turn(this, art) }
+    if is_from_before(this, task) {
+        // Lists wait until every change is through.
+        if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"did ")) { keep_n(this, c"changesOut", my_n(this, c"changesOut") - 1) }
+        return
+    }
     if asked_too_fast(this, task, what) { return }
     let answer = m(task, c"response")
     // Half an answer is no answer.
@@ -274,7 +293,7 @@ fn found_spotify(me: Obj, question: Obj, json: Obj, code: i64) needs { Rt } {
             turn_page(me, at(json, c"tracks"))
             strip_arrived(me, json)
         }
-        let _ = keep(me, c"foundBy", question)
+        let _ = keep(me, c"foundAt", right_now())
         keep_found(me)
     }
     show_found(me, small)

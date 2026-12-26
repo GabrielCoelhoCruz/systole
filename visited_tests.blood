@@ -314,7 +314,8 @@ test "signing out, in, or turning out to be someone else leaves no page and no s
             let _ = keep(me, c"later", list())
             go_back(me)
             assert results(me).len() == 0
-            assert (questions(me, c"spot ") > 0) == (how > 0)
+            // Without its sign-in or its account, the search isn't there to go back to.
+            assert (questions(me, c"spot ") > 0) == (how == 1)
         }
     }
 }
@@ -381,7 +382,7 @@ test "Liked songs that were saved long ago outlast the artists seen since" {
 test "a shelf that comes last makes room too" {
     provide { Rt } {
         let me = visiting_app()
-        for list_of in [(c"a", 2000i64), (c"b", 2000i64), (c"c", 1950i64)] {
+        for list_of in [(c"a", 2000i64), (c"b", 2000i64), (c"c", 1946i64)] {
             open_at(me, 7, list_of.0)
             let _ = serve(me, up_to(list_of.1), c"one")
         }
@@ -392,5 +393,246 @@ test "a shelf that comes last makes room too" {
         serve_shelf(me, 0, 10, 10)
         assert kept_songs(me) <= MOST_KEPT
         assert kept_list(me, k(c"/artists/a")).ok()
+    }
+}
+
+// ---- What a review found.
+
+/// Presses Show all over the shelf.
+fn press_all(me: Obj) needs { Rt } { on_act(me, Rt.sel(c"act:"), my(my(me, c"strip"), c"all")) }
+/// An artist seen before, open again, with the question about the records still out.
+fn waiting_artist() -> Obj needs { Rt } {
+    let me = seen_artist(c"a")
+    visit_artist(me, c"a", c"A")
+    me
+}
+
+test "signing out while a kept page waits for Spotify leaves none of it on screen, nor under Show all or Back" {
+    provide { Rt } {
+        for section in [9i64, 12i64, 14i64] {
+            for all in [false, true] {
+                let me = visiting_app()
+                open_page(me, section, k(c"a"), k(c"A"), nil())
+                let one = take_question(me, c"list ")
+                list_page(me, at(one, c"what"), if section == 14 { answer(up_to(20), 0) } else if section == 12 { things(0, 20, 20) } else { found(up_to(10), 0, c"A") }, 200)
+                put(my(me, c"home"), c"owner", k(c"me"))
+                shelf_came(me, at(take_question(me, c"strip "), c"what"), if section == 12 { json_of(c"items", list()) } else { things(0, 20, 20) }, 200)
+                leave(me)
+                open_page(me, section, k(c"a"), k(c"A"), nil())
+                assert count(my(me, c"rowsAll")) > 0
+                assert section == 12 || shelf_ids(me) == up_to(20)
+                if all { press_all(me) }
+                signed_out(me)
+                assert shelf_ids(me).len() == 0
+                assert count(my(me, c"rowsAll")) == 0 && count(my(me, c"rowsLarge")) == 0
+                assert count(my(me, c"openShelf")) == 0 && !my(me, c"openNext").ok()
+                press_all(me)
+                assert count(my(me, c"rowsAll")) == 0
+                go_back(me)
+                go_back(me)
+                assert count(my(me, c"rowsAll")) == 0 && shelf_ids(me).len() == 0
+            }
+        }
+    }
+}
+
+test "signing out leaves only this Mac's songs in an open search" {
+    provide { Rt } {
+        let me = visiting_app()
+        let _ = keep(me, c"local", mo(cls(c"NSArray"), c"arrayWithObject:", json_of(c"title", k(c"7 moon"))))
+        look_for(me, c"moon")
+        serve_search(me, [1, 2])
+        strip_arrived(me, json_of(c"artists", things(0, 3, 3)))
+        assert results(me) == [7, 1, 2, 800] && shelf_ids(me).len() == 3
+        signed_out(me)
+        assert my_n(me, c"section") == 4
+        assert results(me) == [7, 800] && shelf_ids(me).len() == 0
+    }
+}
+
+test "someone else's account leaves nothing under Show all or Back" {
+    provide { Rt } {
+        let me = visiting_app()
+        put(my(me, c"home"), c"owner", k(c"someone"))
+        let _ = keep(me, c"nextShelf", copy_list(each_row(at(things(0, 5, 5), c"items"), c"none", true)))
+        open_page(me, 11, nil(), k(c"Your top artists"), nil())
+        assert count(my(me, c"rowsAll")) == 5
+        visit_artist(me, c"a", c"A")
+        i_am(me, k(c"me"))
+        assert my_n(me, c"section") == 9
+        go_back(me)
+        assert count(my(me, c"openShelf")) == 0 && (my_n(me, c"section") != 11 || count(my(me, c"rowsAll")) == 0)
+    }
+}
+
+test "Show all takes the records that come after it opened, and goes on after those" {
+    provide { Rt } {
+        for back in [false, true] {
+            let me = waiting_artist()
+            let shelf = take_question(me, c"strip ")
+            press_all(me)
+            assert on_screen(me) == up_to(10)
+            // Until then a next page would be of another list.
+            want_more(me, 9)
+            assert questions(me, c"more ") == 0
+            if back {
+                // Left and come back to, the question is asked again.
+                open_page(me, 8, k(c"b"), k(c"B"), nil())
+                go_back(me)
+                assert on_screen(me) == up_to(10)
+                shelf = take_question(me, c"strip ")
+                assert shelf.ok()
+                want_more(me, 9)
+                assert questions(me, c"more ") == 0
+            }
+            // The first record is gone.
+            shelf_came(me, at(shelf, c"what"), things(1, 10, 29), 200)
+            assert on_screen(me) == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+            want_more(me, 9)
+            assert questions(me, c"more ") == 1
+            let next = take_question(me, c"more ")
+            assert Rt.get_bo(at(next, c"path"), Rt.sel(c"hasSuffix:"), k(c"&offset=10"))
+            more_arrived(me, things(11, 10, 29), 200)
+            assert on_screen(me).len() == 20 && on_screen(me)[10] == 11
+            // The artist's page has the new ones too, and reads the songs again.
+            leave(me)
+            visit_artist(me, c"a", c"A")
+            assert shelf_ids(me)[0] == 1
+            assert questions(me, c"list ") == 1
+        }
+    }
+}
+
+test "Show all goes on with what it has when Spotify refuses the records" {
+    provide { Rt } {
+        let me = waiting_artist()
+        let what = at(take_question(me, c"strip "), c"what")
+        press_all(me)
+        shelf_came(me, what, nil(), 503)
+        want_more(me, 9)
+        assert questions(me, c"more ") == 0
+        shelf_came(me, what, nil(), 404)
+        assert on_screen(me) == up_to(10)
+        want_more(me, 9)
+        assert questions(me, c"more ") == 1
+    }
+}
+
+test "Back to a search that was repeated never shows the results from before" {
+    provide { Rt } {
+        let me = visiting_app()
+        look_for(me, c"moon")
+        serve_search(me, [1, 2])
+        look_for(me, c"moon")
+        // Spotify's half is new, the other one isn't there yet.
+        found_spotify(me, my(me, c"wantLarge"), found([3, 4], 0, c"A"), 200)
+        visit_artist(me, c"a", c"A")
+        assert back_asks(me)
+        assert results(me).len() == 0
+        serve_search(me, [3, 4])
+        assert results(me) == [3, 4, 800]
+    }
+}
+
+test "liking whole playlists doesn't let the kept lists grow past their limit" {
+    provide { Rt } {
+        let me = visiting_app()
+        open_at(me, 5, c"")
+        let _ = serve(me, up_to(2000), c"")
+        let first: i64 = 10000
+        for id in [c"a", c"b"] {
+            open_at(me, 7, id)
+            let songs: Vec<i64> = []
+            for i in 0..2000i64 { songs.push(first + i) }
+            let _ = serve(me, songs, c"one")
+            list_liked(me, mo(uris_of(my(me, c"rowsAll")), c"componentsJoinedByString:", k(c",")), true)
+            first += 10000
+        }
+        let _ = keep(me, c"likesSave", nil())
+        let likes = liked_list(me)
+        assert count(my(likes, c"rows")) == LONGEST && my_n(likes, c"total") == 6000
+        assert spot_of(m(my(likes, c"rows"), c"lastObject")) + 1 == my_n(likes, c"reached")
+        assert kept_songs(me) <= MOST_KEPT
+        open_at(me, 7, c"c")
+        let _ = serve(me, up_to(2000), c"one")
+        assert kept_songs(me) <= MOST_KEPT
+        assert liked_list(me).ok() && kept_list(me, list_path(me)).ok()
+    }
+}
+
+test "searches that found nothing are let go of too, once they are old" {
+    provide { Rt } {
+        let me = visiting_app()
+        for i in 0..50i64 {
+            look_for(me, c"x")
+            let _ = keep(me, c"searchedFor", number_word(i))
+            found_spotify(me, my(me, c"wantLarge"), found([], 0, c"A"), 200)
+            found_open(me, my(me, c"wantLarge"), from_json(c"{\"data\":[]}"))
+        }
+        assert count(my(me, c"lists")) == 50
+        // Each takes some room, also with nothing in it.
+        assert kept_songs(me) >= 50
+        let all = my(me, c"lists")
+        for i in 0..50i64 { long_ago(item(all, i), c"readAt", 601.0) }
+        visit_artist(me, c"a", c"A")
+        assert count(my(me, c"lists")) == 1
+    }
+}
+
+test "more of an old search's results makes it no newer" {
+    provide { Rt } {
+        let me = visiting_app()
+        look_for(me, c"moon")
+        serve_search(me, up_to(30))
+        long_ago(kept_list(me, search_path(k(c"moon"))), c"readAt", 599.5)
+        visit_artist(me, c"a", c"A")
+        assert !back_asks(me)
+        ask_more(me, my(me, c"openNext"))
+        more_arrived(me, found(up_to(30), 10, c"A"), 200)
+        assert Rt.now() - number(my(kept_list(me, search_path(k(c"moon"))), c"readAt")) > 599.0
+    }
+}
+
+test "a card shows the new name of the same record" {
+    provide { Rt } {
+        let me = waiting_artist()
+        let fresh = things(0, 10, 30)
+        put(item(at(fresh, c"items"), 0), c"name", k(c"New name"))
+        let before = m(my(my(me, c"strip"), c"cards"), c"views")
+        shelf_came(me, at(take_question(me, c"strip "), c"what"), fresh, 200)
+        let cards = m(my(my(me, c"strip"), c"cards"), c"views")
+        assert same(at(my(item(cards, 0), c"row"), c"title"), k(c"New name"))
+        // The same again keeps the card, so its cover doesn't blink.
+        fill_shelf(me, my(me, c"strip"), record_rows(at(fresh, c"items")))
+        assert item(m(my(my(me, c"strip"), c"cards"), c"views"), 0).raw == item(cards, 0).raw
+        assert count(before) == count(cards)
+    }
+}
+
+test "an answer to who was signed in before doesn't count, whatever it is" {
+    provide { Rt } {
+        let me = visiting_app()
+        let tasks: Vec<Obj> = []
+        // Questions that are made but never sent, each marked as the app marks what it asks Spotify.
+        for what in [c"has spotify:track:1", c"did like spotify:track:1", c"token"] {
+            let task = mo(my(me, c"net"), c"dataTaskWithURL:", mo(cls(c"NSURL"), c"URLWithString:", k(c"http://127.0.0.1:9/")))
+            let _ = mo(task, c"setTaskDescription:", k(what))
+            let _ = keep(task, c"bytes", mi(k(if same(k(what), k(c"token")) { c"{\"access_token\":\"old\",\"refresh_token\":\"old\"}" } else { c"[true]" }), c"dataUsingEncoding:", 4))
+            for_account(me, task)
+            assert !is_from_before(me, task)
+            tasks.push(task)
+        }
+        keep_n(me, c"changesOut", 1)
+        signed_out(me)
+        for task in tasks {
+            assert is_from_before(me, task)
+            on_done(me, Rt.sel(c"done:"), nil(), task, nil())
+        }
+        assert gi(my(me, c"savedIds"), c"count") == 0
+        assert !my(me, c"token").ok() && !my(me, c"refresh").ok()
+        // The change is through, so it holds up nothing of the next account.
+        assert my_n(me, c"changesOut") == 0
+        let open = mo(my(me, c"net"), c"dataTaskWithURL:", mo(cls(c"NSURL"), c"URLWithString:", k(c"http://127.0.0.1:9/")))
+        assert !is_from_before(me, open)
     }
 }

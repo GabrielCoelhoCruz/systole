@@ -359,16 +359,21 @@ fn shelf(me: Obj, name: std.ffi.CStr, title: std.ffi.CStr) -> Obj needs { Rt } {
     s
 }
 
+/// Whether two rows look the same on a card, and its names lead to the same place.
+fn same_card(old: Obj, new: Obj) -> bool needs { Rt } {
+    for name in [c"id", c"title", c"artist", c"art", c"singerName", c"singerId"] { if (at(old, name).ok() || at(new, name).ok()) && !same(at(old, name), at(new, name)) { return false } }
+    true
+}
 fn fill_shelf(me: Obj, s: Obj, rows: Obj) needs { Rt } {
     let _ = keep(s, c"rows", rows)
     let _ = mb(s, c"setHidden:", count(rows) == 0)
     let cards = my(s, c"cards")
     let old = copy_list(m(cards, c"views"))
     let n = std.num.min(count(rows), cards_across(me))
-    // Only the cards that fit; `refill` adds more to a wider window. The same row in the same place keeps its card, so covers don't blink as shelves fill.
+    // Only the cards that fit; `refill` adds more to a wider window. A row that looks the same in the same place keeps its card, so covers don't blink as shelves fill.
     for i in 0..count(old) {
         let card = item(old, i)
-        if i >= n || !same(at(my(card, c"row"), c"id"), at(item(rows, i), c"id")) {
+        if i >= n || !same_card(my(card, c"row"), item(rows, i)) {
             for j in i..count(old) {
                 let _ = mo(cards, c"removeView:", item(old, j))
             }
@@ -556,7 +561,7 @@ fn home_page(me: Obj) -> Obj needs { Rt } {
 fn here(me: Obj) -> Obj needs { Rt } {
     let d = dict()
     put(d, c"section", num(my_n(me, c"section")))
-    for name in [c"openList", c"openTitle", c"openArt", c"openShelf", c"openNext"] { let v = my(me, name)
+    for name in [c"openList", c"openTitle", c"openArt", c"openShelf", c"openNext", c"shelfAsk"] { let v = my(me, name)
         if v.ok() { let _ = moo(d, c"setObject:forKey:", v, k(name)) } }
     if my_n(me, c"section") == 4 {
         // A later search writes over these. The songs aren't kept, as the way back can be long; that page loads again.
@@ -567,7 +572,17 @@ fn here(me: Obj) -> Obj needs { Rt } {
 }
 /// Takes up what `here` wrote down; showing it is left to the caller.
 fn go_to(me: Obj, spot: Obj) needs { Rt } {
-    for name in [c"openList", c"openTitle", c"openArt", c"openShelf", c"openNext"] { let _ = keep(me, name, mo(spot, c"objectForKey:", k(name))) }
+    for name in [c"openList", c"openTitle", c"openArt", c"openShelf", c"openNext", c"shelfAsk"] { let _ = keep(me, name, mo(spot, c"objectForKey:", k(name))) }
+}
+/// The way back, what a search covers and what is under Show all may be of another account, so they go.
+fn forget_pages(me: Obj) needs { Rt } {
+    let _ = keep(me, c"trail", list())
+    let _ = mb(my(me, c"back"), c"setHidden:", true)
+    for name in [c"openShelf", c"nextShelf", c"nextPages", c"shelfAsk", c"wantPage"] { let _ = keep(me, name, nil()) }
+    if my_n(me, c"before") > 4 {
+        keep_n(me, c"before", 10)
+        for name in [c"beforeOpen", c"beforeRows"] { let _ = keep(me, name, nil()) }
+    }
 }
 /// Goes to a page, remembering this one for Back.
 fn open_page(me: Obj, section: i64, id: Obj, title: Obj, art: Obj) needs { Rt } {
@@ -796,17 +811,34 @@ fn found_rows(json: Obj) -> Obj needs { Rt } {
     rows
 }
 /// The answer for the shelf above the open list. A no, or anything that isn't a shelf, tells nothing: what is there stays.
+/// It can also come after Show all was pressed. Then it takes the place of what is there, so the next pages go on after it.
 fn shelf_came(me: Obj, what: Obj, json: Obj, code: i64) needs { Rt } {
-    if page_waits(me, what) && how_it_ended(code, is_a(at(json, c"items"), c"NSArray")) == Ended.Answered { strip_arrived(me, json) }
+    // Without an answer it is asked again.
+    if !page_waits(me, what) || unanswered(code) { return }
+    let ask = my(me, c"shelfAsk")
+    for name in [c"shelfAsk", c"wantPage"] { let _ = keep(me, name, nil()) }
+    if how_it_ended(code, is_a(at(json, c"items"), c"NSArray")) != Ended.Answered {
+        // Rows that are drawn again can ask for the next page.
+        reload(me)
+        return
+    }
+    let section = gi(at(ask, c"section"), c"integerValue")
+    let rows = if section == 14 { each_row(at(json, c"items"), c"none", true) } else if section == 12 { episode_rows(at(json, c"items"), nil()) } else { record_rows(at(json, c"items")) }
+    // Only an artist's records go on under Show all.
+    let next = if section == 9 { next_pages(pages(at(ask, c"path")), json) } else { nil() }
+    if my_n(me, c"section") == 11 {
+        let _ = keep(me, c"openNext", next)
+        show_list(me, rows)
+    } else { show_strip(me, rows, next) }
+    learn_shelf(me, kept_list(me, at(ask, c"list")), rows, next, total_of(json))
 }
-/// The albums above an artist's songs, or the artists and albums above search results.
-fn strip_arrived(me: Obj, json: Obj) needs { Rt } {
-    let section = my_n(me, c"section")
-    let rows = if section == 14 { each_row(at(json, c"items"), c"none", true) } else if section == 12 { episode_rows(at(json, c"items"), nil()) } else if section == 9 { record_rows(at(json, c"items")) } else { found_rows(json) }
-    // Only an artist's records and what a search finds go on under Show all.
-    let next = next_pages(if section == 9 { pages(shelf_path(me)) } else { my(my(me, c"strip"), c"next") }, json)
-    show_strip(me, rows, next)
-    if section != 4 { learn_shelf(me, rows, next, total_of(json)) }
+/// The artists and albums above search results.
+fn strip_arrived(me: Obj, json: Obj) needs { Rt } { show_strip(me, found_rows(json), next_pages(my(my(me, c"strip"), c"next"), json)) }
+fn empty_strip(me: Obj) needs { Rt } {
+    let strip = my(me, c"strip")
+    if !strip.ok() { return }
+    fill_shelf(me, strip, list())
+    let _ = keep(strip, c"next", nil())
 }
 fn show_strip(me: Obj, rows: Obj, next: Obj) needs { Rt } {
     let section = my_n(me, c"section")
@@ -845,7 +877,8 @@ fn turn_page(me: Obj, json: Obj) needs { Rt } { let _ = keep(me, c"openNext", ne
 fn want_more(me: Obj, row: i64) needs { Rt } {
     let next = my(me, c"openNext")
     let section = my_n(me, c"section")
-    if !next.ok() || my(me, c"wantMore").ok() || gi(at(next, c"offset"), c"integerValue") == 0 { return }
+    // While the first page is asked for anew, the next one could be of another list.
+    if !next.ok() || my(me, c"wantMore").ok() || my(me, c"shelfAsk").ok() || gi(at(next, c"offset"), c"integerValue") == 0 { return }
     let end = if section == 4 { count(my(me, c"matchLarge")) + count(my(me, c"spotLarge")) } else { count(my(me, c"rowsLarge")) }
     if row + 4 >= end { ask_more(me, next) }
 }

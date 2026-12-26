@@ -1362,11 +1362,10 @@ fn mark_section(me: Obj, section: i64) needs { Rt } {
     let _ = mb(my(me, c"back"), c"setHidden:", section < 7 || section == 10 || count(my(me, c"trail")) == 0)
     let _ = mb(my(me, c"allow"), c"setHidden:", true)
     let _ = mb(my(me, c"keepPage"), c"setHidden:", true)
-    fill_shelf(me, my(me, c"strip"), list())
-    let _ = keep(my(me, c"strip"), c"next", nil())
+    empty_strip(me)
     // An answer for the page that was open is no use to this one.
     for name in [c"wantMore", c"wantPage"] { let _ = keep(me, name, nil()) }
-    if section != 11 { let _ = keep(me, c"openNext", nil()) }
+    if section != 11 { for name in [c"openNext", c"shelfAsk"] { let _ = keep(me, name, nil()) } }
     write(my(me, c"about"), k(c""))
     let _ = mo(my(me, c"tableLarge"), c"deselectAll:", nil())
     page_art(me)
@@ -1389,7 +1388,9 @@ fn show_section(me: Obj, section: i64) needs { Rt } {
         if my(me, c"nextShelf").ok() {
             let _ = keep(me, c"openShelf", my(me, c"nextShelf"))
             let _ = keep(me, c"openNext", my(me, c"nextPages"))
-        }
+            // The page that this shelf is on may still wait for a newer one.
+            let _ = keep(me, c"wantPage", at(my(me, c"shelfAsk"), c"what"))
+        } else { send_shelf_ask(me) }
         let _ = keep(me, c"nextShelf", nil())
     }
     let rows = if section == 11 { my(me, c"openShelf") } else if section == 1 { my(me, c"local") } else if section == 2 { my(me, c"liked") } else if section == 3 { my(me, c"queue") } else { list() }
@@ -1436,6 +1437,7 @@ fn return_from_search(me: Obj) needs { Rt } {
     keep_n(my(me, c"tableLarge"), c"cursor", 0)
     let _ = keep(me, c"rowsAll", rows)
     status(me, k(c""))
+    if section == 11 { send_shelf_ask(me) }
     // It may have been loading still, and it can have changed since. A podcast that was whole isn't read again just for a search.
     if list_path(me).ok() && !(section == 13 && my_n(me, c"loaded") == 1) { list_open(me) }
     // The sidebar went on without the page.
