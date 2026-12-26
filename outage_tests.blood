@@ -755,3 +755,30 @@ test "likes, albums and playlists are read as before when a song comes twice" {
         }
     }
 }
+
+test "songs stay on screen while a list is read once more, also when that is cut short" {
+    provide { Rt } {
+        for section in [9i64, 12] {
+            let me = list_opened(section)
+            // Those around the end of the second page went to the top.
+            let page: i64 = if section == 9 { 10 } else { 50 }
+            let old = up_to(page * 5)
+            let now = from_to(page, page * 2 + 1)
+            for i in 0..page { now.push(i) }
+            for i in page * 2 + 1..page * 5 { now.push(i) }
+            say_next(me, old)
+            say_next(me, old)
+            while questions(me, c"list ") > 0 { say_next(me, now) }
+            let before = ids_shown(me)
+            assert before.len() == old.len() && !all_once(before)
+            ask_again_now(me)
+            say_next(me, now)
+            assert ids_shown(me) == before
+            lose_page(me)
+            assert ids_shown(me) == before
+            ask_again_now(me)
+            while questions(me, c"list ") > 0 { say_next(me, now) }
+            assert ids_shown(me) == now
+        }
+    }
+}

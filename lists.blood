@@ -383,7 +383,8 @@ fn comes_again(ids: Obj, rows: Obj) -> bool needs { Rt } {
 fn shown(one: Obj) -> Obj needs { Rt } {
     let coming = my(one, c"coming")
     let rows = my(one, c"rows")
-    if !coming.ok() { return rows }
+    // Read again by itself, it changes on screen only once it is whole: the network can still fail halfway.
+    if !coming.ok() || my_n(one, c"reread") == 1 { return rows }
     let out = copy_list(coming)
     let old = place(rows, at(m(coming, c"lastObject"), c"id"))
     let there = if my_n(one, c"section") == 7 { nil() } else { ids_of(coming) }
