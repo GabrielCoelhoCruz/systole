@@ -527,10 +527,10 @@ fn toggle(me: Obj) needs { Rt } {
     if my(me, c"pickBy").ok() { drop_early(me) } else if !current(me).ok() { choose(me, my(me, c"rowsLarge"), 0) } else if is_spotify(current(me)) {
         // With nothing loaded yet, as after a restart, the song has to be asked for by name.
         if my_n(me, c"spPlaying") == 1 {
-            say(me, c"pause")
-            by_hand(me)
+            pause_spotify(me)
         } else if my(me, c"spUri").ok() && spotify_position(me) > 0.0 {
             say(me, c"play")
+            let _ = keep(me, c"pausedAt", nil())
             by_hand(me)
         } else if my_n(me, c"follow") == 1 {
             // Another app's queue: `start` would save it over Systole's own. One that has ended needs its song named.

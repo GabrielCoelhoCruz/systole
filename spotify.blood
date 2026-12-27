@@ -319,9 +319,7 @@ fn soloist_says(me: Obj, json: Obj) needs { Rt } {
     // Whether the sound comes out here or on another of your devices.
     if at(json, c"is_active").ok() {
         let here = number(at(json, c"is_active")) > 0.0
-        let uri = at(at(json, c"item"), c"uri")
-        // A song that starts together with a move to another device was chosen there. It isn't what follows here.
-        if my_n(me, c"spHere") == 1 && !here && gi(uri, c"length") > 0 && !same(uri, my(me, c"spUri")) && !same(uri, my(me, c"spNext")) { keep_n(me, c"spNear", 0) }
+        if my_n(me, c"spHere") == 1 && !here { let _ = keep(me, c"leftAt", amount(Rt.media_time())) }
         keep_n(me, c"spHere", if here { 1 } else { 0 })
     }
     if same(kind, k(c"playback_state")) || same(kind, k(c"playback_changed")) {
@@ -351,6 +349,10 @@ fn soloist_says(me: Obj, json: Obj) needs { Rt } {
     if same(kind, k(c"options_changed")) { follow_options(me, at(json, c"options")) }
     if same(kind, k(c"track_changed")) {
         let before = my(me, c"spUri")
+        // With one song that repeats, the next is that song again.
+        if my_n(me, c"follow") == 0 && my_n(me, c"spNear") == 1 && my_n(me, c"spQueued") == 1 && same(at(at(json, c"item"), c"uri"), before) && same(before, my(me, c"spNext")) {
+            for name in [c"spNear", c"spQueued"] { keep_n(me, name, 0) }
+        }
         spotify_item(me, at(json, c"item"))
         // The position known so far is of the song before, and would soon be taken for the end of this one.
         if !same(my(me, c"spUri"), before) {
@@ -462,8 +464,10 @@ fn spotify_item(me: Obj, entity: Obj) needs { Rt } {
     let handed = my_n(me, c"spQueued") == 1 && same(at(song, c"id"), my(me, c"spNext"))
     // Spotify can play another release of the song it was handed. Stopping that to ask for the song again would be heard.
     let release = if !handed { 0 } else if same(at(song, c"id"), uri) { 1 } else { is_release(entity, song) }
-    // On another device, whatever isn't the song it was handed was chosen there.
-    let ending = ends && !(handed && release == 0 && my_n(me, c"spHere") == 0)
+    // What starts right after a move to another device was chosen there, unless it is the song Spotify was handed.
+    // Later on, that device can also be a speaker that plays Systole's queue.
+    let moved = my_n(me, c"spHere") == 0 && (handed || my(me, c"leftAt").ok() && Rt.media_time() - number(my(me, c"leftAt")) < 5.0)
+    let ending = ends && !(moved && release == 0)
     let _ = keep(me, c"spUri", uri)
     if my_n(me, c"spAsked") == 1 {
         // Spotify may answer with another release of the song, so any first answer counts.
@@ -520,9 +524,11 @@ fn make_sure(me: Obj, entity: Obj) needs { Rt } {
     let song = current(me)
     let ours = my_n(me, c"follow") == 0 && is_spotify(song)
     let release = is_release(entity, song)
-    if ours && release == 2 { return }
+    // A pause isn't undone, also while Soloist hasn't told of it yet. It is decided once the song goes on.
+    let paused = my_n(me, c"spPlaying") == 0 || my(me, c"pausedAt").ok() && Rt.media_time() - number(my(me, c"pausedAt")) < 3.0
+    if ours && (release == 2 || release == 0 && paused) { return }
     let _ = keep(me, c"unsure", nil())
-    if !ours || release == 1 || my_n(me, c"spPlaying") == 0 { return }
+    if !ours || release == 1 { return }
     if my_n(me, c"spHere") == 0 {
         // Somebody chose it on another device.
         let _ = keep(me, c"spUri", nil())
@@ -580,10 +586,13 @@ fn put_in_doubt(me: Obj, json: Obj) needs { Rt } {
     let state = at(json, c"status")
     if same(state, k(c"playing")) || same(state, k(c"buffering")) { keep_n(me, c"doubtedPlays", 1) }
 }
+fn pause_spotify(me: Obj) needs { Rt } {
+    say(me, c"pause")
+    let _ = keep(me, c"pausedAt", amount(Rt.media_time()))
+    by_hand(me)
+}
 /// Pause, Play or a seek reaches whatever Soloist has, which may be the song in doubt. So that is asked at once.
 fn by_hand(me: Obj) needs { Rt } {
-    // What you do with the song that plays isn't undone because of its name.
-    let _ = keep(me, c"unsure", nil())
     if !plays_asked(me) || !is_just_asked(me) { return }
     keep_n(me, c"touched", if my_n(me, c"doubt") == 1 { 2 } else { 1 })
     if my_n(me, c"doubt") == 1 { say(me, c"get_state") }
