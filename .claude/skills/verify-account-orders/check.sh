@@ -1,13 +1,13 @@
 #!/bin/sh
-# check.sh          every order with two accounts and two likes, on the code as it is here (seconds)
-# check.sh wide     more accounts, token ends and questions, three searches side by side (about a minute and a half)
+# check.sh          every order with two accounts and one like, on the code as it is here (seconds)
+# check.sh wide     more accounts, token ends and questions, four searches side by side (about a minute and a half)
 # check.sh mutants  breaks a copy of the code in six ways and wants each one caught (about half a minute)
 # Your checkout is only read: wide and mutants work in copies in a temporary folder.
 set -eu
 cd "$(dirname "$0")/../../.."
 root=$PWD
 name='systole.in every order of sign-ins, tokens and answers a like goes to the account that made it'
-bounds='accounts: 2, likes: 2, ends: 1, reads: 0'
+bounds='accounts: 2, likes: 1, ends: 1, reads: 0'
 search() { blood test "$name" --engine native --show-output --timeout="$name=240" "$@"; }
 work=
 trap '[ -z "$work" ] || rm -rf "$work"' EXIT
@@ -23,7 +23,7 @@ case "${1-}" in
 "") search ;;
 wide)
     work=$(mktemp -d "${TMPDIR:-/tmp}/account-orders.XXXXXX")
-    for more in "3 2 1 0" "2 2 2 0" "2 2 1 1"; do
+    for more in "2 2 1 0" "3 2 1 0" "2 2 2 0" "2 2 1 1"; do
         set -- $more
         mutant "$1$2$3$4" account_tests.blood "$bounds" "accounts: $1, likes: $2, ends: $3, reads: $4"
         (cd "$work/$1$2$3$4" && search --release > out.txt 2>&1 || true) &
@@ -54,8 +54,7 @@ mutants)
     wait
     bad=0
     for d in "$work"/*/; do
-        if grep -q BROKEN "$d/out.txt"; then echo "caught  $(basename "$d"): $(grep BROKEN "$d/out.txt" | sed 's/BROKEN: //')"; else echo "MISSED  $(basename "$d")"; tail -5 "$d/out.txt"; bad=1; fi
-        [ "${SHOW-}" ] && grep -E '^ +(->|Account)' "$d/out.txt"
+        if grep -q BROKEN "$d/out.txt"; then echo "caught  $(basename "$d"): $(grep -m1 BROKEN "$d/out.txt" | sed 's/BROKEN: //')"; else echo "MISSED  $(basename "$d")"; tail -5 "$d/out.txt"; bad=1; fi
     done
     exit $bad ;;
 *) echo "usage: check.sh [wide|mutants]" >&2; exit 2 ;;

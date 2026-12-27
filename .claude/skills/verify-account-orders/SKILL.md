@@ -18,9 +18,9 @@ A token lasts an hour. A like made after that waits for a new one, and meanwhile
 .claude/skills/verify-account-orders/check.sh mutants  # about half a minute
 ```
 
-It needs only Blood 0.0.22. Run the first after every change to the code below; plain `blood test` runs it too. Run `wide` before you merge such a change, and `mutants` after you change `account_tests.blood` or the code that a mutant swaps.
+It needs only Blood 0.0.22. Run the first after every change to the code below; plain `blood test` runs it too. The first has only one like, to stay quick on a slow Mac. Run `wide` before you merge such a change, and `mutants` after you change `account_tests.blood` or the code that a mutant swaps.
 
-A pass ends with `1424 states, 4882 paths` and `passed=1 failed=0`. Other numbers are fine when you changed what the app keeps. Far fewer mean that the search no longer gets where it did.
+A pass ends with `182 states, 474 paths` and `passed=1 failed=0`. Other numbers are fine when you changed what the app keeps. Far fewer mean that the search no longer gets where it did.
 
 ## What it does
 
@@ -40,7 +40,8 @@ One step here is one step in the app: all of this code runs on the main thread, 
 
 | Run | Accounts | Likes | Token ends | Other questions |
 |---|---|---|---|---|
-| plain | 2 | 2 | 1 | 0 |
+| plain | 2 | 1 | 1 | 0 |
+| `wide` | 2 | 2 | 1 | 0 |
 | `wide` | 3 | 2 | 1 | 0 |
 | `wide` | 2 | 2 | 2 | 0 |
 | `wide` | 2 | 2 | 1 | 1 |
