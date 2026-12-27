@@ -5,7 +5,7 @@ leak, or anything else that could harm the people who use Systole, please tell u
 
 ## Report a problem
 
-[Open a private report](https://github.com/GabrielCoelhoCruz/systole/security/advisories/new). Only the maintainer sees it.
+[Open a private report](https://github.com/GabrielCoelhoCruz/systole/security/advisories/new). Only the maintainer sees it, and whoever they ask to help fix it.
 Say what happens, how to repeat it and which version you have. Leave out real keys and sign-ins, yours included.
 
 This is a small project that one person looks after in free time, so an answer can take a few days. You will be told
