@@ -32,7 +32,7 @@ One drive at a time in a checkout. Two checkouts can run side by side.
 $v doctor
 ```
 
-It changes nothing. It checks the Blood version, that the copy is of these sources, its id, and that nothing is left running from an earlier drive. `drive` runs it first and stops when it fails. After `NOT READY: still running`, use `$v clean` and build again.
+It changes nothing. It checks the Blood version, that the copy and its helper are whole and of these sources, its id, and that nothing is left running from an earlier drive. `drive` runs it first and stops when it fails. After `NOT READY: still running`, use `$v clean` and build again.
 
 ## Drive
 
@@ -58,9 +58,11 @@ E
 | `shot X` | a picture of the window, or of the mini player while it is open |
 | `file F`, `file F KEY VALUE` | show a file the app saved, or want a value in it |
 | `wait S` | waits this many seconds. Prefer `expect` |
-| `phone …`, `soloist` | with `--soloist`: what somebody does on a phone, and what the app told Spotify's player. See [the Spotify player](features/spotify-player.md) |
+| `phone …`, `told ORDER`, `soloist` | with `--soloist`: what somebody does on a phone, the last order the app gave Spotify's player, and all of them. See [the Spotify player](features/spotify-player.md) |
 
-`--home NAME` goes on with the home of an earlier drive, for what has to survive a relaunch.
+`--home NAME` goes on with the home and settings of an earlier drive that passed, for what has to survive a relaunch.
+
+`$v demo home` takes a picture of the demo, with invented music.
 
 The exit code is 0 only when every line worked and the app quit by itself.
 

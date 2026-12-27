@@ -25,5 +25,5 @@ Preconditions: none beyond the baseline. The second script needs the home of the
 ## Gotchas
 
 - On a list or the queue, `press Shuffle` is the one beside the title. The player's is `press Shuffle #2`.
-- Mixing leaves the songs before the current one alone. With three songs behind it, one mix in six changes nothing, and `differs first` fails. Run it again.
-- `queue-2` without `--home` starts with an empty queue and fails.
+- Mixing leaves the songs before the current one alone. With five songs behind it, one mix in 120 changes nothing, and `differs first` fails. Run it again.
+- `queue-2` goes on only from a `queue-1` that passed.

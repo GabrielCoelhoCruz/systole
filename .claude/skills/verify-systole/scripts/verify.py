@@ -3,10 +3,11 @@
 
   verify.py build                     builds the copy from this checkout (again only when a source file changed)
   verify.py doctor                    says whether the copy is worth driving, and changes nothing
-  verify.py drive NAME [--soloist] [--home FOLDER_FROM_A_RUN]   reads commands from stdin; proof goes to .verify/evidence/NAME
+  verify.py drive NAME [--soloist] [--home EARLIER_NAME]   reads commands from stdin; proof goes to .verify/evidence/NAME
+  verify.py demo SCENE                a picture of the demo: home, forgotten, likes, artist, podcasts, top or tiny
   verify.py clean                     removes the copy and what it left on this Mac, and keeps the proof
 """
-import hashlib, json, os, plistlib, select, shutil, struct, subprocess, sys, time, wave
+import hashlib, json, os, plistlib, re, select, shutil, struct, subprocess, sys, time, wave
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -30,9 +31,14 @@ def stamp():
     return seen.hexdigest()
 
 
+def made():
+    """What was built, by its bytes. Without drive.dylib the copy would take the focus, make sound and use the network."""
+    return "".join(hashlib.sha256(f.read_bytes()).hexdigest() for f in (PROGRAM, WORK / "drive.dylib", APP / "Contents/Info.plist"))
+
+
 def built():
     try:
-        return (WORK / "stamp").read_text() == stamp()
+        return (WORK / "stamp").read_text() == stamp() + made()
     except OSError:
         return False
 
@@ -49,14 +55,15 @@ def build():
         plistlib.dump(about, f)
     # Signed for this Mac only, without the hardened runtime, which would refuse drive.dylib.
     run("codesign", "--force", "--sign", "-", APP, stderr=subprocess.DEVNULL)
-    (WORK / "stamp").write_text(stamp())
+    (WORK / "stamp").write_text(stamp() + made())
     print("built", ID)
 
 
 def ours():
-    """The copy and its stand-in for Soloist, by the path they run from. Something else that only names the folder doesn't count."""
+    """The copy and its stand-in for Soloist, by the whole command. Something else that only names the folder doesn't count."""
+    soloist = re.compile(r"\S*/[Pp]ython[0-9.]* -I " + re.escape(str(WORK / "homes")) + "/[^/]+/Library/Application Support/Systole " + re.escape(ID) + "/soloist -n Systole .*")
     def is_ours(command):
-        return command.startswith(str(WORK) + "/") or f"-I {WORK}/homes/" in command and "/soloist -n Systole" in command
+        return command == str(PROGRAM) or soloist.fullmatch(command)
 
     out = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True).stdout
     return [(int(pid), command) for pid, _, command in (line.strip().partition(" ") for line in out.splitlines()) if is_ours(command)]
@@ -110,16 +117,53 @@ def make_songs(folder):
         shutil.copy(f, folder)
 
 
+def is_name(name):
+    """Names become folders that are emptied, so nothing that could lead out of .verify gets through."""
+    return re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", name) is not None
+
+
+def surroundings(home):
+    return dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home), SYSTOLE_VERIFY="1", DYLD_INSERT_LIBRARIES=str(WORK / "drive.dylib"))
+
+
+def demo(scene):
+    if not is_name(scene) or doctor():
+        return 1
+    home, picture = WORK / "homes" / "demo", WORK / "evidence" / f"demo-{scene}.png"
+    for d in (home / "Library", picture.parent):
+        d.mkdir(parents=True, exist_ok=True)
+    picture.unlink(missing_ok=True)
+    # The demo takes its own picture and quits.
+    app = subprocess.Popen([PROGRAM, "--demo", scene, picture], cwd=ROOT, env=surroundings(home), stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        app.wait(30)
+    finally:
+        app.kill()
+    print("picture in" if picture.exists() else "FAILED no picture at", picture)
+    return 0 if picture.exists() else 1
+
+
 def drive(name, soloist, kept):
+    if not is_name(name) or kept is not None and not is_name(kept):
+        print("a name has only letters, digits, - and _")
+        return 2
+    if kept and not (WORK / "homes" / kept / "passed").exists():
+        print(f"there is no home of a drive named {kept} that passed. Run that one first.")
+        return 1
     if doctor():
         return 1
     proof = WORK / "evidence" / name
     shutil.rmtree(proof, ignore_errors=True)
     proof.mkdir(parents=True)
     home = WORK / "homes" / (kept or name)
-    if not kept:
+    # Settings are the user's on this Mac, whatever the home, so each home keeps its own beside it.
+    settings = home / "settings.plist"
+    subprocess.run(["defaults", "delete", ID], capture_output=True)
+    if kept:
+        run("defaults", "import", ID, settings)
+        (home / "passed").unlink()
+    else:
         shutil.rmtree(home, ignore_errors=True)
-        subprocess.run(["defaults", "delete", ID], capture_output=True)
         # Lyrics would ask a server outside.
         run("defaults", "write", ID, "lyrics", "-int", "0")
     files = home / "Library/Application Support" / ("Systole " + ID)
@@ -134,14 +178,13 @@ def drive(name, soloist, kept):
         run("defaults", "write", ID, "soloistKey", "-int", "1")
     if (files / "phone.txt").exists():
         (files / "phone.txt").unlink()
-    env = dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home), SYSTOLE_VERIFY="1", DYLD_INSERT_LIBRARIES=str(WORK / "drive.dylib"))
     script = open(proof / "transcript.txt", "w", buffering=1)
 
     def note(text):
         print(text)
         print(text, file=script)
 
-    app = subprocess.Popen([PROGRAM], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=open(proof / "stderr.txt", "w"))
+    app = subprocess.Popen([PROGRAM], env=surroundings(home), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=open(proof / "stderr.txt", "w"))
     failed = []
     left = b""
 
@@ -203,6 +246,15 @@ def drive(name, soloist, kept):
             elif verb == "soloist":
                 # What the app has told the stand-in so far.
                 see(["  " + l for l in (files / "soloist.log").read_text().splitlines()])
+            elif verb == "told":
+                # The last thing that the app told the stand-in, apart from questions.
+                end = time.time() + 5
+                while True:
+                    orders = [l.strip() for l in (files / "soloist.log").read_text().splitlines() if not l.startswith("get_")]
+                    if orders[-1:] == [rest] or time.time() > end:
+                        break
+                    time.sleep(0.1)
+                see([f"{'ok' if orders[-1:] == [rest] else 'FAILED'} {line}: the last was {orders[-1:]}"])
             elif verb == "file":
                 # "file queue.plist" shows a file the app keeps, and "file queue.plist index 1" wants that value in it.
                 parts = rest.split(" ", 2)
@@ -239,6 +291,9 @@ def drive(name, soloist, kept):
             os.kill(pid, 15)
     if app.returncode:
         failed.append(f"FAILED the app ended with {app.returncode}")
+    subprocess.run(["defaults", "export", ID, settings], capture_output=True)
+    if not failed:
+        (home / "passed").touch()
     note(f"{'FAILED' if failed else 'PASSED'} {name}: proof in {proof}")
     return 1 if failed else 0
 
@@ -263,7 +318,9 @@ def main(args):
         return doctor()
     elif args[:1] == ["clean"]:
         clean()
-    elif args[:1] == ["drive"] and len(args) > 1:
+    elif args[:1] == ["demo"] and len(args) == 2:
+        return demo(args[1])
+    elif args[:1] == ["drive"] and len(args) > 1 and args[-1] != "--home":
         kept = args[args.index("--home") + 1] if "--home" in args else None
         return drive(args[1], "--soloist" in args, kept)
     else:

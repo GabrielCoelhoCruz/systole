@@ -12,6 +12,8 @@ expect 51 songs
 shot follow
 phone finish
 expect 50 songs
+refuse Nothing is queued
 press Pause
-wait 1
+told pause
+refuse "Pause"
 soloist

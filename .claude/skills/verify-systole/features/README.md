@@ -27,4 +27,4 @@ One paragraph, then `Sub-features`, `How to get to it (user POV)`, `Driving it w
 - [Spotify's player](spotify-player.md): following a phone, what comes next, the button that connects.
 - [Mini player](mini-player.md): the player in the menu bar.
 
-Not mapped yet: Home, artist and album pages, playlists, likes, lyrics, the sleep timer and outputs. Their looks can be seen with invented music: `Systole.app/Contents/MacOS/systole --demo home`, after `./build.sh`. That one takes the focus.
+Not mapped yet: Home, artist and album pages, playlists, likes, lyrics, the sleep timer and outputs. `$v demo home` takes a picture of Home with invented music, and `likes`, `artist`, `podcasts`, `top` and `forgotten` of others. A picture shows the looks, not that anything works.

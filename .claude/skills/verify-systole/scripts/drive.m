@@ -18,6 +18,7 @@ static NSArray<NSView *> *roots(void) {
     return all;
 }
 static void walk(NSView *v, void (^see)(NSView *)) {
+    if (!v) return;
     // What is scrolled away or in a page that isn't shown can't be seen or pressed.
     if (v.isHidden || NSIsEmptyRect(v.visibleRect)) return;
     see(v);
@@ -36,13 +37,13 @@ static id find(NSString *name, Class kind) {
     __block NSInteger left = mark.length ? [name substringFromIndex:mark.location + 2].integerValue : 1;
     if (mark.length) name = [name substringToIndex:mark.location];
     __block id found = nil;
-    for (NSView *root in roots()) walk(root, ^(NSView *v) { if (!found && [v isKindOfClass:kind] && [nameOf(v) isEqual:name] && --left == 0) found = v; });
+    walk(roots().firstObject, ^(NSView *v) { if (!found && [v isKindOfClass:kind] && [nameOf(v) isEqual:name] && --left == 0) found = v; });
     return found;
 }
 static NSTableView *songs(void) {
     // The largest list on screen. The sidebar's playlists and "Up next" are narrower.
     __block NSTableView *best = nil;
-    for (NSView *root in roots()) { walk(root, ^(NSView *v) { if ([v isKindOfClass:NSTableView.class] && v.frame.size.width > best.frame.size.width) best = (id)v; }); if (best) break; }
+    walk(roots().firstObject, ^(NSView *v) { if ([v isKindOfClass:NSTableView.class] && v.frame.size.width > best.frame.size.width) best = (id)v; });
     return best;
 }
 static NSString *words(NSView *root) {
@@ -99,9 +100,10 @@ static void run(NSString *line) {
         say([NSString stringWithFormat:@"rows %ld", (long)t.numberOfRows]);
         for (NSInteger i = 0; i < MIN(t.numberOfRows, most); i++) say([NSString stringWithFormat:@"  %ld. %@", (long)i, words([t viewAtColumn:0 row:i makeIfNecessary:YES])]);
     } else if ([verb isEqual:@"text"]) {
-        for (NSView *root in roots()) say([@"text " stringByAppendingString:words(root)]);
+        // Only what is in front: the mini player while it is open, or else the window.
+        say([@"text " stringByAppendingString:words(roots().firstObject)]);
     } else if ([verb isEqual:@"controls"]) {
-        for (NSView *root in roots()) walk(root, ^(NSView *v) { if (nameOf(v)) say([NSString stringWithFormat:@"  %@ \"%@\"", v.className, nameOf(v)]); });
+        walk(roots().firstObject, ^(NSView *v) { if (nameOf(v)) say([NSString stringWithFormat:@"  %@ \"%@\"", v.className, nameOf(v)]); });
     } else if ([verb isEqual:@"shot"]) shoot(rest);
     else if ([verb isEqual:@"quit"]) [NSApp terminate:nil];
     else say([@"FAILED unknown command " stringByAppendingString:line]);

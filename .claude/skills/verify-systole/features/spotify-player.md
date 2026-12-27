@@ -22,7 +22,7 @@ Preconditions: `--soloist`.
 - **Button.** `expect Connect Spotify…`, since nobody is signed in to the Web API.
 - **Follow.** `phone follow 50`, `press Queue`, then `expect 51 songs`. Again after `phone queue`, when the player tells only ten.
 - **Next.** `phone finish`, then `expect 50 songs`.
-- **Control.** `press Pause`. `soloist` lists what the app told the player, with `pause` in it.
+- **Control.** `press Pause`, then `told pause`: that was the last order the player got.
 
 What a phone can do: `follow N`, `queue`, `near` (3 seconds left), `finish` (the next song starts) and `relink` (the next one starts as another release).
 

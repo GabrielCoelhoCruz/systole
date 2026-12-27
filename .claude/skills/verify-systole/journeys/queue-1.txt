@@ -1,5 +1,5 @@
 press On this Mac
-play Paper Boats
+play 7 | On this Mac
 press Queue
 remember first
 press Shuffle #2
