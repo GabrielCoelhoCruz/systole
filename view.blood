@@ -396,8 +396,7 @@ fn picture_in(tag: Obj) -> Obj needs { Rt } { m(mo(m(cls(c"NSImage"), c"alloc"),
 pub fn on_read(this: Obj, cmd: Sel, path: Obj) needs { Rt } {
     let done = dict()
     put(done, c"path", path)
-    let tags = m(mo(cls(c"AVURLAsset"), c"assetWithURL:", mo(cls(c"NSURL"), c"fileURLWithPath:", path)), c"commonMetadata")
-    for i in 0..count(tags) { if same(m(item(tags, i), c"commonKey"), k(c"artwork")) { put(done, c"image", picture_in(item(tags, i))) } }
+    put(done, c"image", cover_of(path))
     let _ = little(at(done, c"image"))
     let _ = Rt.send_main(this, Rt.sel(c"performSelectorOnMainThread:withObject:waitUntilDone:"), Rt.sel(c"wasRead:"), done, false)
 }

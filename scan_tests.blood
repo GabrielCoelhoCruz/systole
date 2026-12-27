@@ -165,3 +165,21 @@ test "a link has the size and date of the file it leads to" {
         throw_away(dir)
     }
 }
+
+/// A tenth of a second of silence as FLAC, with Vorbis comments and a cover of one pixel, made with `flac` 1.5.0.
+priv fn tagged_flac() -> Obj needs { Rt } { m(Rt.send_oi(m(cls(c"NSData"), c"alloc"), Rt.sel(c"initWithBase64EncodedString:options:"), k(c"ZkxhQwAAACIQABAAAAANAAANAfQA8AAAAyBq0A9H2K1PEgBbIrLKpI94BAAAYiAAAAByZWZlcmVuY2UgbGliRkxBQyAxLjUuMCAyMDI1MDIxMQMAAAAQAAAAVElUTEU9Q2Fmw6kgc29uZxEAAABBUlRJU1Q9VmVsYSBOb3J0ZQ0AAABBUlRJU1Q9U2Vjb25khgAAgwAAAAMAAAAJaW1hZ2UvcG5nAAAAAAAAAAEAAAABAAAAGAAAAAAAAABaiVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAACXBIWXMAAAABAAAAAQBPJcTWAAAADElEQVR4nGP8x8AAAAMCAQBFsWYPAAAAAElFTkSuQmCC//h0CAADH/cAAABK+A=="), 0), c"autorelease") }
+
+test "a FLAC file has its title, first artist and cover" {
+    provide { Rt } {
+        let dir = own_folder()
+        let path = join(dir, k(c"/01.flac"))
+        let _ = Rt.send_oi(tagged_flac(), Rt.sel(c"writeToFile:atomically:"), path, 1)
+        let song = read_song(path)
+        assert same(at(song, c"title"), ns("Café song"))
+        assert same(at(song, c"artist"), k(c"Vela Norte"))
+        assert same(at(song, c"art"), path)
+        assert at(song, c"secs").ok()
+        assert cover_of(path).ok()
+        throw_away(dir)
+    }
+}
