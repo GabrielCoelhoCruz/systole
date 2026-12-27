@@ -1223,9 +1223,8 @@ fn forget_rail(me: Obj) needs { Rt } {
 
 fn show_link(me: Obj) needs { Rt } {
     let running = my(me, c"soloist").ok()
-    // With a key but no Soloist, there is something to choose here even when the lists work.
     let paired = running && my_n(me, c"linked") == 1
-    let words = if (!running && saved(c"soloistKey").ok()) || (!my(me, c"refresh").ok() && (paired || !running)) { k(c"Connect Spotify…") } else if running && !paired { k(c"Pair with Spotify…") } else { k(c"Spotify ready") }
+    let words = if paired && my(me, c"refresh").ok() { k(c"Spotify ready") } else if running && !paired { k(c"Pair with Spotify…") } else { k(c"Connect Spotify…") }
     let _ = mo(my(me, c"link"), c"setTitle:", join(k(c"  "), words))
 }
 

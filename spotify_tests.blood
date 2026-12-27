@@ -88,3 +88,13 @@ test "the sidebar offers to connect Spotify while only Soloist is signed in" {
         assert same(m(link, c"title"), k(c"  Spotify ready"))
     }
 }
+
+test "Spotify is never ready without its player" {
+    provide { Rt } {
+        let me = m(new(c"NSObject"), c"autorelease")
+        let link = keep(me, c"link", m(new(c"NSMenuItem"), c"autorelease"))
+        let _ = keep(me, c"refresh", k(c"token"))
+        show_link(me)
+        assert same(m(link, c"title"), k(c"  Connect Spotify\u{2026}"))
+    }
+}
