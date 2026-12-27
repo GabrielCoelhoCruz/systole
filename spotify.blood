@@ -300,6 +300,8 @@ fn soloist_says(me: Obj, json: Obj) needs { Rt } {
         }
         keep_n(me, c"linked", if number(at(json, c"logged_in")) > 0.0 { 1 } else { 0 })
         if my_n(me, c"linked") == 1 {
+            // What the connection before was asked gets no answer here.
+            keep_n(me, c"queueAsked", 0)
             if !saved(c"soloistPaired").ok() { save(c"soloistPaired", num(1)) }
             keep_n(me, c"awaits", 0)
             volume_after_sign_in(me)
@@ -340,9 +342,13 @@ fn soloist_says(me: Obj, json: Obj) needs { Rt } {
     // What follows can be told before the first song, which then asks for it again.
     if same(kind, k(c"queue_changed")) && my_n(me, c"follow") == 1 && current(me).ok() {
         let ahead = at(json, c"upcoming")
-        let more = count(ahead) == TOLD && my_n(me, c"queueAsked") == 0
-        keep_n(me, c"queueAsked", if more { 1 } else { 0 })
-        if !more || !goes_on_with(me, ahead) { show_ahead(me, ahead) }
+        // Ten songs can be all there is, or the first of more. Nothing says which, nor whether this is the answer to a question.
+        // So a longer list on screen that begins with them stays until ten were told three times in a row.
+        let longer = count(my(me, c"queue")) > TOLD + 1 && goes_on_with(me, ahead)
+        let asked = my_n(me, c"queueAsked")
+        let more = count(ahead) == TOLD && asked < if longer { 2 } else { 1 }
+        keep_n(me, c"queueAsked", if more { asked + 1 } else { 0 })
+        if !more || !longer { show_ahead(me, ahead) }
         if more { ask_queue(me) }
     }
     if same(kind, k(c"command_result")) && same(at(json, c"command"), k(c"add_to_queue")) { added_one(me) }
@@ -428,11 +434,18 @@ fn spotify_item(me: Obj, entity: Obj) needs { Rt } {
     if !played && my_n(me, c"spAsked") == 0 && my_n(me, c"spPlaying") == 0 && my_n(me, c"follow") == 0 { return }
     let ending = my_n(me, c"spAsked") == 0 && my_n(me, c"follow") == 0 && is_spotify(current(me)) && my_n(me, c"spNear") == 1
     let title = at(at(at(entity, c"decorations"), c"identity"), c"name")
-    // Without its name, the song can't be told from another release of the one that comes next. So Soloist is asked, once.
-    if ending && !text_of(title) && !same(uri, my(me, c"spNext")) && my_n(me, c"spUnnamed") == 0 {
-        keep_n(me, c"spUnnamed", 1)
-        say(me, c"get_state")
-        return
+    let next = next_index(my_n(me, c"index"), count(my(me, c"queue")), Repeat.from_i64(my_n(me, c"repeat")), true)
+    let song = item(my(me, c"queue"), next)
+    let singer = at(entity_track(entity), c"singerName")
+    // Without its name and artist, the song can't be told from another release of the one that comes next. So Soloist is
+    // asked, once, and has two seconds to tell.
+    let unsaid = !text_of(title) || (text_of(at(song, c"singerName")) && !singer.ok())
+    if ending && unsaid && !same(uri, my(me, c"spNext")) {
+        if !my(me, c"unsaidAt").ok() {
+            let _ = keep(me, c"unsaidAt", amount(Rt.media_time()))
+            say(me, c"get_state")
+        }
+        if Rt.media_time() - number(my(me, c"unsaidAt")) < 2.0 { return }
     }
     let _ = keep(me, c"spUri", uri)
     if my_n(me, c"spAsked") == 1 {
@@ -441,11 +454,10 @@ fn spotify_item(me: Obj, entity: Obj) needs { Rt } {
         return
     }
     if ending {
-        for name in [c"spNear", c"spUnnamed"] { keep_n(me, name, 0) }
-        let next = next_index(my_n(me, c"index"), count(my(me, c"queue")), Repeat.from_i64(my_n(me, c"repeat")), true)
-        let song = item(my(me, c"queue"), next)
+        keep_n(me, c"spNear", 0)
+        let _ = keep(me, c"unsaidAt", nil())
         // Spotify can play another release of the song it was handed. Stopping that to ask for the song again would be heard.
-        let release = same(at(song, c"id"), my(me, c"spNext")) && same(at(song, c"title"), title)
+        let release = same(at(song, c"id"), my(me, c"spNext")) && same(at(song, c"title"), title) && (!text_of(at(song, c"singerName")) || same(at(song, c"singerName"), singer))
         if my_n(me, c"spQueued") == 1 && (same(at(song, c"id"), uri) || release) {
             keep_n(me, c"spQueued", 0)
             keep_n(me, c"index", next)
@@ -547,7 +559,8 @@ fn play_spotify(me: Obj, track: Obj) needs { Rt } {
     status(me, k(c""))
     keep_n(me, c"follow", 0)
     keep_n(me, c"spAsked", if same(at(track, c"id"), my(me, c"spUri")) { 0 } else { 1 })
-    for name in [c"spNear", c"spQueued", c"spUnnamed"] { keep_n(me, name, 0) }
+    for name in [c"spNear", c"spQueued"] { keep_n(me, name, 0) }
+    let _ = keep(me, c"unsaidAt", nil())
     let zero = dict()
     put(zero, c"position_ms", num(0))
     put(zero, c"speed", num(0))
