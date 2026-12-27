@@ -1,5 +1,7 @@
 /// The Objective-C runtime, called directly. Each `send_*` is `objc_msgSend` with one argument shape.
 /// A rect goes as four `f64`: on arm64 it travels in the same registers.
+/// A shape with an `f64` has a name of its own for `objc_msgSend`, from `names.c`: when two shapes
+/// share a name, the compiler in Xcode 16 to 26 may pass whole numbers where the other shape has its decimals.
 namespace systole
 
 @repr(transparent) @derive(Copy) pub struct Obj { pub raw: u64 }
@@ -30,16 +32,16 @@ pub extern service Rt {
     fn send_i(o: Obj, s: Sel, a: i64) -> Obj = "objc_msgSend"
     fn send_ii(o: Obj, s: Sel, a: i64, b: i64) -> Obj = "objc_msgSend"
     fn send_b(o: Obj, s: Sel, a: bool) -> Obj = "objc_msgSend"
-    fn send_f(o: Obj, s: Sel, a: f64) -> Obj = "objc_msgSend"
+    fn send_f(o: Obj, s: Sel, a: f64) -> Obj = "systole_msg_f"
     fn send_f32(o: Obj, s: Sel, a: f32) -> Obj = "objc_msgSend"
     fn send_3f32(o: Obj, s: Sel, a: f32, b: f32, c: f32) -> Obj = "objc_msgSend"
-    fn send_ff(o: Obj, s: Sel, a: f64, b: f64) -> Obj = "objc_msgSend"
-    fn send_of(o: Obj, s: Sel, a: Obj, b: f64) -> Obj = "objc_msgSend"
-    fn send_4f(o: Obj, s: Sel, a: f64, b: f64, c: f64, d: f64) -> Obj = "objc_msgSend"
-    fn send_6f(o: Obj, s: Sel, a: f64, b: f64, c: f64, d: f64, e: f64, f: f64) -> Obj = "objc_msgSend"
-    fn send_window(o: Obj, s: Sel, x: f64, y: f64, w: f64, h: f64, style: u64, backing: u64, later: bool) -> Obj = "objc_msgSend"
-    fn send_popover(o: Obj, s: Sel, x: f64, y: f64, w: f64, h: f64, view: Obj, edge: u64) -> Obj = "objc_msgSend"
-    fn send_timer(o: Obj, s: Sel, every: f64, target: Obj, act: Sel, info: Obj, again: bool) -> Obj = "objc_msgSend"
+    fn send_ff(o: Obj, s: Sel, a: f64, b: f64) -> Obj = "systole_msg_ff"
+    fn send_of(o: Obj, s: Sel, a: Obj, b: f64) -> Obj = "systole_msg_of"
+    fn send_4f(o: Obj, s: Sel, a: f64, b: f64, c: f64, d: f64) -> Obj = "systole_msg_4f"
+    fn send_6f(o: Obj, s: Sel, a: f64, b: f64, c: f64, d: f64, e: f64, f: f64) -> Obj = "systole_msg_6f"
+    fn send_window(o: Obj, s: Sel, x: f64, y: f64, w: f64, h: f64, style: u64, backing: u64, later: bool) -> Obj = "systole_msg_window"
+    fn send_popover(o: Obj, s: Sel, x: f64, y: f64, w: f64, h: f64, view: Obj, edge: u64) -> Obj = "systole_msg_popover"
+    fn send_timer(o: Obj, s: Sel, every: f64, target: Obj, act: Sel, info: Obj, again: bool) -> Obj = "systole_msg_timer"
     fn send_main(o: Obj, s: Sel, act: Sel, arg: Obj, wait: bool) -> Obj = "objc_msgSend"
     fn send_plist(o: Obj, s: Sel, a: Obj, b: i64, c: i64, d: Obj) -> Obj = "objc_msgSend"
     fn send_bytes(o: Obj, s: Sel, b: [u8], enc: u64) -> Obj = "objc_msgSend"
@@ -49,7 +51,7 @@ pub extern service Rt {
     fn get_time(o: Obj, s: Sel) -> Time = "objc_msgSend"
     fn get_span(o: Obj, s: Sel) -> Span = "objc_msgSend"
     fn get_i(o: Obj, s: Sel) -> i64 = "objc_msgSend"
-    fn get_f(o: Obj, s: Sel) -> f64 = "objc_msgSend"
+    fn get_f(o: Obj, s: Sel) -> f64 = "systole_msg_get_f"
     fn get_b(o: Obj, s: Sel) -> bool = "objc_msgSend"
     fn get_bo(o: Obj, s: Sel, a: Obj) -> bool = "objc_msgSend"
     fn get_io(o: Obj, s: Sel, a: Obj) -> i64 = "objc_msgSend"
@@ -57,9 +59,9 @@ pub extern service Rt {
     fn clock_speed(timebase: Obj) -> f64 = "CMTimebaseGetRate"
     fn seconds(t: Time) -> f64 = "CMTimeGetSeconds"
     fn random(below: u32) -> u32 = "arc4random_uniform"
-    fn send_area(o: Obj, s: Sel, x: f64, y: f64, w: f64, h: f64, options: u64, owner: Obj, info: Obj) -> Obj = "objc_msgSend"
+    fn send_area(o: Obj, s: Sel, x: f64, y: f64, w: f64, h: f64, options: u64, owner: Obj, info: Obj) -> Obj = "systole_msg_area"
     fn view_at(o: Obj, s: Sel, column: i64, row: i64, create: bool) -> Obj = "objc_msgSend"
-    fn layer_time(o: Obj, s: Sel, t: f64, from: Obj) -> f64 = "objc_msgSend"
+    fn layer_time(o: Obj, s: Sel, t: f64, from: Obj) -> f64 = "systole_msg_layer_time"
     fn get_bi(o: Obj, s: Sel, a: i64) -> bool = "objc_msgSend"
     fn get_ii(o: Obj, s: Sel, a: i64) -> i64 = "objc_msgSend"
     fn audio_size(object: u32, spot: u64, extra: u32, more: u64, size: u64) -> i32 = "AudioObjectGetPropertyDataSize"
@@ -69,9 +71,9 @@ pub extern service Rt {
     fn media_time() -> f64 = "CACurrentMediaTime"
     @c_symbol("systole_point") fn point_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>
     fn send_make(o: Obj, s: Sel, a: Obj, deep: bool, c: Obj, d: Obj) -> Obj = "objc_msgSend"
-    fn send_menu(o: Obj, s: Sel, first: Obj, x: f64, y: f64, view: Obj) -> bool = "objc_msgSend"
-    fn send_wash(o: Obj, s: Sel, x: f64, y: f64, w: f64, h: f64, angle: f64) -> Obj = "objc_msgSend"
-    fn send_shot(o: Obj, s: Sel, x: f64, y: f64, w: f64, h: f64, rep: Obj) -> Obj = "objc_msgSend"
+    fn send_menu(o: Obj, s: Sel, first: Obj, x: f64, y: f64, view: Obj) -> bool = "systole_msg_menu"
+    fn send_wash(o: Obj, s: Sel, x: f64, y: f64, w: f64, h: f64, angle: f64) -> Obj = "systole_msg_wash"
+    fn send_shot(o: Obj, s: Sel, x: f64, y: f64, w: f64, h: f64, rep: Obj) -> Obj = "systole_msg_shot"
     fn send_rep(o: Obj, s: Sel, planes: u64, w: i64, h: i64, bits: i64, samples: i64, alpha: bool, planar: bool, space: Obj, row: i64, pixel: i64) -> Obj = "objc_msgSend"
     fn send_obs(o: Obj, s: Sel, a: Obj, b: bool, c: Sel) -> Obj = "objc_msgSend"
     fn method_fits(c: Obj, s: Sel, f: std.ffi.CFn<fn(Obj, Sel, Obj) -> bool>, types: std.ffi.CStr) -> bool = "class_addMethod"
