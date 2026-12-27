@@ -75,3 +75,16 @@ test "the hearts know Favourites after many change at once" {
         assert !is_liked(me, item(asked, 2)) && is_liked(me, item(asked, 3))
     }
 }
+
+test "a new cover becomes a square JPEG that Spotify takes" {
+    provide { Rt } {
+        let words = cover_text(beat(300.0, true))
+        assert text_of(words) && gi(words, c"length") <= 256000
+        // How each JPEG begins, in base64.
+        assert Rt.get_bo(words, Rt.sel(c"hasPrefix:"), k(c"/9j/"))
+        let bytes = m(Rt.send_oi(m(cls(c"NSData"), c"alloc"), Rt.sel(c"initWithBase64EncodedString:options:"), words, 0), c"autorelease")
+        let back = mo(cls(c"NSBitmapImageRep"), c"imageRepWithData:", bytes)
+        assert gi(back, c"pixelsWide") == 640 && gi(back, c"pixelsHigh") == 640
+        assert !cover_text(nil()).ok()
+    }
+}

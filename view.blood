@@ -1230,6 +1230,18 @@ fn show_in_bar(me: Obj) needs { Rt } {
     let _ = mo(b, c"setTitle:", join(k(c" "), short))
 }
 
+/// A picture as the bytes of a file, of a kind such as "public.png"; nil if it can't be. `representationUsingType:` would do the same,
+/// but in this app it makes nothing on macOS 15, whatever the kind.
+fn file_of(rep: Obj, kind: std.ffi.CStr, how: Obj) -> Obj needs { Rt } {
+    let image = m(rep, c"CGImage")
+    let bytes = m(cls(c"NSMutableData"), c"data")
+    let file = Rt.picture_file(bytes, k(kind), 1, nil())
+    if !image.ok() || !file.ok() { return nil() }
+    defer { let _ = m(file, c"release") }
+    Rt.picture_add(file, image, how)
+    if Rt.picture_end(file) { bytes } else { nil() }
+}
+
 /// Systole's mark: one heartbeat as a line. With `tile`, on the app icon's dark square.
 fn beat(side: f64, tile: bool) -> Obj needs { Rt } {
     let image = m(Rt.send_ff(m(cls(c"NSImage"), c"alloc"), Rt.sel(c"initWithSize:"), side, side), c"autorelease")

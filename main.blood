@@ -292,7 +292,7 @@ fn delegate() -> Obj needs { Rt } {
 /// `systole --icon FILE` draws the app icon for the build script.
 fn write_icon(path: str) needs { Rt } {
     let rep = mo(cls(c"NSBitmapImageRep"), c"imageRepWithData:", m(beat(512.0, true), c"TIFFRepresentation"))
-    let png = Rt.send_io(rep, Rt.sel(c"representationUsingType:properties:"), 4, dict())
+    let png = file_of(rep, c"public.png", nil())
     let _ = Rt.send_oi(png, Rt.sel(c"writeToFile:atomically:"), ns(path), 1)
 }
 
