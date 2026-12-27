@@ -1,0 +1,166 @@
+// Loaded into the test copy of Systole only, never into the app or its build. It reads commands from stdin and does with the app's own
+// controls what a hand would do: a press is `performClick:` on the button, a song is a double click on its row. It also keeps the copy
+// off the network, silent, nearly invisible, and out of the way of the keyboard and the media keys.
+#import <AppKit/AppKit.h>
+#import <AVFoundation/AVFoundation.h>
+#import <MediaPlayer/MediaPlayer.h>
+#import <objc/runtime.h>
+
+static NSInteger clickedRow = -1;
+static void say(NSString *text) { fprintf(stdout, "%s\n", text.UTF8String); fflush(stdout); }
+static NSString *trim(NSString *s) { return [s stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]; }
+#define SWAP(C, S, BLOCK) method_setImplementation(class_getInstanceMethod(C, S), imp_implementationWithBlock(BLOCK))
+
+static NSArray<NSView *> *roots(void) {
+    NSMutableArray *all = NSMutableArray.new;
+    // The mini player's popover comes first while it is open, so its controls win from those of the window behind it.
+    for (NSWindow *w in NSApp.windows) if (w.isVisible && ![w.className containsString:@"StatusBar"]) [all insertObject:w.contentView atIndex:[w.className containsString:@"Popover"] ? 0 : all.count];
+    return all;
+}
+static void walk(NSView *v, void (^see)(NSView *)) {
+    if (!v) return;
+    // What is scrolled away or in a page that isn't shown can't be seen or pressed.
+    if (v.isHidden || NSIsEmptyRect(v.visibleRect)) return;
+    see(v);
+    for (NSView *sub in v.subviews) walk(sub, see);
+}
+static NSString *nameOf(NSView *v) {
+    if (![v isKindOfClass:NSControl.class]) return nil;
+    // A button with only a picture keeps AppKit's title, "Button", and has its name for VoiceOver.
+    if ([v isKindOfClass:NSButton.class] && trim([(NSButton *)v title]).length && ![[(NSButton *)v title] isEqual:@"Button"]) return trim([(NSButton *)v title]);
+    if ([v isKindOfClass:NSTextField.class]) return [(NSTextField *)v isEditable] ? [(NSTextField *)v placeholderString] : nil;
+    return v.accessibilityLabel.length ? v.accessibilityLabel : nil;
+}
+// "Shuffle #2" is the second one on screen, from the top of the window down as the views are nested.
+static id find(NSString *name, Class kind) {
+    NSRange mark = [name rangeOfString:@" #" options:NSBackwardsSearch];
+    __block NSInteger left = mark.length ? [name substringFromIndex:mark.location + 2].integerValue : 1;
+    if (mark.length) name = [name substringToIndex:mark.location];
+    __block id found = nil;
+    walk(roots().firstObject, ^(NSView *v) { if (!found && [v isKindOfClass:kind] && [nameOf(v) isEqual:name] && --left == 0) found = v; });
+    return found;
+}
+static NSTableView *songs(void) {
+    // The largest list on screen. The sidebar's playlists and "Up next" are narrower.
+    __block NSTableView *best = nil;
+    walk(roots().firstObject, ^(NSView *v) { if ([v isKindOfClass:NSTableView.class] && v.frame.size.width > best.frame.size.width) best = (id)v; });
+    return best;
+}
+static NSString *words(NSView *root) {
+    NSMutableArray *out = NSMutableArray.new;
+    walk(root, ^(NSView *v) { if ([v isKindOfClass:NSTextField.class] && trim([(NSTextField *)v stringValue]).length) [out addObject:trim([(NSTextField *)v stringValue])]; });
+    return [out componentsJoinedByString:@" | "];
+}
+static NSMenuItem *menuItem(NSMenu *menu, NSString *title) {
+    for (NSMenuItem *i in menu.itemArray) { if ([i.title isEqual:title]) return i; NSMenuItem *in = i.submenu ? menuItem(i.submenu, title) : nil; if (in) return in; }
+    return nil;
+}
+static void shoot(NSString *path) {
+    // The main window, or the popover while it is open, drawn by the app itself. No screen recording and no permission.
+    NSView *v = roots().firstObject;
+    if (!v) { say(@"FAILED shot: no window"); return; }
+    NSBitmapImageRep *rep = [v bitmapImageRepForCachingDisplayInRect:v.bounds];
+    [v cacheDisplayInRect:v.bounds toBitmapImageRep:rep];
+    BOOL ok = [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:path atomically:YES];
+    say([NSString stringWithFormat:@"%@ shot %@", ok ? @"ok" : @"FAILED", path]);
+}
+static void run(NSString *line) {
+    NSRange gap = [line rangeOfString:@" "];
+    NSString *verb = gap.length ? [line substringToIndex:gap.location] : line, *rest = gap.length ? [line substringFromIndex:gap.location + 1] : @"";
+    if ([verb isEqual:@"press"]) {
+        NSButton *b = find(rest, NSButton.class);
+        if (!b) { say([@"FAILED press: no button named " stringByAppendingString:rest]); return; }
+        if (!b.isEnabled) { say([@"FAILED press: disabled " stringByAppendingString:rest]); return; }
+        say([@"ok press " stringByAppendingString:rest]);
+        [b performClick:nil];
+    } else if ([verb isEqual:@"menu"]) {
+        NSMenuItem *i = menuItem(NSApp.mainMenu, rest);
+        if (!i) { say([@"FAILED menu: no item named " stringByAppendingString:rest]); return; }
+        say([@"ok menu " stringByAppendingString:rest]);
+        [i.menu performActionForItemAtIndex:[i.menu indexOfItem:i]];
+    } else if ([verb isEqual:@"type"]) {
+        NSTextField *f = find(@"Search songs, artists and podcasts", NSTextField.class);
+        f.stringValue = rest;
+        [f sendAction:f.action to:f.target];
+        say(f ? [@"ok type " stringByAppendingString:rest] : @"FAILED type: no search field");
+    } else if ([verb isEqual:@"play"]) {
+        // The song whose row has these words, as a double click on it.
+        NSTableView *t = songs();
+        for (NSInteger i = 0; i < t.numberOfRows; i++) if ([words([t viewAtColumn:0 row:i makeIfNecessary:YES]) containsString:rest]) {
+            clickedRow = i;
+            say([NSString stringWithFormat:@"ok play row %ld", (long)i]);
+            [t sendAction:t.doubleAction ?: t.action to:t.target];
+            clickedRow = -1;
+            return;
+        }
+        say([@"FAILED play: no row with " stringByAppendingString:rest]);
+    } else if ([verb isEqual:@"rows"]) {
+        NSTableView *t = songs();
+        NSInteger most = rest.length ? rest.integerValue : 60;
+        say([NSString stringWithFormat:@"rows %ld", (long)t.numberOfRows]);
+        for (NSInteger i = 0; i < MIN(t.numberOfRows, most); i++) say([NSString stringWithFormat:@"  %ld. %@", (long)i, words([t viewAtColumn:0 row:i makeIfNecessary:YES])]);
+    } else if ([verb isEqual:@"text"]) {
+        // Only what is in front: the mini player while it is open, or else the window.
+        say([@"text " stringByAppendingString:words(roots().firstObject)]);
+    } else if ([verb isEqual:@"controls"]) {
+        walk(roots().firstObject, ^(NSView *v) { if (nameOf(v)) say([NSString stringWithFormat:@"  %@ \"%@\"", v.className, nameOf(v)]); });
+    } else if ([verb isEqual:@"shot"]) shoot(rest);
+    else if ([verb isEqual:@"quit"]) [NSApp terminate:nil];
+    else say([@"FAILED unknown command " stringByAppendingString:line]);
+}
+
+__attribute__((constructor)) static void start(void) {
+    if (!getenv("SYSTOLE_VERIFY")) return;
+    // Soloist and the tools the app starts must not load this too.
+    unsetenv("DYLD_INSERT_LIBRARIES");
+    SWAP(NSApplication.class, @selector(activateIgnoringOtherApps:), ^(id s, BOOL b) {});
+    Method policy = class_getInstanceMethod(NSApplication.class, @selector(setActivationPolicy:));
+    BOOL (*setPolicy)(id, SEL, NSInteger) = (void *)method_getImplementation(policy);
+    method_setImplementation(policy, imp_implementationWithBlock(^BOOL(id s, NSInteger p) { return setPolicy(s, @selector(setActivationPolicy:), 1); }));
+    SWAP(NSWindow.class, @selector(makeKeyAndOrderFront:), ^(NSWindow *w, id x) { w.alphaValue = 0.02; w.ignoresMouseEvents = YES; [w orderFrontRegardless]; });
+    // The mini player closes on a click outside it. Here such a click is of whoever uses this Mac meanwhile, so it stays open until told.
+    Method closes = class_getInstanceMethod(NSPopover.class, @selector(setBehavior:));
+    void (*setCloses)(id, SEL, NSInteger) = (void *)method_getImplementation(closes);
+    method_setImplementation(closes, imp_implementationWithBlock(^(id s, NSInteger b) { setCloses(s, @selector(setBehavior:), NSPopoverBehaviorApplicationDefined); }));
+    SWAP(MPNowPlayingInfoCenter.class, @selector(setNowPlayingInfo:), ^(id s, id x) {});
+    SWAP(MPNowPlayingInfoCenter.class, @selector(setPlaybackState:), ^(id s, NSUInteger x) {});
+    SWAP(MPRemoteCommand.class, @selector(addTarget:action:), ^(id s, id t, SEL a) {});
+    SWAP(AVPlayer.class, @selector(setVolume:), ^(id s, float v) {});
+    Method playing = class_getInstanceMethod(AVPlayer.class, @selector(play));
+    void (*play)(id, SEL) = (void *)method_getImplementation(playing);
+    method_setImplementation(playing, imp_implementationWithBlock(^(AVPlayer *p) { p.muted = YES; play(p, @selector(play)); }));
+    Method clicked = class_getInstanceMethod(NSTableView.class, @selector(clickedRow));
+    NSInteger (*row)(id, SEL) = (void *)method_getImplementation(clicked);
+    method_setImplementation(clicked, imp_implementationWithBlock(^NSInteger(id s) { return clickedRow >= 0 ? clickedRow : row(s, @selector(clickedRow)); }));
+    // Requests go to a port of this Mac where nobody answers. Soloist's socket is another kind of task and isn't touched.
+    Class net = [[NSURLSession sessionWithConfiguration:NSURLSessionConfiguration.ephemeralSessionConfiguration] class];
+    Method ask = class_getInstanceMethod(net, @selector(dataTaskWithRequest:));
+    id (*asks)(id, SEL, id) = (void *)method_getImplementation(ask);
+    method_setImplementation(ask, imp_implementationWithBlock(^id(id s, NSURLRequest *r) {
+        NSMutableURLRequest *c = r.mutableCopy;
+        c.URL = [NSURL URLWithString:@"http://127.0.0.1:9/"];
+        return asks(s, @selector(dataTaskWithRequest:), c);
+    }));
+    [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidFinishLaunchingNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) {
+        static dispatch_source_t in;
+        static NSMutableData *left;
+        left = NSMutableData.new;
+        in = dispatch_source_create(DISPATCH_SOURCE_TYPE_READ, 0, 0, dispatch_get_main_queue());
+        dispatch_source_set_event_handler(in, ^{
+            char bytes[4096];
+            ssize_t got = read(0, bytes, sizeof bytes);
+            if (got <= 0) { dispatch_source_cancel(in); [NSApp terminate:nil]; return; }
+            [left appendBytes:bytes length:got];
+            NSRange end;
+            while ((end = [left rangeOfData:[NSData dataWithBytes:"\n" length:1] options:0 range:NSMakeRange(0, left.length)]).length) {
+                NSString *line = [[NSString alloc] initWithData:[left subdataWithRange:NSMakeRange(0, end.location)] encoding:NSUTF8StringEncoding];
+                [left replaceBytesInRange:NSMakeRange(0, end.location + 1) withBytes:NULL length:0];
+                run(line);
+                say(@"done");
+            }
+        });
+        dispatch_resume(in);
+        say([NSString stringWithFormat:@"ready %@", NSBundle.mainBundle.bundleIdentifier]);
+        say(@"done");
+    }];
+}

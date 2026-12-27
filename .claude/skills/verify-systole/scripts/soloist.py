@@ -1,0 +1,152 @@
+#!/usr/bin/python3 -I
+"""A stand-in for Soloist, Spotify's player. It speaks the messages of https://developer.spotify.com/documentation/soloist
+and plays nothing. Systole starts it like the real one. Lines in <data folder>/../phone.txt are what somebody does on a phone:
+  follow N    a playlist of N songs starts there
+  queue       the player tells its next ten songs, as it does by itself
+  near        the song that plays has 3 seconds left
+  finish      it ends, and the next one starts
+  relink      it ends, and the next one starts as another release with the same name
+"""
+import base64, hashlib, json, os, re, signal, socket, struct, sys, threading, time
+
+data = sys.argv[sys.argv.index("--data-dir") + 1]
+home = os.path.dirname(data)
+log = open(home + "/soloist.log", "a", buffering=1)
+os.makedirs(data, exist_ok=True)
+signal.signal(signal.SIGTERM, lambda *a: os._exit(0))
+door = socket.socket()
+door.bind(("127.0.0.1", 0))
+door.listen(4)
+with open(data + "/ws.tmp", "w") as f:
+    f.write(str(door.getsockname()[1]))
+os.rename(data + "/ws.tmp", data + "/ws.port")
+
+LENGTH = 200000
+now = dict(uri="", status="idle", pos=0, at=time.time())
+queued, ahead, lines = [], [], []
+
+
+def song(n):
+    return "spotify:track:%022d" % n
+
+
+def entity(uri):
+    n = int(uri[-6:]) % 900000
+    part = lambda kind, name: dict(entity=dict(uri=f"spotify:{kind}:{n:022d}", entity_type=kind, decorations=dict(identity=dict(name=name))))
+    return dict(uri=uri, entity_type="track", decorations=dict(identity=dict(name=f"Phone Song {n}"), creators=[part("artist", f"Phone Artist {n % 7}")], parent=part("album", "Phone Album"), playback=dict(duration_ms=LENGTH)))
+
+
+def position():
+    on = now["status"] == "playing"
+    return dict(position_ms=int(now["pos"] + ((time.time() - now["at"]) * 1000 if on else 0)), timestamp_ms=int(time.time() * 1000), speed=1.0 if on else 0.0)
+
+
+class Line:
+    def __init__(self, conn):
+        self.conn, self.lock = conn, threading.Lock()
+
+    def send(self, message):
+        body = json.dumps(message).encode()
+        size = len(body)
+        head = bytes([size]) if size < 126 else b"\x7e" + struct.pack(">H", size) if size < 65536 else b"\x7f" + struct.pack(">Q", size)
+        with self.lock:
+            self.conn.sendall(b"\x81" + head + body)
+
+    def state(self):
+        idle = now["status"] == "idle"
+        self.send(dict(type="playback_state", status=now["status"], item=dict(uri="", decorations={}) if idle else entity(now["uri"]), position=position(), is_active=True, options=dict(shuffle=False, repeat="off")))
+
+    def queue(self, most):
+        every = [dict(source="queue", item=entity(u)) for u in queued] + [dict(source="context", item=entity(u)) for u in ahead]
+        self.send(dict(type="queue_changed", previous=[], upcoming=every[:most] if most else every))
+
+    def start(self, uri):
+        now.update(uri=uri, status="playing", pos=0, at=time.time())
+        self.send(dict(type="track_changed", item=entity(uri)))
+        self.state()
+        # What plays next is told on its own a moment later, ten songs at most.
+        threading.Timer(0.3, self.queue, [10]).start()
+
+    def next(self, release=False):
+        if queued or ahead:
+            uri = queued.pop(0) if queued else ahead.pop(0)
+            self.start(song(int(uri[-6:]) + 900000) if release else uri)
+
+    def serve(self):
+        key = re.search(r"Sec-WebSocket-Key: (\S+)", self.conn.recv(8192).decode(), re.I).group(1)
+        yes = base64.b64encode(hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()).decode()
+        self.conn.sendall(f"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {yes}\r\n\r\n".encode())
+        lines.append(self)
+        self.send(dict(type="auth_state", logged_in=True, is_active=True, device_name="Systole"))
+        self.state()
+        read = self.conn.makefile("rb")
+        while True:
+            head = read.read(2)
+            if len(head) < 2 or head[0] & 15 == 8:
+                return
+            size = head[1] & 127
+            size = struct.unpack(">H", read.read(2))[0] if size == 126 else struct.unpack(">Q", read.read(8))[0] if size == 127 else size
+            mask = read.read(4) if head[1] & 128 else bytes(4)
+            body = bytes(b ^ mask[i % 4] for i, b in enumerate(read.read(size)))
+            if head[0] & 15 == 1:
+                self.obey(json.loads(body))
+
+    def obey(self, asked):
+        what = asked.get("command")
+        print(what, asked.get("uri", asked.get("position_ms", asked.get("volume", asked.get("limit", "")))), file=log)
+        if what == "get_state":
+            return self.state()
+        if what == "get_queue":
+            return self.queue(asked.get("limit", 0))
+        self.send(dict(type="command_result", command=what))
+        if what == "play" and asked.get("uri"):
+            queued.clear()
+            ahead.clear()
+            self.start(asked["uri"])
+        elif what in ("play", "pause"):
+            now.update(pos=position()["position_ms"], at=time.time(), status="playing" if what == "play" else "paused")
+            self.state()
+        elif what == "seek":
+            now.update(pos=asked["position_ms"], at=time.time())
+            self.state()
+        elif what == "skip_next":
+            self.next()
+        elif what == "skip_prev":
+            self.start(now["uri"])
+        elif what == "add_to_queue":
+            queued.append(asked["uri"])
+            self.queue(10)
+
+
+def phone():
+    done = 0
+    while True:
+        time.sleep(0.02)
+        try:
+            told = open(home + "/phone.txt").read().splitlines()
+        except OSError:
+            continue
+        for words in told[done:]:
+            word, _, n = words.partition(" ")
+            # The app may still be on its way to the first connection.
+            while not lines:
+                time.sleep(0.02)
+            line = lines[-1]
+            if word == "follow":
+                queued.clear()
+                ahead[:] = [song(1001 + i) for i in range(int(n))]
+                line.start(song(1000))
+            elif word == "queue":
+                line.queue(10)
+            elif word == "near":
+                now.update(pos=LENGTH - 3000, at=time.time())
+                line.state()
+            elif word in ("finish", "relink"):
+                line.next(word == "relink")
+        done = len(told)
+
+
+threading.Thread(target=phone, daemon=True).start()
+while True:
+    conn, _ = door.accept()
+    threading.Thread(target=Line(conn).serve, daemon=True).start()

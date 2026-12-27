@@ -1,0 +1,11 @@
+press On this Mac
+play Night Bus
+menu Mini player
+expect Open Systole
+expect "Pause"
+shot open
+press Pause
+refuse "Pause"
+expect "Play"
+menu Mini player
+refuse Open Systole

@@ -1,0 +1,6 @@
+# Run with --home queue-1: the same settings and files, in a new launch.
+press Queue
+same mixed
+press Shuffle #2
+same first
+shot first-order

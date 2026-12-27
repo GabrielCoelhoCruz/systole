@@ -1,0 +1,10 @@
+press On this Mac
+play Short One
+expect "Pause"
+wait 4
+press Queue
+# The one after it plays now, and the saved queue has moved on to it.
+expect 7 | On this Mac | Playing from On this Mac
+expect "Pause"
+shot after
+file queue.plist index 1

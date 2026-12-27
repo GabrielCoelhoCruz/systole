@@ -1,0 +1,347 @@
+/// Every order in which accounts come and go, tokens end, likes are made and Spotify answers, tried on the code of the app itself.
+/// SKILL.md beside this says what it proves and what it leaves out. `check.sh` puts it into a copy of the package, where the keychain
+/// calls lead to `vault` below, so no real keychain is touched.
+///
+/// A path is a list of steps. The app can't be copied, so each path starts from a new one. Two paths that leave the app in the same
+/// state, as `state_now` tells it, go on as one, so the search ends once every state was seen.
+///
+/// What people meant (`World`, `meant`) is written down apart from the app, when they do it. It is never read back from the app,
+/// which may be wrong about it.
+namespace systole
+
+const LIKE: i64 = 0
+const TOKEN_ENDS: i64 = 1
+const SIGN_OUT: i64 = 2
+const SIGN_IN: i64 = 3
+const READ: i64 = 4
+/// From here on: an answer to one of the open requests, as `ANSWERS + 4 * place + how`.
+const ANSWERS: i64 = 10
+const GOOD: i64 = 0
+const SILENT: i64 = 1
+const REFUSED: i64 = 2
+/// A yes to a renewal without a sign-in to keep: the old one stays good.
+const KEPT: i64 = 3
+
+/// How much happens at most. Without an end to these there is no end to the states.
+@derive(Copy) struct Most { accounts: i64, likes: i64, ends: i64, reads: i64 }
+/// Who is signed in, or 0, and how much happened so far.
+@derive(Copy) struct World { who: i64, accounts: i64, likes: i64, ends: i64, reads: i64 }
+
+// ---- The stand-ins: the keychain, and Spotify.
+
+/// One place on this Mac for the sign-in, as the keychain is one place.
+fn vault() -> Obj needs { Rt } { m(m(cls(c"NSThread"), c"currentThread"), c"threadDictionary") }
+fn in_vault() -> Obj needs { Rt } { at(vault(), c"sign-in") }
+fn into_vault(fresh: Obj) needs { Rt } { put(vault(), c"sign-in", m(Rt.send_oi(m(cls(c"NSString"), c"alloc"), Rt.sel(c"initWithData:encoding:"), at(fresh, c"v_Data"), 4), c"autorelease")) }
+@c_fn("systole_vault_add")
+pub fn vault_add(q: Obj, out: u64) -> i32 needs { Rt } {
+    into_vault(q)
+    0
+}
+@c_fn("systole_vault_update")
+pub fn vault_update(q: Obj, fresh: Obj) -> i32 needs { Rt } {
+    if !in_vault().ok() { return -25300 }
+    into_vault(fresh)
+    0
+}
+@c_fn("systole_vault_delete")
+pub fn vault_delete(q: Obj) -> i32 needs { Rt } {
+    let _ = mo(vault(), c"removeObjectForKey:", k(c"sign-in"))
+    0
+}
+
+/// "t2" is a token of the second account, and "r2" its sign-in.
+fn named(letter: std.ffi.CStr, n: i64) -> Obj needs { Rt } { join(k(letter), number_word(n)) }
+/// The account whose sign-in or code this request for a token has in it, as Spotify would tell. 0 when it has none.
+fn asked_for(task: Obj, most: i64) -> i64 needs { Rt } {
+    let form = m(Rt.send_oi(m(cls(c"NSString"), c"alloc"), Rt.sel(c"initWithData:encoding:"), m(m(task, c"originalRequest"), c"HTTPBody"), 4), c"autorelease")
+    for n in 1..most + 1 { for word in [c"refresh_token=r", c"code=c"] { if Rt.get_bo(form, Rt.sel(c"containsString:"), join(named(word, n), k(c"&"))) { return n } } }
+    0
+}
+/// Spotify's answer, by what the request says and not by what it was meant for.
+fn spotify_answers(me: Obj, task: Obj, how: i64, most: i64) needs { Rt } {
+    let what = m(task, c"taskDescription")
+    let token = starts(what, c"token")
+    if how == SILENT {
+        let _ = keep(task, c"bytes", m(cls(c"NSMutableData"), c"data"))
+        on_done(me, Rt.sel(c"done:"), nil(), task, m(cls(c"NSError"), c"new"))
+    } else if how == REFUSED || (token && asked_for(task, most) == 0) {
+        net_gives(me, task, if token { 400 } else { 401 }, json_of(c"error", if token { k(c"invalid_grant") } else { json_of(c"message", k(c"No")) }))
+    } else if token {
+        let who = asked_for(task, most)
+        let json = json_of(c"access_token", named(c"t", who))
+        if how != KEPT { put(json, c"refresh_token", named(c"r", who)) }
+        net_gives(me, task, 200, json)
+    } else { net_gives(me, task, 200, dict()) }
+}
+
+// ---- The steps.
+
+/// Requests that went out and have no end yet.
+fn open_requests(sent: Obj) -> Obj needs { Rt } {
+    let out = list()
+    for i in 0..count(sent) { if my_n(my(item(sent, i), c"question"), c"over") == 0 { let _ = mo(out, c"addObject:", item(sent, i)) } }
+    out
+}
+fn is_token(task: Obj) -> bool needs { Rt } { starts(m(task, c"taskDescription"), c"token") }
+
+fn account_app() -> (Obj, Obj) needs { Rt, ShelfRt } {
+    let me = list_app()
+    let _ = keep(me, c"home", dict())
+    let _ = keep(me, c"trail", list())    // Views take the longest to make, and one of each is enough for all paths.
+    if !at(vault(), c"field").ok() {
+        put(vault(), c"field", m(new(c"NSTextField"), c"autorelease"))
+        put(vault(), c"table", m(new(c"NSTableView"), c"autorelease"))
+        put(vault(), c"strip", shelf(me, c"strip", c""))
+        for name in shelf_names() { put(vault(), name, shelf(me, name, c"")) }
+    }
+    // Home opens after a sign-in and fills these.
+    let _ = keep(me, c"strip", at(vault(), c"strip"))
+    for name in shelf_names() { let _ = keep(me, name, at(vault(), name)) }
+    let _ = keep(me, c"status", at(vault(), c"field"))
+    let _ = keep(me, c"tableLarge", at(vault(), c"table"))
+    let _ = keep(me, c"refresh", k(c"r1"))
+    let _ = keep(me, c"token", k(c"t1"))
+    let _ = keep(me, c"tokenEnds", amount(Rt.now() + 3000.0))
+    keep_n(me, c"tokenAsked", 0)
+    put(vault(), c"sign-in", k(c"r1"))
+    let _ = keep(me, c"meant", list())
+    let sent = fake_net(me)
+    (me, sent)
+}
+fn at_first() -> World { World { who: 1, accounts: 1, likes: 0, ends: 0, reads: 0 } }
+
+fn next_steps(me: Obj, sent: Obj, now: World, most: Most) -> Vec<i64> needs { Rt } {
+    let out: Vec<i64> = []
+    if now.who > 0 && now.likes < most.likes { out.push(LIKE) }
+    if now.ends < most.ends && my(me, c"token").ok() && number(my(me, c"tokenEnds")) > 0.0 { out.push(TOKEN_ENDS) }
+    if now.who > 0 { out.push(SIGN_OUT) }
+    if now.accounts < most.accounts { out.push(SIGN_IN) }
+    if now.who > 0 && now.reads < most.reads { out.push(READ) }
+    let open = open_requests(sent)
+    for i in 0..count(open) {
+        let task = item(open, i)
+        if !is_token(task) && !starts(m(task, c"taskDescription"), c"did ") { continue }
+        for how in [GOOD, SILENT, REFUSED] { out.push(ANSWERS + 4 * i + how) }
+        if is_token(task) && my_n(task, c"meantFor") == 0 { out.push(ANSWERS + 4 * i + KEPT) }
+    }
+    out
+}
+/// Does a step, and gives the world after it with the promise that it broke, or nil.
+fn take_step(me: Obj, sent: Obj, before: World, step: i64) -> (World, Obj) needs { Rt } {
+    let now = before
+    // What was said a step ago has been read by now.
+    let _ = mo(my(me, c"status"), c"setStringValue:", k(c""))
+    let _ = keep(me, c"nextNote", nil())
+    keep_n(me, c"brief", 0)
+    let waited = unfinished(me, sent)
+    let accepted = nil()
+    if step == LIKE {
+        let uri = song_uri(now.who * 10 + now.likes)
+        // What was meant, before the app has a say in it.
+        let one = json_of(c"uri", uri)
+        put(one, c"by", num(now.who))
+        put(one, c"to", join(k(c"https://api.spotify.com/v1/me/library?uris="), escaped(uri)))
+        let _ = mo(my(me, c"meant"), c"addObject:", one)
+        let track = json_of(c"id", uri)
+        put(track, c"title", k(c"Song"))
+        like_on_spotify(me, track)
+        now.likes += 1
+        // The app says "Saved" before Spotify does, so here those words prove nothing.
+        if count(unfinished(me, sent)) != count(waited) + 1 { return (now, k(c"A like was dropped as soon as it was made.")) }
+    } else if step == TOKEN_ENDS {
+        let _ = keep(me, c"tokenEnds", num(0))
+        now.ends += 1
+    } else if step == SIGN_OUT {
+        drop_token(me)
+        now.who = 0
+    } else if step == SIGN_IN {
+        now.accounts += 1
+        let asked = count(sent)
+        ask_token(me, join(join(k(c"grant_type=authorization_code&code="), named(c"c", now.accounts)), k(c"&code_verifier=x")), k(c"token new"))
+        if count(sent) != asked + 1 { return (now, k(c"A sign-in didn't lead to one request.")) }
+        keep_n(item(sent, asked), c"meantFor", now.accounts)
+    } else if step == READ {
+        api(me, k(c"/me"), k(c"me"))
+        now.reads += 1
+    } else {
+        let task = item(open_requests(sent), (step - ANSWERS) / 4)
+        let how = (step - ANSWERS) % 4
+        let about = asked_for(task, now.accounts)
+        if my_n(task, c"meantFor") > 0 {
+            if how == GOOD { now.who = my_n(task, c"meantFor") }
+        } else if is_token(task) && how == REFUSED && about == now.who { now.who = 0 }
+        if !is_token(task) && how == GOOD { accepted = m(task, c"taskDescription") }
+        spotify_answers(me, task, how, now.accounts)
+    }
+    // A like that ends in any way but a yes has to be told.
+    let left = unfinished(me, sent)
+    for i in 0..count(waited) {
+        let what = item(waited, i)
+        let ended = !Rt.get_bo(left, Rt.sel(c"containsObject:"), what)
+        if ended && !same(what, accepted) && gi(m(my(me, c"status"), c"stringValue"), c"length") == 0 && !my(me, c"nextNote").ok() { return (now, k(c"A like was lost without a word.")) }
+    }
+    (now, broken_promise(me, sent, now))
+}
+/// The likes that wait for a token or for Spotify, by name.
+fn unfinished(me: Obj, sent: Obj) -> Obj needs { Rt } {
+    let out = list()
+    let later = my(me, c"later")
+    for i in 0..count(later) { if is_change(item(later, i)) { let _ = mo(out, c"addObject:", at(item(later, i), c"what")) } }
+    let open = open_requests(sent)
+    for i in 0..count(open) {
+        let task = item(open, i)
+        if starts(m(task, c"taskDescription"), c"did ") { let _ = mo(out, c"addObject:", m(task, c"taskDescription")) }
+        let apart = my(my(task, c"question"), c"changes")
+        for j in 0..count(apart) { let _ = mo(out, c"addObject:", at(item(apart, j), c"what")) }
+    }
+    out
+}
+
+// ---- The promises.
+
+/// What is wrong with a request that changes something, by what was meant: the song, the account, once, and really sent.
+fn wrong_change(task: Obj, meant: Obj, seen: Obj) -> Obj needs { Rt } {
+    let request = m(task, c"originalRequest")
+    let to = m(m(request, c"URL"), c"absoluteString")
+    for i in 0..count(meant) {
+        let one = item(meant, i)
+        if !same(at(one, c"to"), to) { continue }
+        if !same(mo(request, c"valueForHTTPHeaderField:", k(c"Authorization")), join(k(c"Bearer t"), m(at(one, c"by"), c"stringValue"))) { return k(c"A like went to an account that didn't make it.") }
+        if !same(m(request, c"HTTPMethod"), k(c"PUT")) || m(request, c"HTTPBody").ok() || !same(m(task, c"taskDescription"), join(k(c"did like "), at(one, c"uri"))) { return k(c"Something else was asked than a like of that song.") }
+        if Rt.get_bo(seen, Rt.sel(c"containsObject:"), to) { return k(c"A like was sent twice.") }
+        let _ = mo(seen, c"addObject:", to)
+        return nil()
+    }
+    k(c"Spotify was asked for a change that nobody made.")
+}
+/// The promise that is broken here, or nil.
+fn broken_promise(me: Obj, sent: Obj, now: World) -> Obj needs { Rt } {
+    let seen = list()
+    for i in 0..count(sent) {
+        let task = item(sent, i)
+        if my_n(task, c"resumed") != 1 { return k(c"A request was made ready and never sent.") }
+        if is_token(task) || same(m(m(task, c"originalRequest"), c"HTTPMethod"), k(c"GET")) { continue }
+        let wrong = wrong_change(task, my(me, c"meant"), seen)
+        if wrong.ok() { return wrong }
+    }
+    if now.who == 0 && (my(me, c"refresh").ok() || my(me, c"token").ok() || in_vault().ok()) { return k(c"Nobody is signed in, and the app still has a sign-in or a token.") }
+    if now.who > 0 && !same(my(me, c"refresh"), named(c"r", now.who)) { return k(c"The app has the sign-in of another account.") }
+    if now.who > 0 && !same(in_vault(), named(c"r", now.who)) { return k(c"The next launch would find the sign-in of another account.") }
+    if my(me, c"token").ok() && !same(my(me, c"token"), named(c"t", now.who)) { return k(c"The app has the token of another account.") }
+    // The app's own list of open requests, which it goes by when the account changes.
+    let open = open_requests(sent)
+    let flying = my(me, c"flying")
+    if count(open) != count(flying) { return k(c"The app lost track of a request.") }
+    for i in 0..count(open) { if my(item(open, i), c"question").raw != item(flying, i).raw { return k(c"The app lost track of a request.") } }
+    for i in 0..count(open) {
+        let request = m(item(open, i), c"originalRequest")
+        let by = mo(request, c"valueForHTTPHeaderField:", k(c"Authorization"))
+        if same(m(request, c"HTTPMethod"), k(c"GET")) && by.ok() && !same(by, join(k(c"Bearer t"), number_word(now.who))) { return k(c"The app still waits for something that it asked for an account that left.") }
+    }
+    let renewals: i64 = 0
+    for i in 0..count(open) { if same(m(item(open, i), c"taskDescription"), k(c"token")) && !my(my(item(open, i), c"question"), c"changes").ok() { renewals += 1 } }
+    if count(my(me, c"later")) > 0 && renewals == 0 { return k(c"Something waits for a token that nobody asked for.") }
+    if my_n(me, c"tokenAsked") != renewals { return k(c"The app is wrong about whether a token is on its way.") }
+    let left = count(unfinished(me, sent))
+    if my_n(me, c"changesOut") != left || count(my(me, c"underWay")) != left { return k(c"The app is wrong about how many likes have no answer.") }
+    nil()
+}
+
+// ---- The search.
+
+fn waiting_words(waits: Obj) -> Obj needs { Rt } {
+    let out = k(c"")
+    for i in 0..count(waits) {
+        let one = item(waits, i)
+        // The number behind other questions only counts up.
+        out = join(join(out, if is_change(one) { join(at(one, c"what"), join(k(c" "), at(one, c"path"))) } else { item(mo(at(one, c"what"), c"componentsSeparatedByString:", k(c" ")), 0) }), k(c","))
+    }
+    out
+}
+/// All of the app that decides about a like or an account. What isn't in here is taken for the same.
+fn state_now(me: Obj, sent: Obj, now: World) -> Obj needs { Rt } {
+    let out = join(k(c"in "), join(my(me, c"refresh"), join(k(c" with "), join(my(me, c"token"), join(k(c" kept "), in_vault())))))
+    let over: i64 = if number(my(me, c"tokenEnds")) < Rt.now() { 1 } else { 0 }
+    for n in [now.who, now.accounts, now.likes, now.ends, now.reads, over, my_n(me, c"tokenAsked"), my_n(me, c"quietly"), my_n(me, c"changesOut"), my_n(me, c"lostChange"), count(my(me, c"again")), gi(my(me, c"missed"), c"count")] { out = join(out, join(k(c" "), number_word(n))) }
+    out = join(join(out, k(c" later ")), waiting_words(my(me, c"later")))
+    for name in [c"doubts", c"underWay"] { out = join(join(out, k(c" / ")), mo(my(me, name), c"componentsJoinedByString:", k(c","))) }
+    let open = open_requests(sent)
+    for i in 0..count(open) {
+        let task = item(open, i)
+        let what = m(task, c"taskDescription")
+        let request = m(task, c"originalRequest")
+        if !is_token(task) && !starts(what, c"did ") {
+            // Nothing answers these, but they are open. The number behind some of them only counts up.
+            out = join(join(out, k(c" | ")), join(item(mo(what, c"componentsSeparatedByString:", k(c" ")), 0), join(k(c" "), join(m(m(request, c"URL"), c"path"), mo(request, c"valueForHTTPHeaderField:", k(c"Authorization"))))))
+            continue
+        }
+        out = join(join(out, k(c" | ")), join(what, join(k(c" "), join(m(m(request, c"URL"), c"query"), join(number_word(asked_for(task, now.accounts)), mo(request, c"valueForHTTPHeaderField:", k(c"Authorization")))))))
+        out = join(join(out, k(c" for ")), number_word(my_n(task, c"meantFor")))
+        let apart = my(my(task, c"question"), c"changes")
+        if apart.ok() { out = join(join(out, k(c" apart ")), waiting_words(apart)) }
+    }
+    out
+}
+
+/// A path in words, for whoever has to understand it.
+fn path_words(path: Vec<i64>) -> Obj needs { Rt, ShelfRt } {
+    let (me, sent) = account_app()
+    let now = at_first()
+    let out = k(c"Account 1 is signed in")
+    for step in path {
+        let who = named(c"account ", now.who)
+        let words = if step == LIKE { join(who, k(c" likes a song")) } else if step == TOKEN_ENDS { k(c"the token's hour is over") } else if step == SIGN_OUT { join(who, k(c" signs out")) } else if step == SIGN_IN { join(named(c"account ", now.accounts + 1), k(c" says yes in the browser")) } else if step == READ { k(c"the app asks who is signed in") } else {
+            let task = item(open_requests(sent), (step - ANSWERS) / 4)
+            let how = (step - ANSWERS) % 4
+            let about = if my_n(task, c"meantFor") > 0 { join(named(c"the sign-in of account ", my_n(task, c"meantFor")), k(c"")) } else if is_token(task) { named(c"the renewal for account ", asked_for(task, now.accounts)) } else { m(task, c"taskDescription") }
+            join(join(k(c"Spotify answers "), about), if how == GOOD { k(c": yes") } else if how == KEPT { k(c": yes, and the sign-in stays the same") } else if how == SILENT { k(c": the answer is lost") } else { k(c": no") })
+        }
+        out = join(join(out, k(c"\n  -> ")), words)
+        now = take_step(me, sent, now, step).0
+    }
+    out
+}
+fn tell_reader(words: Obj) needs { Rt } { let _ = mo(m(cls(c"NSFileHandle"), c"fileHandleWithStandardError"), c"writeData:", mi(join(words, k(c"\n")), c"dataUsingEncoding:", 4)) }
+
+/// Tries every path, the shortest first, and gives how many states there are. Stops at the first broken promise.
+fn try_all_orders(most: Most) -> i64 needs { Rt, ShelfRt } {
+    let seen = m(cls(c"NSMutableSet"), c"set")
+    let paths: Vec<Vec<i64>> = [[]]
+    let at_path: u64 = 0
+    while at_path < paths.len() {
+        let pool = new(c"NSAutoreleasePool")
+        let path = paths[at_path].clone()
+        at_path += 1
+        let (me, sent) = account_app()
+        let now = at_first()
+        let wrong = nil()
+        for step in path {
+            let done = take_step(me, sent, now, step)
+            now = done.0
+            if done.1.ok() { wrong = done.1 }
+        }
+        if wrong.ok() {
+            tell_reader(join(join(join(k(c"\nBROKEN: "), wrong), k(c"\n  ")), path_words(path)))
+            assert !wrong.ok()
+        }
+        let state = state_now(me, sent, now)
+        if !Rt.get_bo(seen, Rt.sel(c"containsObject:"), state) {
+            let _ = mo(seen, c"addObject:", state)
+            for step in next_steps(me, sent, now, most) {
+                let longer = path.clone()
+                longer.push(step)
+                paths.push(longer)
+            }
+        }
+        let _ = m(pool, c"drain")
+    }
+    tell_reader(join(join(number_word(gi(seen, c"count")), k(c" states, ")), join(number_word(paths.len().to_i64()), k(c" paths"))))
+    gi(seen, c"count")
+}
+
+test "every order" {
+    provide { Rt, ShelfRt } {
+        assert try_all_orders(Most { accounts: 2, likes: 1, ends: 1, reads: 0 }) > 1
+    }
+}

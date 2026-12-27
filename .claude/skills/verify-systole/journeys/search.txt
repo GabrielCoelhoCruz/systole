@@ -1,0 +1,14 @@
+menu Search
+type copper
+expect Copper Sky
+refuse Night Bus
+shot found
+play Copper Sky
+expect "Pause"
+type zzzz
+# The copy has no network, so the open catalogue is silent. This Mac's songs don't need it.
+expect The catalogue didn't answer
+refuse Copper Sky | Mira Quade | 0:30
+type
+refuse zzzz
+shot cleared
