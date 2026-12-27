@@ -364,14 +364,19 @@ fn soloist_says(me: Obj, json: Obj) needs { Rt } {
         if my_n(me, c"follow") == 0 && my_n(me, c"spNear") == 1 && my_n(me, c"spQueued") == 1 && same(at(at(json, c"item"), c"uri"), before) && same(before, my(me, c"spNext")) {
             keep_n(me, c"spNear", 0)
             let next = next_index(my_n(me, c"index"), count(my(me, c"queue")), Repeat.from_i64(my_n(me, c"repeat")), true)
-            if same(at(item(my(me, c"queue"), next), c"id"), before) { move_on(me, next) }
+            if same(at(item(my(me, c"queue"), next), c"id"), before) {
+                move_on(me, next)
+                from_the_top(me)
+            } else if my_n(me, c"spHere") == 1 {
+                // The queue was changed after the song was handed over.
+                say(me, c"pause")
+                advance(me, true)
+                return
+            }
         }
         spotify_item(me, at(json, c"item"))
         // The position known so far is of the song before, and would soon be taken for the end of this one.
-        if !same(my(me, c"spUri"), before) {
-            let _ = keep(me, c"spPos", num(0))
-            let _ = keep(me, c"spAt", amount(Rt.now()))
-        }
+        if !same(my(me, c"spUri"), before) { from_the_top(me) }
     }
     if same(kind, k(c"position_sync")) { hold_position(me, at(json, c"position")) }
     // What follows can be told before the first song, which then asks for it again.
@@ -439,6 +444,12 @@ fn own_options(me: Obj) needs { Rt } {
     tell(me, c"set_repeat_context", c"enabled", flag(false))
 }
 
+/// A song starts here. The Mac's Now Playing keeps its own clock, so it is told too.
+fn from_the_top(me: Obj) needs { Rt } {
+    let _ = keep(me, c"spPos", num(0))
+    let _ = keep(me, c"spAt", amount(Rt.now()))
+    announce(me)
+}
 /// Spotify went on by itself with the song that it was handed.
 fn move_on(me: Obj, next: i64) needs { Rt } {
     keep_n(me, c"spQueued", 0)
