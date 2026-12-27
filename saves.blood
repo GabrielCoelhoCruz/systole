@@ -32,6 +32,7 @@ fn save_now(me: Obj, name: std.ffi.CStr, now: Obj) needs { Rt } {
     let what = dict()
     for part in parts_of(name) { put(what, part, my(me, part)) }
     put(what, name, m(if is_a(now, c"NSArray") { Rt.send_ob(m(cls(c"NSArray"), c"alloc"), Rt.sel(c"initWithArray:copyItems:"), now, true) } else { m(now, c"copy") }, c"autorelease"))
+    if same(k(name), k(c"queue")) { put(what, c"order", first_order(now, my(me, c"straight"))) }
     let job = dict()
     put(job, c"path", list_file(me, name))
     put(job, c"what", what)
@@ -109,10 +110,36 @@ priv fn load_list(me: Obj, name: std.ffi.CStr, settings: Obj) -> Obj needs { Rt 
     for part in parts_of(name) { if mo(settings, c"objectForKey:", k(part)).ok() { let _ = mo(settings, c"removeObjectForKey:", k(part)) } }
     all
 }
+/// The order from before shuffle, as the place in the queue of each of its songs. Nil without one, or when it isn't of the same songs.
+priv fn first_order(queue: Obj, straight: Obj) -> Obj needs { Rt } {
+    if count(straight) == 0 || count(straight) != count(queue) { return nil() }
+    let places: Map<u64, i64> = Map.new()
+    for i in 0..count(queue) { places.insert(item(queue, i).raw, i) }
+    let order = list()
+    for i in 0..count(straight) {
+        let _ = match places.get_cloned(item(straight, i).raw) {
+            .Some(place) => mo(order, c"addObject:", num(place))
+            .None => return nil()
+        }
+    }
+    order
+}
+/// The songs of the queue in a saved order. Nil unless it has each place once.
+priv fn in_order(queue: Obj, order: Obj) -> Obj needs { Rt } {
+    if count(order) == 0 || count(order) != count(queue) { return nil() }
+    let seen: Set<i64> = Set.new()
+    let out = list()
+    for i in 0..count(order) {
+        let place = if is_a(item(order, i), c"NSNumber") { gi(item(order, i), c"integerValue") } else { -1 }
+        if place < 0 || place >= count(queue) || !seen.insert(place) { return nil() }
+        let _ = mo(out, c"addObject:", item(queue, place))
+    }
+    out
+}
 priv fn take_queue(me: Obj, line: Obj) needs { Rt } {
     swap_queue(me, copy_list(at(line, c"queue")))
-    // The order from before shuffle isn't in the file, and one from before this doesn't fit these songs.
-    let _ = keep(me, c"straight", nil())
+    // Files from before 26 December 2026 have no order.
+    let _ = keep(me, c"straight", in_order(my(me, c"queue"), at(line, c"order")))
     let spot = at(line, c"index")
     keep_n(me, c"index", if is_a(spot, c"NSNumber") && gi(spot, c"integerValue") < count(my(me, c"queue")) { gi(spot, c"integerValue") } else { 0 })
 }
