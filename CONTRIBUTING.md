@@ -7,6 +7,8 @@ Thanks for wanting to help. Bugs, ideas and code are all welcome, and you don't 
 [Open an issue](https://github.com/GabrielCoelhoCruz/systole/issues/new/choose). Never paste your Soloist key, and check
 screenshots for playlists or names you'd rather keep private.
 
+If it could put someone's sign-in or key at risk, [report it in private](SECURITY.md) instead.
+
 ## Change the code
 
 You need an Apple Silicon Mac with macOS 15 or newer, [Blood](https://blood-lang.org) 0.0.22 and Apple's command line tools.
