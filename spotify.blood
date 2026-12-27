@@ -119,6 +119,7 @@ fn stop_soloist(me: Obj) needs { Rt } {
         let _ = m(task, c"terminate")
         let _ = m(task, c"waitUntilExit")
     }
+    show_link(me)
 }
 
 fn start_soloist(me: Obj) needs { Rt } {
@@ -253,6 +254,9 @@ fn spotify_position(me: Obj) -> f64 needs { Rt } {
     number(my(me, c"spPos")) + (Rt.now() - number(my(me, c"spAt"))) * number(my(me, c"spSpeed"))
 }
 
+fn name_in(entity: Obj) -> Obj needs { Rt } { at(at(at(entity, c"decorations"), c"identity"), c"name") }
+fn creator_of(entity: Obj) -> Obj needs { Rt } { at(item(at(at(entity, c"decorations"), c"creators"), 0), c"entity") }
+
 /// A Soloist entity as one of Systole's tracks.
 fn entity_track(e: Obj) -> Obj needs { Rt } {
     let about = at(e, c"decorations")
@@ -261,8 +265,8 @@ fn entity_track(e: Obj) -> Obj needs { Rt } {
     put(t, c"url", at(e, c"uri"))
     let title = at(at(about, c"identity"), c"name")
     put(t, c"title", if text_of(title) { title } else { k(c"Spotify") })
-    let creator = at(item(at(about, c"creators"), 0), c"entity")
-    let who = at(at(at(creator, c"decorations"), c"identity"), c"name")
+    let creator = creator_of(e)
+    let who = name_in(creator)
     put(t, c"artist", if text_of(who) { join(who, k(c" · Spotify")) } else { k(c"Spotify") })
     let parent = at(at(about, c"parent"), c"entity")
     let from = at(at(at(parent, c"decorations"), c"identity"), c"name")
@@ -306,12 +310,18 @@ fn soloist_says(me: Obj, json: Obj) needs { Rt } {
             keep_n(me, c"awaits", 0)
             volume_after_sign_in(me)
             say(me, c"get_state")
+            // The same song can still play, and then nothing else asks what follows it.
+            if my_n(me, c"follow") == 1 { ask_queue(me) }
             go_on(me)
         }
         show_link(me)
     }
     // Whether the sound comes out here or on another of your devices.
-    if at(json, c"is_active").ok() { keep_n(me, c"spHere", if number(at(json, c"is_active")) > 0.0 { 1 } else { 0 }) }
+    if at(json, c"is_active").ok() {
+        let here = number(at(json, c"is_active")) > 0.0
+        if my_n(me, c"spHere") == 1 && !here { let _ = keep(me, c"leftAt", amount(Rt.media_time())) }
+        keep_n(me, c"spHere", if here { 1 } else { 0 })
+    }
     if same(kind, k(c"playback_state")) || same(kind, k(c"playback_changed")) {
         let state = at(json, c"status")
         let idle = same(state, k(c"idle"))
@@ -337,7 +347,19 @@ fn soloist_says(me: Obj, json: Obj) needs { Rt } {
         show_source(me)
     }
     if same(kind, k(c"options_changed")) { follow_options(me, at(json, c"options")) }
-    if same(kind, k(c"track_changed")) { spotify_item(me, at(json, c"item")) }
+    if same(kind, k(c"track_changed")) {
+        let before = my(me, c"spUri")
+        // With one song that repeats, the next is that song again.
+        if my_n(me, c"follow") == 0 && my_n(me, c"spNear") == 1 && my_n(me, c"spQueued") == 1 && same(at(at(json, c"item"), c"uri"), before) && same(before, my(me, c"spNext")) {
+            for name in [c"spNear", c"spQueued"] { keep_n(me, name, 0) }
+        }
+        spotify_item(me, at(json, c"item"))
+        // The position known so far is of the song before, and would soon be taken for the end of this one.
+        if !same(my(me, c"spUri"), before) {
+            let _ = keep(me, c"spPos", num(0))
+            let _ = keep(me, c"spAt", amount(Rt.now()))
+        }
+    }
     if same(kind, k(c"position_sync")) { hold_position(me, at(json, c"position")) }
     // What follows can be told before the first song, which then asks for it again.
     if same(kind, k(c"queue_changed")) && my_n(me, c"follow") == 1 && current(me).ok() {
@@ -413,8 +435,12 @@ fn spotify_item(me: Obj, entity: Obj) needs { Rt } {
     // It is no answer to a song that was asked for before the one that plays here.
     if resumed { keep_n(me, c"spAsked", 0) }
     if same(uri, my(me, c"spUri")) && !resumed {
+        if same(uri, my(me, c"unsure")) {
+            make_sure(me, entity)
+            return
+        }
         // The first word of a song can come without its name; this is the rest of it.
-        let named = text_of(at(at(at(entity, c"decorations"), c"identity"), c"name"))
+        let named = text_of(name_in(entity))
         let fuller = entity_track(entity)
         if named && my_n(me, c"follow") == 1 && !same(at(fuller, c"title"), at(current(me), c"title")) {
             let _ = Rt.send_io(my(me, c"queue"), Rt.sel(c"replaceObjectAtIndex:withObject:"), my_n(me, c"index"), fuller)
@@ -432,21 +458,16 @@ fn spotify_item(me: Obj, entity: Obj) needs { Rt } {
     // A paused song says nothing about what to show; it counts once it plays. One that was in doubt did play.
     let played = same(uri, my(me, c"doubted")) && my_n(me, c"doubtedPlays") == 1
     if !played && my_n(me, c"spAsked") == 0 && my_n(me, c"spPlaying") == 0 && my_n(me, c"follow") == 0 { return }
-    let ending = my_n(me, c"spAsked") == 0 && my_n(me, c"follow") == 0 && is_spotify(current(me)) && my_n(me, c"spNear") == 1
-    let title = at(at(at(entity, c"decorations"), c"identity"), c"name")
+    let ends = my_n(me, c"spAsked") == 0 && my_n(me, c"follow") == 0 && is_spotify(current(me)) && my_n(me, c"spNear") == 1
     let next = next_index(my_n(me, c"index"), count(my(me, c"queue")), Repeat.from_i64(my_n(me, c"repeat")), true)
     let song = item(my(me, c"queue"), next)
-    let singer = at(entity_track(entity), c"singerName")
-    // Without its name and artist, the song can't be told from another release of the one that comes next. So Soloist is
-    // asked, once, and has two seconds to tell.
-    let unsaid = !text_of(title) || (text_of(at(song, c"singerName")) && !singer.ok())
-    if ending && unsaid && !same(uri, my(me, c"spNext")) {
-        if !my(me, c"unsaidAt").ok() {
-            let _ = keep(me, c"unsaidAt", amount(Rt.media_time()))
-            say(me, c"get_state")
-        }
-        if Rt.media_time() - number(my(me, c"unsaidAt")) < 2.0 { return }
-    }
+    let handed = my_n(me, c"spQueued") == 1 && same(at(song, c"id"), my(me, c"spNext"))
+    // Spotify can play another release of the song it was handed. Stopping that to ask for the song again would be heard.
+    let release = if !handed { 0 } else if same(at(song, c"id"), uri) { 1 } else { is_release(entity, song) }
+    // What starts right after a move to another device was chosen there, unless it is the song Spotify was handed.
+    // Later on, that device can also be a speaker that plays Systole's queue.
+    let moved = my_n(me, c"spHere") == 0 && (handed || my(me, c"leftAt").ok() && Rt.media_time() - number(my(me, c"leftAt")) < 5.0)
+    let ending = ends && !(moved && release == 0)
     let _ = keep(me, c"spUri", uri)
     if my_n(me, c"spAsked") == 1 {
         // Spotify may answer with another release of the song, so any first answer counts.
@@ -455,15 +476,17 @@ fn spotify_item(me: Obj, entity: Obj) needs { Rt } {
     }
     if ending {
         keep_n(me, c"spNear", 0)
-        let _ = keep(me, c"unsaidAt", nil())
-        // Spotify can play another release of the song it was handed. Stopping that to ask for the song again would be heard.
-        let release = same(at(song, c"id"), my(me, c"spNext")) && same(at(song, c"title"), title) && (!text_of(at(song, c"singerName")) || same(at(song, c"singerName"), singer))
-        if my_n(me, c"spQueued") == 1 && (same(at(song, c"id"), uri) || release) {
+        if release > 0 {
             keep_n(me, c"spQueued", 0)
             keep_n(me, c"index", next)
             save_list(me, c"queue")
             show_track(me)
             reload(me)
+            // Without its name and artist it is taken for that song, as that was due. Soloist is asked to tell more.
+            if release == 2 {
+                let _ = keep(me, c"unsure", uri)
+                say(me, c"get_state")
+            }
         } else {
             say(me, c"pause")
             advance(me, true)
@@ -479,6 +502,41 @@ fn spotify_item(me: Obj, entity: Obj) needs { Rt } {
     reload(me)
     keep_n(me, c"queueAsked", 0)
     ask_queue(me)
+}
+
+/// Whether this is a release of that song: the same title by the same artist. 1 is yes, 0 is no, and 2 can't be told yet.
+fn is_release(entity: Obj, song: Obj) -> i64 needs { Rt } {
+    let title = name_in(entity)
+    if !text_of(title) { return 2 }
+    if !same(title, at(song, c"title")) { return 0 }
+    let creator = creator_of(entity)
+    let theirs = id_in(at(creator, c"uri"), c"artist")
+    if theirs.ok() && text_of(at(song, c"singerId")) { return if same(theirs, at(song, c"singerId")) { 1 } else { 0 } }
+    // Without an address the name that is shown counts. A song that has none goes by its title.
+    let shown = if text_of(at(song, c"singerName")) { at(song, c"singerName") } else { at(song, c"artist") }
+    if !text_of(shown) || same(shown, k(c"Spotify")) { return 1 }
+    let who = name_in(creator)
+    if !text_of(who) { return 2 }
+    if same(before_text(shown, c" · Spotify"), who) { 1 } else { 0 }
+}
+/// A song without a name was taken for the one that Spotify was handed. Its name can still prove that wrong.
+fn make_sure(me: Obj, entity: Obj) needs { Rt } {
+    let song = current(me)
+    let ours = my_n(me, c"follow") == 0 && is_spotify(song)
+    let release = is_release(entity, song)
+    // A pause isn't undone, also while Soloist hasn't told of it yet. It is decided once the song goes on.
+    let paused = my_n(me, c"spPlaying") == 0 || my(me, c"pausedAt").ok() && Rt.media_time() - number(my(me, c"pausedAt")) < 3.0
+    if ours && (release == 2 || release == 0 && paused) { return }
+    let _ = keep(me, c"unsure", nil())
+    if !ours || release == 1 { return }
+    if my_n(me, c"spHere") == 0 {
+        // Somebody chose it on another device.
+        let _ = keep(me, c"spUri", nil())
+        spotify_item(me, entity)
+    } else {
+        say(me, c"pause")
+        play_spotify(me, song)
+    }
 }
 
 /// Whether another Spotify app went on with the song Spotify had before a song of this Mac or of Audius was started here.
@@ -528,6 +586,11 @@ fn put_in_doubt(me: Obj, json: Obj) needs { Rt } {
     let state = at(json, c"status")
     if same(state, k(c"playing")) || same(state, k(c"buffering")) { keep_n(me, c"doubtedPlays", 1) }
 }
+fn pause_spotify(me: Obj) needs { Rt } {
+    say(me, c"pause")
+    let _ = keep(me, c"pausedAt", amount(Rt.media_time()))
+    by_hand(me)
+}
 /// Pause, Play or a seek reaches whatever Soloist has, which may be the song in doubt. So that is asked at once.
 fn by_hand(me: Obj) needs { Rt } {
     if !plays_asked(me) || !is_just_asked(me) { return }
@@ -560,7 +623,7 @@ fn play_spotify(me: Obj, track: Obj) needs { Rt } {
     keep_n(me, c"follow", 0)
     keep_n(me, c"spAsked", if same(at(track, c"id"), my(me, c"spUri")) { 0 } else { 1 })
     for name in [c"spNear", c"spQueued"] { keep_n(me, name, 0) }
-    let _ = keep(me, c"unsaidAt", nil())
+    let _ = keep(me, c"unsure", nil())
     let zero = dict()
     put(zero, c"position_ms", num(0))
     put(zero, c"speed", num(0))

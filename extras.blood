@@ -228,8 +228,7 @@ fn hush(me: Obj) needs { Rt } {
     let _ = keep(me, c"goOnAt", nil())
     if !is_playing(me) { return }
     if is_spotify(current(me)) {
-        say(me, c"pause")
-        by_hand(me)
+        pause_spotify(me)
     } else { set_going(me, false) }
 }
 
