@@ -107,9 +107,10 @@ fn restart_soloist(me: Obj) needs { Rt } {
 }
 /// Without Soloist nothing plays: the song waits, paused where it was, to go on when Soloist is back.
 fn hold_song(me: Obj) needs { Rt } {
+    // Nothing was handed to the player that comes next, and its silence is no end of this song, paused or not.
+    for name in [c"spNear", c"spQueued"] { keep_n(me, name, 0) }
     if my_n(me, c"spPlaying") == 0 { return }
-    // Nothing was handed to the player that comes next, and its silence is no end of this song.
-    for name in [c"spPlaying", c"spNear", c"spQueued"] { keep_n(me, name, 0) }
+    keep_n(me, c"spPlaying", 0)
     // Soloist can stop again before the song got back to its place.
     let spot = if my(me, c"goOnAt").ok() { number(my(me, c"goOnAt")) } else { spotify_position(me) }
     // The clock ran on while the Mac slept, maybe past the end.

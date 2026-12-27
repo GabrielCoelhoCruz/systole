@@ -361,7 +361,7 @@ fn soloist_says(me: Obj, json: Obj) needs { Rt } {
     if same(kind, k(c"track_changed")) {
         let before = my(me, c"spUri")
         // The next can be the same song again: it is twice in the queue, or the only one, and all repeats.
-        if my_n(me, c"follow") == 0 && my_n(me, c"spNear") == 1 && my_n(me, c"spQueued") == 1 && same(at(at(json, c"item"), c"uri"), before) && same(before, my(me, c"spNext")) {
+        if my_n(me, c"follow") == 0 && is_spotify(current(me)) && my_n(me, c"spNear") == 1 && my_n(me, c"spQueued") == 1 && same(at(at(json, c"item"), c"uri"), before) && same(before, my(me, c"spNext")) {
             keep_n(me, c"spNear", 0)
             let next = next_index(my_n(me, c"index"), count(my(me, c"queue")), Repeat.from_i64(my_n(me, c"repeat")), true)
             if same(at(item(my(me, c"queue"), next), c"id"), before) {
