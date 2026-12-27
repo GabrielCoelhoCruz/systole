@@ -131,6 +131,7 @@ fn flip_popover(me: Obj, from: Obj) needs { Rt } {
     }
     if gi(m(my(me, c"searchSmall"), c"stringValue"), c"length") == 0 { let _ = keep(me, c"rowsSmall", my(me, c"queue")) }
     reload(me)
+    let _ = keep(me, c"popFront", flag(gb(m(cls(c"NSApplication"), c"sharedApplication"), c"isActive")))
     show_popover(me, from, 10)
 }
 /// Right after the start the icon has no place in the menu bar yet, and then nothing opens. So the timer tries again.
@@ -138,13 +139,17 @@ fn show_popover(me: Obj, from: Obj, tries: i64) needs { Rt } {
     let pop = my(me, c"popover")
     // An empty rect stands for the whole button.
     let _ = Rt.send_popover(pop, Rt.sel(c"showRelativeToRect:ofView:preferredEdge:"), 0.0, 0.0, 0.0, 0.0, from, 1)
-    keep_n(me, c"popTries", if gb(pop, c"isShown") { 0 } else { tries })
+    let shown = gb(pop, c"isShown")
+    keep_n(me, c"popTries", if shown { 0 } else { tries })
+    if !shown { return }
     let _ = mb(m(cls(c"NSApplication"), c"sharedApplication"), c"activateIgnoringOtherApps:", true)
     let _ = m(m(m(m(pop, c"contentViewController"), c"view"), c"window"), c"makeKeyWindow")
 }
 fn tick_popover(me: Obj) needs { Rt } {
     let tries = my_n(me, c"popTries")
-    if tries > 0 { show_popover(me, m(my(me, c"spot"), c"button"), tries - 1) }
+    // Whoever went to another app meanwhile isn't called back.
+    let left = number(my(me, c"popFront")) > 0.0 && !gb(m(cls(c"NSApplication"), c"sharedApplication"), c"isActive")
+    if tries > 0 && left { keep_n(me, c"popTries", 0) } else if tries > 0 { show_popover(me, m(my(me, c"spot"), c"button"), tries - 1) }
 }
 
 fn add_folder(me: Obj) needs { Rt } {

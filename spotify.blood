@@ -306,9 +306,12 @@ fn soloist_says(me: Obj, json: Obj) needs { Rt } {
             put(still, c"position_ms", num((spotify_position(me) * 1000.0).to_i64()))
             put(still, c"speed", num(0))
             hold_position(me, still)
-            keep_n(me, c"spPlaying", 0)
-            let _ = keep(me, c"goOnAt", nil())
+            for name in [c"spPlaying", c"spNear", c"spQueued"] { keep_n(me, name, 0) }
+            for name in [c"goOnAt", c"spUri", c"unsure"] { let _ = keep(me, name, nil()) }
             refresh(me)
+        } else if number(at(json, c"logged_in")) == 0.0 && my(me, c"goOnAt").ok() && !my(me, c"goOnBy").ok() {
+            // After a restart the sign-in takes seconds. What comes much later can be somebody else's.
+            wait_a_minute(me)
         }
         keep_n(me, c"linked", if number(at(json, c"logged_in")) > 0.0 { 1 } else { 0 })
         if my_n(me, c"linked") == 1 {
@@ -357,9 +360,11 @@ fn soloist_says(me: Obj, json: Obj) needs { Rt } {
     if same(kind, k(c"options_changed")) { follow_options(me, at(json, c"options")) }
     if same(kind, k(c"track_changed")) {
         let before = my(me, c"spUri")
-        // With one song that repeats, the next is that song again.
+        // The next can be the same song again: it is twice in the queue, or the only one, and all repeats.
         if my_n(me, c"follow") == 0 && my_n(me, c"spNear") == 1 && my_n(me, c"spQueued") == 1 && same(at(at(json, c"item"), c"uri"), before) && same(before, my(me, c"spNext")) {
-            for name in [c"spNear", c"spQueued"] { keep_n(me, name, 0) }
+            keep_n(me, c"spNear", 0)
+            let next = next_index(my_n(me, c"index"), count(my(me, c"queue")), Repeat.from_i64(my_n(me, c"repeat")), true)
+            if same(at(item(my(me, c"queue"), next), c"id"), before) { move_on(me, next) }
         }
         spotify_item(me, at(json, c"item"))
         // The position known so far is of the song before, and would soon be taken for the end of this one.
@@ -434,6 +439,14 @@ fn own_options(me: Obj) needs { Rt } {
     tell(me, c"set_repeat_context", c"enabled", flag(false))
 }
 
+/// Spotify went on by itself with the song that it was handed.
+fn move_on(me: Obj, next: i64) needs { Rt } {
+    keep_n(me, c"spQueued", 0)
+    keep_n(me, c"index", next)
+    save_list(me, c"queue")
+    show_track(me)
+    reload(me)
+}
 /// Soloist moved to a song. It is the one Systole asked for, the next in Systole's queue,
 /// Spotify's own idea of what follows, or something picked in another Spotify app.
 fn spotify_item(me: Obj, entity: Obj) needs { Rt } {
@@ -485,11 +498,7 @@ fn spotify_item(me: Obj, entity: Obj) needs { Rt } {
     if ending {
         keep_n(me, c"spNear", 0)
         if release > 0 {
-            keep_n(me, c"spQueued", 0)
-            keep_n(me, c"index", next)
-            save_list(me, c"queue")
-            show_track(me)
-            reload(me)
+            move_on(me, next)
             // Without its name and artist it is taken for that song, as that was due. Soloist is asked to tell more.
             if release == 2 {
                 let _ = keep(me, c"unsure", uri)
@@ -512,11 +521,18 @@ fn spotify_item(me: Obj, entity: Obj) needs { Rt } {
     ask_queue(me)
 }
 
-/// A title without what a release adds to it, as in "Song - Remastered 2011" or "Song (Live)".
+/// A title in small letters and without what another release of the same recording adds to it, as in "Song - Remastered 2011".
+/// Anything else stays, as "(Pts. 1-5)" and "(Live)" are other music.
 fn plain_title(title: Obj) -> Obj needs { Rt } {
-    let short = title
-    for mark in [c" - ", c" (", c" ["] { short = before_text(short, mark) }
-    if gi(short, c"length") > 0 { short } else { title }
+    let short = m(title, c"lowercaseString")
+    for mark in [c" - ", c" (", c" ["] {
+        let parts = mo(short, c"componentsSeparatedByString:", k(mark))
+        let last = m(parts, c"lastObject")
+        let added = false
+        for word in [c"remaster", c"mono", c"stereo", c"album version", c"single version", c"feat. ", c"bonus track", c"deluxe"] { if Rt.get_bo(last, Rt.sel(c"containsString:"), k(word)) { added = true } }
+        if added && count(parts) > 1 { short = mo(some_of(parts, 0, count(parts) - 1), c"componentsJoinedByString:", k(mark)) }
+    }
+    short
 }
 /// Whether this is a release of that song: the same title by the same artist. 1 is yes, 0 is no, and 2 can't be told yet.
 /// The release can have more in its title than the song, but then the artist has to be known.
@@ -524,7 +540,7 @@ fn is_release(entity: Obj, song: Obj) -> i64 needs { Rt } {
     let title = name_in(entity)
     if !text_of(title) { return 2 }
     let exact = same(title, at(song, c"title"))
-    if !exact && !same(m(plain_title(title), c"lowercaseString"), m(plain_title(at(song, c"title")), c"lowercaseString")) { return 0 }
+    if !exact && !same(plain_title(title), plain_title(at(song, c"title"))) { return 0 }
     let creator = creator_of(entity)
     let theirs = id_in(at(creator, c"uri"), c"artist")
     if theirs.ok() && text_of(at(song, c"singerId")) { return if same(theirs, at(song, c"singerId")) { 1 } else { 0 } }

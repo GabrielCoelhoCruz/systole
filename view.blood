@@ -1055,7 +1055,7 @@ fn head_line(me: Obj) needs { Rt } {
     // Only the start of a very long list is read.
     let all = my_n(kept_list(me, list_path(me)), c"total")
     if picks < 2 && count(rows) >= LONGEST && count(rows) == count(my(me, c"rowsAll")) && all > count(rows) {
-        write(my(me, c"tally"), join(m(my(me, c"tally"), c"stringValue"), join(k(c" · the first of "), ns(tally(all, 0.0, "song")))))
+        write(my(me, c"tally"), join(m(my(me, c"tally"), c"stringValue"), join(k(c" · the first of "), ns(tally(all, 0.0, if here == 13 { "episode" } else { "song" })))))
     }
     for name in [c"playAll", c"mixAll"] { let _ = mb(my(me, name), c"setHidden:", (count(rows) == 0 && !(here == 7 && my_n(me, c"closed") == 1)) || mixed) }
     let sorts = (here == 1 || here == 2 || here == 5 || here == 7) && count(my(me, c"rowsAll")) > 1

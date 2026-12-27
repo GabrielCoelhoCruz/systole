@@ -544,6 +544,9 @@ test "one song that repeats is handed over again each time" {
     provide { Rt, KeysRt } {
         let me = near_the_end()
         defer empty_player(me)
+        let _ = mo(my(me, c"queue"), c"setArray:", mo(cls(c"NSArray"), c"arrayWithObject:", current(me)))
+        keep_n(me, c"index", 0)
+        keep_n(me, c"repeat", 1)
         let _ = keep(me, c"spNext", song_uri(3))
         soloist_says(me, is_changed_to(3, c"Song 3"))
         assert my_n(me, c"spNear") == 0 && my_n(me, c"spQueued") == 0
@@ -657,7 +660,7 @@ test "a release with something added to its title is the same song" {
             let me = near_the_end()
             defer empty_player(me)
             let song = item(my(me, c"queue"), 4)
-            put(song, c"title", k(if how == 1 { c"Song 4 (Live)" } else { c"Song 4" }))
+            put(song, c"title", k(if how == 1 { c"Song 4 (feat. Bob)" } else { c"Song 4" }))
             if how != 4 { put(song, c"singerName", k(c"Alice")) }
             soloist_says(me, changed_by(904, if how == 3 { c"Song 40 - Remastered 2011" } else { c"Song 4 - Remastered 2011" }, if how == 2 { c"Bob" } else { c"Alice" }))
             assert same(said_now(me), k(if how < 2 { c"" } else { c"pause,play," }))
@@ -680,5 +683,62 @@ test "a song doesn't start again by itself for whoever pairs next" {
         soloist_says(me, auth)
         assert same(said_now(me), k(c"get_state,"))
         assert !my(me, c"goOnAt").ok()
+    }
+}
+
+test "other music of the same name is no release" {
+    provide { Rt } {
+        let pairs = [(c"Shine On (Pts. 1-5)", c"Shine On (Pts. 6-9)", false), (c"Shine On (Pts. 1-5) - 2011 Remaster", c"Shine On (Pts. 1-5)", true), (c"Song (Live)", c"Song", false), (c"Song - Mono", c"Song [Deluxe Edition]", true), (c"Song (Remix)", c"Song", false), (c"Remastered", c"Remastered", true), (c"Remastered", c"Song", false)]
+        for (one, other, alike) in pairs { assert same(plain_title(k(one)), plain_title(k(other))) == alike }
+    }
+}
+
+test "after a sign-out at the end of a song nothing of the queue starts for whoever pairs next" {
+    provide { Rt, KeysRt } {
+        for how in 0..2i64 {
+            let me = near_the_end()
+            defer empty_player(me)
+            if how == 1 { keep_n(me, c"repeat", 2) }
+            let auth = json_of(c"type", k(c"auth_state"))
+            for on in [false, true] {
+                put(auth, c"logged_in", flag(on))
+                soloist_says(me, auth)
+            }
+            recorded(me)
+            soloist_says(me, state_of(-1, c"", c"idle", true, 0))
+            assert same(said_now(me), k(c""))
+            assert my_n(me, c"index") == 3
+        }
+    }
+}
+
+test "a song that waits for the player goes on after a restart, not for a sign-in much later" {
+    provide { Rt, KeysRt } {
+        for late in [false, true] {
+            let me = near_the_end()
+            defer empty_player(me)
+            hold_song(me)
+            keep_n(me, c"linked", 0)
+            let auth = json_of(c"type", k(c"auth_state"))
+            put(auth, c"logged_in", flag(false))
+            soloist_says(me, auth)
+            if late && my(me, c"goOnBy").ok() { let _ = keep(me, c"goOnBy", amount(Rt.now() - 1.0)) }
+            put(auth, c"logged_in", flag(true))
+            soloist_says(me, auth)
+            assert same(said_now(me), k(if late { c"get_state," } else { c"get_state,play," }))
+        }
+    }
+}
+
+test "a song that is in the queue twice in a row plays twice" {
+    provide { Rt, KeysRt } {
+        let me = near_the_end()
+        defer empty_player(me)
+        let _ = Rt.send_io(my(me, c"queue"), Rt.sel(c"replaceObjectAtIndex:withObject:"), 4, m(m(current(me), c"mutableCopy"), c"autorelease"))
+        let _ = keep(me, c"spNext", song_uri(3))
+        soloist_says(me, is_changed_to(3, c"Song 3"))
+        assert my_n(me, c"index") == 4
+        assert my_n(me, c"spNear") == 0 && my_n(me, c"spQueued") == 0
+        assert same(said_now(me), k(c""))
     }
 }
