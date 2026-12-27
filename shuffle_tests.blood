@@ -129,28 +129,27 @@ test "the next launch has a song that was added after each press of shuffle" {
     }
 }
 
-test "a queue read back from its file keeps its songs when shuffle is turned off" {
+test "a queue read back from its file goes back to its first order when shuffle is turned off" {
     provide { Rt } {
         let folder = own_folder()
         let me = mix_app(3, true)
         open_saves(me, folder)
         advance(me, false)
         finish_saves(me)
-        let before = queued(me)
         let on_now = playing_now(me)
         // Another app's queue came between, while a song waited for the sign-in.
         let _ = keep(me, c"queue", mix_songs(40, 42))
         keep_n(me, c"index", 0)
         assert own_queue(me)
         shuffle(me)
-        assert queued(me) == before
+        assert queued(me) == [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
         assert playing_now(me) == on_now
         throw_away(folder)
         clean_up()
     }
 }
 
-test "a song added to a queue read back from its file doesn't bring the first order back" {
+test "a song added to a queue read back from its file has its place in the first order" {
     provide { Rt } {
         let folder = own_folder()
         let me = mix_app(3, true)
@@ -160,9 +159,8 @@ test "a song added to a queue read back from its file doesn't bring the first or
         play_next(me, mix_songs(20, 21))
         queue_last(me, mix_songs(30, 31))
         advance(me, false)
-        let before = queued(me)
         shuffle(me)
-        assert queued(me) == before
+        assert queued(me) == [0, 1, 2, 3, 20, 4, 5, 6, 7, 8, 9, 30]
         assert playing_now(me) == 20
         throw_away(folder)
         clean_up()
@@ -284,6 +282,28 @@ test "the menu bar player follows the queue after a song is picked there" {
         let found = keep(me, c"rowsSmall", mix_songs(40, 45))
         choose(me, found, 1)
         assert my(me, c"rowsSmall").raw == found.raw
+        clean_up()
+    }
+}
+
+test "a saved first order that doesn't fit the queue isn't used" {
+    provide { Rt } {
+        let folder = own_folder()
+        for bad in [c"0 1", c"0 1 1", c"0 1 3", c"0 1 -1", c"0 1 2 0"] {
+            let file = json_of(c"queue", mix_songs(0, 3))
+            put(file, c"index", num(1))
+            let order = list()
+            let words = words_of(bad)
+            for i in 0..count(words) { let _ = mo(order, c"addObject:", num(gi(item(words, i), c"integerValue"))) }
+            put(file, c"order", order)
+            let me = mix_app(0, false)
+            open_saves(me, folder)
+            assert write_list(list_file(me, c"queue"), file)
+            assert own_queue(me)
+            assert !my(me, c"straight").ok()
+            assert queued(me) == [0, 1, 2]
+        }
+        throw_away(folder)
         clean_up()
     }
 }

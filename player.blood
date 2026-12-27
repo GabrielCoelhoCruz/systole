@@ -609,7 +609,7 @@ fn way_back(me: Obj, queue: Obj) -> Obj needs { Rt } {
     let before = my(me, c"straight")
     let out = list()
     for i in 0..count(before) { if left.contains(item(before, i).raw) { let _ = mo(out, c"addObject:", item(before, i)) } }
-    // After a restart there is no order from before.
+    // A queue from an older file has no order from before.
     if count(out) == count(queue) { out } else { copy_list(queue) }
 }
 /// Puts songs behind the one that plays, or at the end, in both orders.
@@ -644,7 +644,7 @@ fn shuffle(me: Obj) needs { Rt } {
         let _ = keep(me, c"straight", copy_list(queue))
         mix(me)
     } else {
-        // A queue read back from its file has no `straight`, so it stays as it is.
+        // Without a `straight`, as from an older file, the queue stays as it is.
         let where = seat(straight, current(me))
         if where >= 0 {
             keep_n(me, c"index", where)
