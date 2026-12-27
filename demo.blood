@@ -190,7 +190,7 @@ fn take_picture(me: Obj) needs { Rt } {
     let rep = Rt.send_rep(m(cls(c"NSBitmapImageRep"), c"alloc"), Rt.sel(c"initWithBitmapDataPlanes:pixelsWide:pixelsHigh:bitsPerSample:samplesPerPixel:hasAlpha:isPlanar:colorSpaceName:bytesPerRow:bitsPerPixel:"), 0, (w * sharp).to_i64(), (h * sharp).to_i64(), 8, 4, true, false, k(c"NSDeviceRGBColorSpace"), 0, 32)
     let _ = Rt.send_ff(rep, Rt.sel(c"setSize:"), w, h)
     let _ = Rt.send_shot(view, Rt.sel(c"cacheDisplayInRect:toBitmapImageRep:"), 0.0, 0.0, w, h, rep)
-    let png = file_of(rep, c"public.png", nil())
+    let png = Rt.send_io(rep, Rt.sel(c"representationUsingType:properties:"), 4, dict())
     let _ = Rt.send_oi(png, Rt.sel(c"writeToFile:atomically:"), file, 1)
     let _ = mo(m(cls(c"NSApplication"), c"sharedApplication"), c"terminate:", nil())
 }

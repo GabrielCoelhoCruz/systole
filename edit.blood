@@ -423,8 +423,8 @@ fn cover_text(image: Obj) -> Obj needs { Rt } {
     let _ = Rt.send_4f(image, Rt.sel(c"drawInRect:"), (side - w * grow) / 2.0, (side - h * grow) / 2.0, w * grow, h * grow)
     let _ = m(paper, c"restoreGraphicsState")
     for quality in [0.88f64, 0.7f64, 0.5f64, 0.3f64] {
-        let how = json_of(c"kCGImageDestinationLossyCompressionQuality", mf(cls(c"NSNumber"), c"numberWithDouble:", quality))
-        let text = mi(file_of(rep, c"public.jpeg", how), c"base64EncodedStringWithOptions:", 0)
+        let how = json_of(c"NSImageCompressionFactor", mf(cls(c"NSNumber"), c"numberWithDouble:", quality))
+        let text = mi(Rt.send_io(rep, Rt.sel(c"representationUsingType:properties:"), 3, how), c"base64EncodedStringWithOptions:", 0)
         if text.ok() && gi(text, c"length") <= 256000 { return text }
     }
     nil()
