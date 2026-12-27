@@ -14,27 +14,27 @@ A token lasts an hour. A like made after that waits for a new one, and meanwhile
 
 ```sh
 .claude/skills/verify-account-orders/check.sh          # seconds
-.claude/skills/verify-account-orders/check.sh wide     # about half a minute
+.claude/skills/verify-account-orders/check.sh wide     # under a minute
 .claude/skills/verify-account-orders/check.sh mutants  # about a minute
 ```
 
-It needs Blood 0.0.22 and nothing else. It works in copies in a temporary folder, never in your checkout. `blood test` doesn't include it.
+It needs Blood 0.0.22 and nothing else. It works in copies in a temporary folder, never in your checkout. `blood test` doesn't include it. GitHub runs the first form for every pull request.
 
 - After every change to the code in the table below: the first, and `wide` before you merge.
 - After a change to `account_orders.blood`, `check.sh`, or code that a mutant swaps: `mutants` too.
 
-A pass says `104 states, 373 paths` and `Every order keeps the promises.` Other numbers are fine when you changed what the app keeps. Far fewer mean that the search no longer gets where it did.
+A pass says `120 states, 441 paths` and `Every order keeps the promises.` Other numbers are fine when you changed what the app keeps. Far fewer mean that the search no longer gets where it did.
 
 ## What it does
 
-`account_orders.blood` runs the app's own functions, not a model of them. A path is a list of steps: a like, the end of the token's hour, a sign-out, a yes in the browser, and a yes, a lost answer or a no to any open token request or like. Each path starts from a new app. When two paths leave the app in the same state, only the first goes on, so the search ends when there is no new state. Within the bounds that is every order, not a sample.
+`account_orders.blood` runs the app's own functions, not a model of them. A path is a list of steps: a like, the end of the token's hour, a sign-out, a yes in the browser, and a yes, a lost answer or a no to any open token request or like. A yes to a renewal comes with the sign-in or without one. Each path starts from a new app. When two paths leave the app in the same state, only the first goes on, so the search ends when there is no new state. Within the bounds that is every order, not a sample.
 
 What people meant is written down before the app has a say: who signed in, and which song each like was for. Spotify's stand-in answers by what a request says. After every step the two are compared:
 
-1. Each request that changes something is a like that somebody made: that song, with the token of that account, once, and really started.
+1. Each request that changes something is a like that somebody made: that song, with the token of that account, once. Every request that was made ready was really started.
 2. The app's sign-in, its token and the sign-in it keeps for the next launch are those of whoever is signed in, or nobody's.
 3. No like ends without a yes from Spotify unless the app says something.
-4. The app's list of open requests is right. It goes by that list when the account changes.
+4. The app's list of open requests is right. It goes by that list when the account changes, and then stops waiting for whatever it asked for the account that left.
 5. Nothing waits for a token that nobody asked for, and the app knows whether one is on its way and how many likes have no answer.
 
 One step here is one step in the app: all of this code runs on the main thread, and an answer is handled whole before the next (`new_session` in `net.blood` uses the main queue).
@@ -56,7 +56,8 @@ Sign-outs have no bound.
 **Left out:**
 
 - Changes other than a like of one song: unliking, many songs at once, follows, playlists. They go through the same functions, except a new playlist (`did made`) and a move (`did order`), which `last_changes` drops. `outage_tests.blood` has tests for the playlist.
-- Answers to questions that change nothing. Those requests are made and stay open.
+- Answers to questions that change nothing. Those requests are made and stay open, and they count for what is the same state.
+- A renewal that comes with another sign-in than before. The stand-in always gives the same one back.
 - The second copy of a like after a silent server (`tick_net`), "too many requests" (429), other refusals than 400 for a token and 401 for a like, and real time.
 - A failing keychain, and reading the sign-in at launch (`stored_token`).
 - The browser and the local address it comes back to (`sign_in`, `tick_login`). The search starts at `ask_token`.
@@ -86,7 +87,7 @@ Never drop a promise or a step to make it pass. If you mean to change a promise,
 
 `this is no longer once in …` means that code which `check.sh` swaps was edited. Update that `mutant` so it breaks the new code in the same way, or that line of `copy`.
 
-A bug that the search let through belongs in `mutants` once the search catches it. Ten of the sixteen came from a review that fooled an earlier version.
+A bug that the search let through belongs in `mutants` once the search catches it. Twelve of the eighteen came from reviews that found gaps in earlier versions.
 
 ## What it covers
 
@@ -100,12 +101,12 @@ A bug that the search let through belongs in `mutants` once the search catches i
 | `player.blood`: `on_done` | which answer goes where |
 | `net.blood`: `ask_net`, `send_copy`, `it_counts`, `end_question` | what is open, and what no longer counts |
 
-**In step with the code at:** `9895b65`
+**In step with the code at:** `1bde459`
 
 See what changed since:
 
 ```sh
-git diff 9895b65 -- spotify.blood library.blood player.blood net.blood
+git diff 1bde459 -- spotify.blood library.blood player.blood net.blood
 ```
 
 If the diff touches the functions above, read it before you trust a pass: is there a new step, a new variable for `state_now`, a new way for a change to go out? Update the check first. Move the commit in this file forward, in both places, only after you have confirmed that the check describes the code at the new one.

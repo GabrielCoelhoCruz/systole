@@ -14,11 +14,13 @@ const TOKEN_ENDS: i64 = 1
 const SIGN_OUT: i64 = 2
 const SIGN_IN: i64 = 3
 const READ: i64 = 4
-/// From here on: an answer to one of the open requests, as `ANSWERS + 3 * place + how`.
+/// From here on: an answer to one of the open requests, as `ANSWERS + 4 * place + how`.
 const ANSWERS: i64 = 10
 const GOOD: i64 = 0
 const SILENT: i64 = 1
 const REFUSED: i64 = 2
+/// A yes to a renewal without a sign-in to keep: the old one stays good.
+const KEPT: i64 = 3
 
 /// How much happens at most. Without an end to these there is no end to the states.
 @derive(Copy) struct Most { accounts: i64, likes: i64, ends: i64, reads: i64 }
@@ -66,10 +68,9 @@ fn spotify_answers(me: Obj, task: Obj, how: i64, most: i64) needs { Rt } {
     } else if how == REFUSED || (token && asked_for(task, most) == 0) {
         net_gives(me, task, if token { 400 } else { 401 }, json_of(c"error", if token { k(c"invalid_grant") } else { json_of(c"message", k(c"No")) }))
     } else if token {
-        // Both kinds of answer can have a sign-in to keep.
         let who = asked_for(task, most)
         let json = json_of(c"access_token", named(c"t", who))
-        put(json, c"refresh_token", named(c"r", who))
+        if how != KEPT { put(json, c"refresh_token", named(c"r", who)) }
         net_gives(me, task, 200, json)
     } else { net_gives(me, task, 200, dict()) }
 }
@@ -118,7 +119,12 @@ fn next_steps(me: Obj, sent: Obj, now: World, most: Most) -> Vec<i64> needs { Rt
     if now.accounts < most.accounts { out.push(SIGN_IN) }
     if now.who > 0 && now.reads < most.reads { out.push(READ) }
     let open = open_requests(sent)
-    for i in 0..count(open) { if is_token(item(open, i)) || starts(m(item(open, i), c"taskDescription"), c"did ") { for how in [GOOD, SILENT, REFUSED] { out.push(ANSWERS + 3 * i + how) } } }
+    for i in 0..count(open) {
+        let task = item(open, i)
+        if !is_token(task) && !starts(m(task, c"taskDescription"), c"did ") { continue }
+        for how in [GOOD, SILENT, REFUSED] { out.push(ANSWERS + 4 * i + how) }
+        if is_token(task) && my_n(task, c"meantFor") == 0 { out.push(ANSWERS + 4 * i + KEPT) }
+    }
     out
 }
 /// Does a step, and gives the world after it with the promise that it broke, or nil.
@@ -159,8 +165,8 @@ fn take_step(me: Obj, sent: Obj, before: World, step: i64) -> (World, Obj) needs
         api(me, k(c"/me"), k(c"me"))
         now.reads += 1
     } else {
-        let task = item(open_requests(sent), (step - ANSWERS) / 3)
-        let how = (step - ANSWERS) % 3
+        let task = item(open_requests(sent), (step - ANSWERS) / 4)
+        let how = (step - ANSWERS) % 4
         let about = asked_for(task, now.accounts)
         if my_n(task, c"meantFor") > 0 {
             if how == GOOD { now.who = my_n(task, c"meantFor") }
@@ -204,7 +210,6 @@ fn wrong_change(task: Obj, meant: Obj, seen: Obj) -> Obj needs { Rt } {
         if !same(mo(request, c"valueForHTTPHeaderField:", k(c"Authorization")), join(k(c"Bearer t"), m(at(one, c"by"), c"stringValue"))) { return k(c"A like went to an account that didn't make it.") }
         if !same(m(request, c"HTTPMethod"), k(c"PUT")) || m(request, c"HTTPBody").ok() || !same(m(task, c"taskDescription"), join(k(c"did like "), at(one, c"uri"))) { return k(c"Something else was asked than a like of that song.") }
         if Rt.get_bo(seen, Rt.sel(c"containsObject:"), to) { return k(c"A like was sent twice.") }
-        if my_n(task, c"resumed") != 1 { return k(c"A like was made ready and never sent.") }
         let _ = mo(seen, c"addObject:", to)
         return nil()
     }
@@ -215,6 +220,7 @@ fn broken_promise(me: Obj, sent: Obj, now: World) -> Obj needs { Rt } {
     let seen = list()
     for i in 0..count(sent) {
         let task = item(sent, i)
+        if my_n(task, c"resumed") != 1 { return k(c"A request was made ready and never sent.") }
         if is_token(task) || same(m(m(task, c"originalRequest"), c"HTTPMethod"), k(c"GET")) { continue }
         let wrong = wrong_change(task, my(me, c"meant"), seen)
         if wrong.ok() { return wrong }
@@ -228,6 +234,11 @@ fn broken_promise(me: Obj, sent: Obj, now: World) -> Obj needs { Rt } {
     let flying = my(me, c"flying")
     if count(open) != count(flying) { return k(c"The app lost track of a request.") }
     for i in 0..count(open) { if my(item(open, i), c"question").raw != item(flying, i).raw { return k(c"The app lost track of a request.") } }
+    for i in 0..count(open) {
+        let request = m(item(open, i), c"originalRequest")
+        let by = mo(request, c"valueForHTTPHeaderField:", k(c"Authorization"))
+        if same(m(request, c"HTTPMethod"), k(c"GET")) && by.ok() && !same(by, join(k(c"Bearer t"), number_word(now.who))) { return k(c"The app still waits for something that it asked for an account that left.") }
+    }
     let renewals: i64 = 0
     for i in 0..count(open) { if same(m(item(open, i), c"taskDescription"), k(c"token")) && !my(my(item(open, i), c"question"), c"changes").ok() { renewals += 1 } }
     if count(my(me, c"later")) > 0 && renewals == 0 { return k(c"Something waits for a token that nobody asked for.") }
@@ -259,8 +270,12 @@ fn state_now(me: Obj, sent: Obj, now: World) -> Obj needs { Rt } {
     for i in 0..count(open) {
         let task = item(open, i)
         let what = m(task, c"taskDescription")
-        if !is_token(task) && !starts(what, c"did ") { continue }
         let request = m(task, c"originalRequest")
+        if !is_token(task) && !starts(what, c"did ") {
+            // Nothing answers these, but they are open. The number behind some of them only counts up.
+            out = join(join(out, k(c" | ")), join(item(mo(what, c"componentsSeparatedByString:", k(c" ")), 0), join(k(c" "), join(m(m(request, c"URL"), c"path"), mo(request, c"valueForHTTPHeaderField:", k(c"Authorization"))))))
+            continue
+        }
         out = join(join(out, k(c" | ")), join(what, join(k(c" "), join(m(m(request, c"URL"), c"query"), join(number_word(asked_for(task, now.accounts)), mo(request, c"valueForHTTPHeaderField:", k(c"Authorization")))))))
         out = join(join(out, k(c" for ")), number_word(my_n(task, c"meantFor")))
         let apart = my(my(task, c"question"), c"changes")
@@ -277,10 +292,10 @@ fn path_words(path: Vec<i64>) -> Obj needs { Rt, ShelfRt } {
     for step in path {
         let who = named(c"account ", now.who)
         let words = if step == LIKE { join(who, k(c" likes a song")) } else if step == TOKEN_ENDS { k(c"the token's hour is over") } else if step == SIGN_OUT { join(who, k(c" signs out")) } else if step == SIGN_IN { join(named(c"account ", now.accounts + 1), k(c" says yes in the browser")) } else if step == READ { k(c"the app asks who is signed in") } else {
-            let task = item(open_requests(sent), (step - ANSWERS) / 3)
-            let how = (step - ANSWERS) % 3
+            let task = item(open_requests(sent), (step - ANSWERS) / 4)
+            let how = (step - ANSWERS) % 4
             let about = if my_n(task, c"meantFor") > 0 { join(named(c"the sign-in of account ", my_n(task, c"meantFor")), k(c"")) } else if is_token(task) { named(c"the renewal for account ", asked_for(task, now.accounts)) } else { m(task, c"taskDescription") }
-            join(join(k(c"Spotify answers "), about), if how == GOOD { k(c": yes") } else if how == SILENT { k(c": the answer is lost") } else { k(c": no") })
+            join(join(k(c"Spotify answers "), about), if how == GOOD { k(c": yes") } else if how == KEPT { k(c": yes, and the sign-in stays the same") } else if how == SILENT { k(c": the answer is lost") } else { k(c": no") })
         }
         out = join(join(out, k(c"\n  -> ")), words)
         now = take_step(me, sent, now, step).0

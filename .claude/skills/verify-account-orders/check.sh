@@ -1,7 +1,7 @@
 #!/bin/sh
 # check.sh          every order with two accounts and one like (seconds)
-# check.sh wide     more accounts, likes, token ends and questions, side by side (a minute or two)
-# check.sh mutants  breaks the code in sixteen ways and wants each one caught (about half a minute)
+# check.sh wide     more accounts, likes, token ends and questions, side by side (under a minute)
+# check.sh mutants  breaks the code in eighteen ways and wants each one caught (about a minute)
 # Works in copies in a temporary folder. Your checkout is only read, and no keychain is touched.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
@@ -17,7 +17,7 @@ swap() {
 # A copy of the package with the search in it, by name and bounds.
 copy() {
     mkdir "$work/$1"
-    cp "$root"/*.blood "$root"/package.lock "$work/$1/"
+    cp "$root"/*.blood "$root"/*.c "$root"/package.lock "$work/$1/"
     cp "$here/account_orders.blood" "$work/$1/account_orders_tests.blood"
     swap "$1" cocoa.blood '"SecItemAdd"' '"systole_vault_add"'
     swap "$1" cocoa.blood '"SecItemUpdate"' '"systole_vault_update"'
@@ -90,6 +90,8 @@ mutants)
     let good'
     mutant lost-renewal-uses-the-next-token player.blood 'last_changes(this, my(task, c"question"), at(json, c"access_token"))' 'last_changes(this, my(task, c"question"), if code == 0 { my(this, c"token") } else { at(json, c"access_token") })'
     mutant like-is-never-started net.blood '    let _ = m(task, c"resume")' '    if !has_start(my(q, c"what"), c"did ") { let _ = m(task, c"resume") }'
+    mutant renewal-is-never-started net.blood '    let _ = m(task, c"resume")' '    if !same(my(q, c"what"), k(c"token")) { let _ = m(task, c"resume") }'
+    mutant old-questions-stay-open spotify.blood 'if is_get(q) && is_api(m(m(my(q, c"request"), c"URL"), c"absoluteString")) { end_question(me, q) }' 'if is_get(q) && !has_start(my(q, c"what"), c"has ") && is_api(m(m(my(q, c"request"), c"URL"), c"absoluteString")) { end_question(me, q) }'
     mutant failed-sign-in-forgets-open-requests net.blood '    end_question(me, q)
     if code > 0' '    if code == 400 && same(my(q, c"what"), k(c"token new")) { let _ = m(my(me, c"flying"), c"removeAllObjects") }
     end_question(me, q)

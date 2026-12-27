@@ -25,7 +25,7 @@ def run(*args, **more):
 
 def stamp():
     seen = hashlib.sha256()
-    for f in sorted([*ROOT.glob("*.blood"), ROOT / "package.lock", HERE / "drive.m"]):
+    for f in sorted([*ROOT.glob("*.blood"), *ROOT.glob("*.c"), ROOT / "package.lock", HERE / "drive.m"]):
         if f.is_file() and not f.name.endswith("_tests.blood"):
             seen.update(f.name.encode() + f.read_bytes())
     return seen.hexdigest()

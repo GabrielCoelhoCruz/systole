@@ -74,7 +74,7 @@ The exit code is 0 only when every line worked and the app quit by itself.
 - Capture the step and what came of it, not only the last screen.
 - For what is saved, relaunch with `--home` and look again, or check the file with `file`.
 - Look at the pictures. A transcript doesn't see a control that is in the wrong place.
-- Say what you couldn't reach. A real Spotify account, sound you can hear, dragging, right-click menus, dialogs and the network aren't covered here.
+- Say what you couldn't reach. A real Spotify account, sound you can hear, that a click outside the mini player closes it, dragging, right-click menus, dialogs and the network aren't covered here.
 
 `blood check && blood lint && blood test` still has to pass. A change to accounts, tokens or likes also needs `/verify-account-orders`.
 

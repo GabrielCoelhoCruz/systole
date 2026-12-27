@@ -118,6 +118,10 @@ __attribute__((constructor)) static void start(void) {
     BOOL (*setPolicy)(id, SEL, NSInteger) = (void *)method_getImplementation(policy);
     method_setImplementation(policy, imp_implementationWithBlock(^BOOL(id s, NSInteger p) { return setPolicy(s, @selector(setActivationPolicy:), 1); }));
     SWAP(NSWindow.class, @selector(makeKeyAndOrderFront:), ^(NSWindow *w, id x) { w.alphaValue = 0.02; w.ignoresMouseEvents = YES; [w orderFrontRegardless]; });
+    // The mini player closes on a click outside it. Here such a click is of whoever uses this Mac meanwhile, so it stays open until told.
+    Method closes = class_getInstanceMethod(NSPopover.class, @selector(setBehavior:));
+    void (*setCloses)(id, SEL, NSInteger) = (void *)method_getImplementation(closes);
+    method_setImplementation(closes, imp_implementationWithBlock(^(id s, NSInteger b) { setCloses(s, @selector(setBehavior:), NSPopoverBehaviorApplicationDefined); }));
     SWAP(MPNowPlayingInfoCenter.class, @selector(setNowPlayingInfo:), ^(id s, id x) {});
     SWAP(MPNowPlayingInfoCenter.class, @selector(setPlaybackState:), ^(id s, NSUInteger x) {});
     SWAP(MPRemoteCommand.class, @selector(addTarget:action:), ^(id s, id t, SEL a) {});
