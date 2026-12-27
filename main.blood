@@ -298,8 +298,6 @@ fn write_icon(path: str) needs { Rt } {
 
 pub fn main() -> u8 {
     provide { Rt, std.sys.Host } {
-        // Without a pool of our own, macOS 15 lets go of objects that are still in use here, as those of the icon.
-        let _ = new(c"NSAutoreleasePool")
         let app = m(cls(c"NSApplication"), c"sharedApplication")
         let args = std.os.args()
         if args.len() > 0 && args[0] == "--icon" {
