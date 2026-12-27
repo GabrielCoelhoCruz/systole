@@ -71,3 +71,30 @@ test "a volume changed before the sign-in is told once after it, and one that wa
         empty_player(me)
     }
 }
+
+test "the sidebar offers to connect Spotify while only Soloist is signed in" {
+    provide { Rt } {
+        let me = m(new(c"NSObject"), c"autorelease")
+        // Anything with a title will do.
+        let link = keep(me, c"link", m(new(c"NSMenuItem"), c"autorelease"))
+        let _ = keep(me, c"soloist", list())
+        show_link(me)
+        assert same(m(link, c"title"), k(c"  Pair with Spotify\u{2026}"))
+        keep_n(me, c"linked", 1)
+        show_link(me)
+        assert same(m(link, c"title"), k(c"  Connect Spotify\u{2026}"))
+        let _ = keep(me, c"refresh", k(c"token"))
+        show_link(me)
+        assert same(m(link, c"title"), k(c"  Spotify ready"))
+    }
+}
+
+test "Spotify is never ready without its player" {
+    provide { Rt } {
+        let me = m(new(c"NSObject"), c"autorelease")
+        let link = keep(me, c"link", m(new(c"NSMenuItem"), c"autorelease"))
+        let _ = keep(me, c"refresh", k(c"token"))
+        show_link(me)
+        assert same(m(link, c"title"), k(c"  Connect Spotify\u{2026}"))
+    }
+}

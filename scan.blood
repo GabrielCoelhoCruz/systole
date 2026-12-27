@@ -5,7 +5,7 @@
 namespace systole
 
 /// Another number makes every file be read again. It goes up when `read_song` or the format changes.
-const INDEX_VERSION: i64 = 1
+const INDEX_VERSION: i64 = 2
 fn index_file() -> Obj needs { Rt } { join(support(), k(c"/local-songs.plist")) }
 
 fn packed(what: Obj) -> Obj needs { Rt } {
@@ -85,15 +85,30 @@ fn start_scan(me: Obj) needs { Rt } {
     let _ = mo(my(me, c"scanner"), c"addOperation:", m(Rt.send_oso(m(cls(c"NSInvocationOperation"), c"alloc"), Rt.sel(c"initWithTarget:selector:object:"), me, Rt.sel(c"scan:"), job), c"autorelease"))
 }
 
+fn asset_of(path: Obj) -> Obj needs { Rt } { mo(cls(c"AVURLAsset"), c"assetWithURL:", mo(cls(c"NSURL"), c"fileURLWithPath:", path)) }
+/// What a file says about its song. For FLAC macOS leaves `commonMetadata` empty, although the tags in `metadata` have the same names.
+/// There an artist can come more than once, and the last one read counts, so these go backwards to end with the first.
+fn tags_of(asset: Obj) -> Obj needs { Rt } {
+    let common = m(asset, c"commonMetadata")
+    if count(common) > 0 { common } else { m(m(m(asset, c"metadata"), c"reverseObjectEnumerator"), c"allObjects") }
+}
+/// The picture in a file, or nil.
+fn cover_of(path: Obj) -> Obj needs { Rt } {
+    let found = nil()
+    let tags = tags_of(asset_of(path))
+    for i in 0..count(tags) { if same(m(item(tags, i), c"commonKey"), k(c"artwork")) { found = picture_in(item(tags, i)) } }
+    found
+}
+
 fn read_song(path: Obj) -> Obj needs { Rt } {
-    let asset = mo(cls(c"AVURLAsset"), c"assetWithURL:", mo(cls(c"NSURL"), c"fileURLWithPath:", path))
+    let asset = asset_of(path)
     let t = dict()
     put(t, c"id", path)
     put(t, c"url", path)
     put(t, c"art", k(c""))
     put(t, c"artist", k(c"On this Mac"))
     put(t, c"title", m(m(path, c"lastPathComponent"), c"stringByDeletingPathExtension"))
-    let tags = m(asset, c"commonMetadata")
+    let tags = tags_of(asset)
     for i in 0..count(tags) {
         let tag = item(tags, i)
         let key = m(tag, c"commonKey")
