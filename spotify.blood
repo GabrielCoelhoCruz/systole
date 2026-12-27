@@ -815,7 +815,10 @@ fn sign_in_failed(me: Obj, json: Obj) needs { Rt } {
 
 fn token_arrived(me: Obj, json: Obj, signing: bool) needs { Rt } {
     let token = at(json, c"access_token")
-    if signing && !text_of(token) {
+    // An empty one can't renew anything, as in `token_in`.
+    let given = at(json, c"refresh_token")
+    let empty = text_of(given) && gi(given, c"length") == 0
+    if signing && (!text_of(token) || empty) {
         sign_in_failed(me, json)
         return
     }
@@ -867,15 +870,15 @@ fn token_arrived(me: Obj, json: Obj, signing: bool) needs { Rt } {
     // Spotify's tokens last an hour. One that doesn't say so mustn't count as already over, or Systole would ask for the next at once, without end.
     let lasts = number(at(json, c"expires_in"))
     let _ = keep(me, c"tokenEnds", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.now() + if lasts > 60.0 { lasts - 60.0 } else { 3540.0 }))
-    if text_of(at(json, c"refresh_token")) {
+    if text_of(given) && !empty {
         // Signing in again also counts: it may have allowed more than before.
         let first = !my(me, c"refresh").ok() || signing
         if first {
             forget_home(me)
             forget_likes(me)
         }
-        store_token(me, at(json, c"refresh_token"))
-        let _ = keep(me, c"refresh", at(json, c"refresh_token"))
+        store_token(me, given)
+        let _ = keep(me, c"refresh", given)
         if first {
             status(me, k(c""))
             load_rail(me)
@@ -1220,8 +1223,8 @@ fn forget_rail(me: Obj) needs { Rt } {
 
 fn show_link(me: Obj) needs { Rt } {
     let running = my(me, c"soloist").ok()
-    // With a key but no Soloist, there is something to choose here even when the lists work.
-    let words = if !running && (!my(me, c"refresh").ok() || saved(c"soloistKey").ok()) { k(c"Connect Spotify…") } else if running && my_n(me, c"linked") == 0 { k(c"Pair with Spotify…") } else { k(c"Spotify ready") }
+    let paired = running && my_n(me, c"linked") == 1
+    let words = if paired && my(me, c"refresh").ok() { k(c"Spotify ready") } else if running && !paired { k(c"Pair with Spotify…") } else { k(c"Connect Spotify…") }
     let _ = mo(my(me, c"link"), c"setTitle:", join(k(c"  "), words))
 }
 
