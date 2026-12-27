@@ -301,6 +301,14 @@ fn soloist_says(me: Obj, json: Obj) needs { Rt } {
         if my_n(me, c"linked") == 1 && number(at(json, c"logged_in")) == 0.0 {
             save(c"soloistPaired", nil())
             drop_early(me)
+            // The song was this account's. It rests until somebody plays it.
+            let still = dict()
+            put(still, c"position_ms", num((spotify_position(me) * 1000.0).to_i64()))
+            put(still, c"speed", num(0))
+            hold_position(me, still)
+            keep_n(me, c"spPlaying", 0)
+            let _ = keep(me, c"goOnAt", nil())
+            refresh(me)
         }
         keep_n(me, c"linked", if number(at(json, c"logged_in")) > 0.0 { 1 } else { 0 })
         if my_n(me, c"linked") == 1 {
@@ -504,17 +512,25 @@ fn spotify_item(me: Obj, entity: Obj) needs { Rt } {
     ask_queue(me)
 }
 
+/// A title without what a release adds to it, as in "Song - Remastered 2011" or "Song (Live)".
+fn plain_title(title: Obj) -> Obj needs { Rt } {
+    let short = title
+    for mark in [c" - ", c" (", c" ["] { short = before_text(short, mark) }
+    if gi(short, c"length") > 0 { short } else { title }
+}
 /// Whether this is a release of that song: the same title by the same artist. 1 is yes, 0 is no, and 2 can't be told yet.
+/// The release can have more in its title than the song, but then the artist has to be known.
 fn is_release(entity: Obj, song: Obj) -> i64 needs { Rt } {
     let title = name_in(entity)
     if !text_of(title) { return 2 }
-    if !same(title, at(song, c"title")) { return 0 }
+    let exact = same(title, at(song, c"title"))
+    if !exact && !same(m(plain_title(title), c"lowercaseString"), m(plain_title(at(song, c"title")), c"lowercaseString")) { return 0 }
     let creator = creator_of(entity)
     let theirs = id_in(at(creator, c"uri"), c"artist")
     if theirs.ok() && text_of(at(song, c"singerId")) { return if same(theirs, at(song, c"singerId")) { 1 } else { 0 } }
     // Without an address the name that is shown counts. A song that has none goes by its title.
     let shown = if text_of(at(song, c"singerName")) { at(song, c"singerName") } else { at(song, c"artist") }
-    if !text_of(shown) || same(shown, k(c"Spotify")) { return 1 }
+    if !text_of(shown) || same(shown, k(c"Spotify")) { return if exact { 1 } else { 0 } }
     let who = name_in(creator)
     if !text_of(who) { return 2 }
     if same(before_text(shown, c" · Spotify"), who) { 1 } else { 0 }

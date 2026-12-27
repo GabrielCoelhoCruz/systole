@@ -1260,3 +1260,16 @@ test "time goes on while the Mac sleeps, and a clock that was set back says noth
         assert is_long_ago(amount(Rt.now() - 5.0)) && is_long_ago(amount(Rt.now() + 60.0)) && is_long_ago(nil())
     }
 }
+
+test "a list that is longer than Systole shows says so" {
+    provide { Rt } {
+        for n in [LONGEST, LONGEST + 500] {
+            let me = list_app()
+            let words = keep(me, c"tally", m(new(c"NSTextField"), c"autorelease"))
+            open_at(me, 7, c"long")
+            let _ = serve(me, up_to(n), c"one")
+            head_line(me)
+            assert Rt.get_bo(m(words, c"stringValue"), Rt.sel(c"containsString:"), k(c"the first of 2500 songs")) == (n > LONGEST)
+        }
+    }
+}

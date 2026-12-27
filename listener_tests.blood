@@ -649,3 +649,36 @@ test "the end of one song is not taken for the end of the next" {
     }
 }
 
+
+test "a release with something added to its title is the same song" {
+    provide { Rt, KeysRt } {
+        // By the same artist, by another, a song of another name, and one whose artist isn't known here.
+        for how in 0..5i64 {
+            let me = near_the_end()
+            defer empty_player(me)
+            let song = item(my(me, c"queue"), 4)
+            put(song, c"title", k(if how == 1 { c"Song 4 (Live)" } else { c"Song 4" }))
+            if how != 4 { put(song, c"singerName", k(c"Alice")) }
+            soloist_says(me, changed_by(904, if how == 3 { c"Song 40 - Remastered 2011" } else { c"Song 4 - Remastered 2011" }, if how == 2 { c"Bob" } else { c"Alice" }))
+            assert same(said_now(me), k(if how < 2 { c"" } else { c"pause,play," }))
+            assert my_n(me, c"index") == 4
+        }
+    }
+}
+
+test "a song doesn't start again by itself for whoever pairs next" {
+    provide { Rt, KeysRt } {
+        let me = near_the_end()
+        defer empty_player(me)
+        let auth = json_of(c"type", k(c"auth_state"))
+        put(auth, c"logged_in", flag(false))
+        soloist_says(me, auth)
+        assert my_n(me, c"spPlaying") == 0
+        // Soloist can stop between the two.
+        hold_song(me)
+        put(auth, c"logged_in", flag(true))
+        soloist_says(me, auth)
+        assert same(said_now(me), k(c"get_state,"))
+        assert !my(me, c"goOnAt").ok()
+    }
+}

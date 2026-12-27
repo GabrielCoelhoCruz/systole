@@ -552,8 +552,10 @@ fn dress(table: Obj, cell: Obj, row: i64) needs { Rt } {
 }
 
 /// Dresses a row that is on screen; any other gets its looks when it is drawn.
-fn dress_row(table: Obj, row: i64) needs { Rt } {
-    if row >= 0 && row < gi(table, c"numberOfRows") { dress(table, Rt.view_at(table, Rt.sel(c"viewAtColumn:row:makeIfNecessary:"), 0, row, false), row) }
+fn dress_row(table: Obj, row: i64) needs { Rt } { dress(table, cell_at(table, row), row) }
+/// What shows a row, or nil when it isn't on screen. Asking a table for a row that it no longer has ends the app.
+fn cell_at(table: Obj, row: i64) -> Obj needs { Rt } {
+    if row >= 0 && row < gi(table, c"numberOfRows") { Rt.view_at(table, Rt.sel(c"viewAtColumn:row:makeIfNecessary:"), 0, row, false) } else { nil() }
 }
 
 /// Finds the row under the pointer from the frames above the list; row 0 is none.
@@ -1050,6 +1052,11 @@ fn head_line(me: Obj) needs { Rt } {
         picked_secs += each[i.to_u64()]
     }
     write(my(me, c"tally"), if picks > 1 { join(k(c"Picked: "), ns(tally(picks, picked_secs, "song"))) } else if count(rows) == 0 { k(c" ") } else if mixed { ns(tally(count(rows), 0.0, if here == 6 { "playlist" } else if here == 12 { "podcast" } else { "item" })) } else { ns(tally(count(rows), secs, if here == 13 { "episode" } else { "song" })) })
+    // Only the start of a very long list is read.
+    let all = my_n(kept_list(me, list_path(me)), c"total")
+    if picks < 2 && count(rows) >= LONGEST && count(rows) == count(my(me, c"rowsAll")) && all > count(rows) {
+        write(my(me, c"tally"), join(m(my(me, c"tally"), c"stringValue"), join(k(c" · the first of "), ns(tally(all, 0.0, "song")))))
+    }
     for name in [c"playAll", c"mixAll"] { let _ = mb(my(me, name), c"setHidden:", (count(rows) == 0 && !(here == 7 && my_n(me, c"closed") == 1)) || mixed) }
     let sorts = (here == 1 || here == 2 || here == 5 || here == 7) && count(my(me, c"rowsAll")) > 1
     for name in [c"filter", c"orderKey"] { let _ = mb(my(me, name), c"setHidden:", !sorts) }
