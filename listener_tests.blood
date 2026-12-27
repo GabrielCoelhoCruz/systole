@@ -224,3 +224,182 @@ test "a page that doesn't show the queue stays when Spotify changes it" {
         assert my(me, c"rowsLarge").raw == page.raw
     }
 }
+
+/// Soloist's word of what comes next: `n` songs, the first of them song `first`.
+fn ahead_from(first: i64, n: i64) -> Obj needs { Rt } {
+    let event = json_of(c"type", k(c"queue_changed"))
+    let all = list()
+    for i in first..first + n { let _ = mo(all, c"addObject:", json_of(c"item", song_entity(i, c"Next"))) }
+    put(event, c"upcoming", all)
+    event
+}
+fn following_app() -> Obj needs { Rt, KeysRt } {
+    let me = page_app()
+    recorded(me)
+    keep_n(me, c"linked", 1)
+    soloist_says(me, state_of(42, c"Phone", c"playing", false, 40000))
+    assert same(said_now(me), k(c"get_queue,"))
+    me
+}
+
+test "Up next keeps the whole list when Soloist tells its first ten songs" {
+    provide { Rt, KeysRt } {
+        let me = following_app()
+        soloist_says(me, ahead_from(100, 50))
+        assert count(my(me, c"queue")) == 51
+        for _ in 0..3 {
+            soloist_says(me, ahead_from(100, 10))
+            assert count(my(me, c"queue")) == 51
+            // There can be a change further down, so the whole list is asked for.
+            assert same(said_now(me), k(c"get_queue,"))
+            soloist_says(me, ahead_from(100, 50))
+            assert same(said_now(me), k(c""))
+        }
+    }
+}
+
+test "Up next shows a change among the first ten songs at once, and then the rest" {
+    provide { Rt, KeysRt } {
+        let me = following_app()
+        soloist_says(me, ahead_from(100, 50))
+        soloist_says(me, ahead_from(200, 10))
+        assert same(at(item(my(me, c"queue"), 1), c"id"), song_uri(200))
+        assert same(said_now(me), k(c"get_queue,"))
+        soloist_says(me, ahead_from(200, 50))
+        assert count(my(me, c"queue")) == 51
+    }
+}
+
+test "a queue of exactly ten songs is asked for only once" {
+    provide { Rt, KeysRt } {
+        let me = following_app()
+        soloist_says(me, ahead_from(100, 10))
+        assert same(said_now(me), k(c"get_queue,"))
+        soloist_says(me, ahead_from(100, 10))
+        assert same(said_now(me), k(c""))
+        assert count(my(me, c"queue")) == 11
+        // One that got shorter is shown as it is.
+        soloist_says(me, ahead_from(100, 4))
+        assert count(my(me, c"queue")) == 5
+        assert same(said_now(me), k(c""))
+    }
+}
+
+/// Song 3 is about to end, and Soloist has song 4 to go on with.
+fn near_the_end() -> Obj needs { Rt, KeysRt } {
+    let me = asked_app()
+    recorded(me)
+    ours_plays(me)
+    some_time_later(me)
+    for name in [c"spNear", c"spQueued"] { keep_n(me, name, 1) }
+    let _ = keep(me, c"spNext", song_uri(4))
+    me
+}
+
+test "the next song goes on without a stop when Spotify plays another release of it" {
+    provide { Rt, KeysRt } {
+        let me = near_the_end()
+        soloist_says(me, is_changed_to(904, c"Song 4"))
+        soloist_says(me, state_of(904, c"Song 4", c"playing", true, 0))
+        assert same(said_now(me), k(c""))
+        assert my_n(me, c"index") == 4 && my_n(me, c"follow") == 0
+        empty_player(me)
+    }
+}
+
+test "a release told without its name first waits for the name" {
+    provide { Rt, KeysRt } {
+        let me = near_the_end()
+        let bare = json_of(c"type", k(c"track_changed"))
+        put(bare, c"item", json_of(c"uri", song_uri(904)))
+        soloist_says(me, bare)
+        assert same(said_now(me), k(c"get_state,"))
+        assert my_n(me, c"index") == 3
+        soloist_says(me, state_of(904, c"Song 4", c"playing", true, 0))
+        assert same(said_now(me), k(c""))
+        assert my_n(me, c"index") == 4
+        empty_player(me)
+    }
+}
+
+test "a song of Spotify's own choice still makes way for the next in the queue" {
+    provide { Rt, KeysRt } {
+        // Another song, another one that never says its name, and the right name after the queue was changed.
+        for how in 0..3i64 {
+            let me = near_the_end()
+            if how == 2 { let _ = keep(me, c"spNext", song_uri(1)) }
+            if how == 1 {
+                let bare = json_of(c"type", k(c"track_changed"))
+                put(bare, c"item", json_of(c"uri", song_uri(904)))
+                soloist_says(me, bare)
+                assert same(said_now(me), k(c"get_state,"))
+                let _ = keep(me, c"unsaidAt", amount(Rt.media_time() - 3.0))
+                soloist_says(me, bare)
+            } else { soloist_says(me, is_changed_to(904, if how == 0 { c"Something else" } else { c"Song 4" })) }
+            assert same(said_now(me), k(c"pause,play,"))
+            assert my_n(me, c"index") == 4
+            empty_player(me)
+        }
+    }
+}
+
+/// Song `n` by this artist, as Soloist tells it.
+fn changed_by(n: i64, title: std.ffi.CStr, who: std.ffi.CStr) -> Obj needs { Rt } {
+    let artist = json_of(c"uri", join(k(c"spotify:artist:"), k(who)))
+    put(artist, c"decorations", json_of(c"identity", json_of(c"name", k(who))))
+    let news = is_changed_to(n, title)
+    put(at(at(news, c"item"), c"decorations"), c"creators", mo(cls(c"NSArray"), c"arrayWithObject:", json_of(c"entity", artist)))
+    news
+}
+
+test "a song of the same name by another artist is no release of the next song" {
+    provide { Rt, KeysRt } {
+        for who in [c"Alice", c"Bob"] {
+            let me = near_the_end()
+            put(item(my(me, c"queue"), 4), c"singerName", k(c"Alice"))
+            soloist_says(me, changed_by(904, c"Song 4", who))
+            assert same(said_now(me), if same(k(who), k(c"Alice")) { k(c"") } else { k(c"pause,play,") })
+            assert my_n(me, c"index") == 4
+            empty_player(me)
+        }
+    }
+}
+
+test "a release whose name comes only with the third word goes on" {
+    provide { Rt, KeysRt } {
+        let me = near_the_end()
+        let bare = json_of(c"type", k(c"track_changed"))
+        put(bare, c"item", json_of(c"uri", song_uri(904)))
+        for _ in 0..3 { soloist_says(me, bare) }
+        assert same(said_now(me), k(c"get_state,"))
+        soloist_says(me, state_of(904, c"Song 4", c"playing", true, 0))
+        assert same(said_now(me), k(c""))
+        assert my_n(me, c"index") == 4
+        empty_player(me)
+    }
+}
+
+test "Up next is whole again after the connection was lost, and stays whole when ten songs are told twice" {
+    provide { Rt, KeysRt } {
+        let me = following_app()
+        soloist_says(me, ahead_from(100, 50))
+        for lost in [false, true] {
+            for _ in 0..2 {
+                soloist_says(me, ahead_from(100, 10))
+                assert count(my(me, c"queue")) == 51
+                assert same(said_now(me), k(c"get_queue,"))
+                if lost { soloist_says(me, json_of(c"type", k(c"auth_state"))) }
+                if lost {
+                    let back = json_of(c"type", k(c"auth_state"))
+                    put(back, c"logged_in", flag(true))
+                    soloist_says(me, back)
+                    let _ = said_now(me)
+                }
+            }
+            soloist_says(me, ahead_from(100, 50))
+        }
+        // The end of the list was taken away on the phone, and ten songs are all there is.
+        for _ in 0..3 { soloist_says(me, ahead_from(100, 10)) }
+        assert count(my(me, c"queue")) == 11
+    }
+}
