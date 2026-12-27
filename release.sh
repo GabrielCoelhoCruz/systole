@@ -6,10 +6,10 @@
 # Systole.zip is there only when everything passed.
 set -eu
 cd "$(dirname "$0")"
+rm -f Systole.zip Systole-rehearsal.zip
 team=${TEAM-4RM24AFBSG}
 cert=$(security find-identity -v -p codesigning | awk -v team="($team)" '/Developer ID Application/ && index($0, team) {print $2; exit}')
 [ -n "$cert" ] || { echo "No Developer ID Application certificate of $team in the keychain." >&2; exit 1; }
-rm -f Systole.zip Systole-rehearsal.zip
 ./build.sh --release
 codesign --force --options runtime --timestamp --sign "$cert" Systole.app
 codesign --verify --strict Systole.app
@@ -23,6 +23,6 @@ xcrun notarytool submit Systole-rehearsal.zip --keychain-profile "$PROFILE" --wa
 xcrun stapler staple Systole.app
 spctl --assess --type execute Systole.app
 # Packed again, now with Apple's ticket inside.
-rm Systole-rehearsal.zip
-ditto -c -k --keepParent Systole.app Systole.zip
+ditto -c -k --keepParent Systole.app Systole-rehearsal.zip
+mv Systole-rehearsal.zip Systole.zip
 shasum -a 256 Systole.zip

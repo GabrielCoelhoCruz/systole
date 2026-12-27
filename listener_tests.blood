@@ -307,37 +307,35 @@ test "the next song goes on without a stop when Spotify plays another release of
     }
 }
 
-test "a release told without its name first waits for the name" {
+test "a song told without its name is taken for the one that was handed over, and asked about once" {
     provide { Rt, KeysRt } {
         let me = near_the_end()
-        let bare = json_of(c"type", k(c"track_changed"))
-        put(bare, c"item", json_of(c"uri", song_uri(904)))
-        soloist_says(me, bare)
+        defer empty_player(me)
+        with_player(me)
+        put(item(my(me, c"queue"), 4), c"secs", num(180))
+        for snapshot in [false, true] { soloist_says(me, unnamed(904, snapshot)) }
+        tick_spotify(me)
         assert same(said_now(me), k(c"get_state,"))
-        assert my_n(me, c"index") == 3
+        assert my_n(me, c"index") == 4
         soloist_says(me, state_of(904, c"Song 4", c"playing", true, 0))
         assert same(said_now(me), k(c""))
-        assert my_n(me, c"index") == 4
-        empty_player(me)
+        assert my_n(me, c"index") == 4 && !my(me, c"unsure").ok()
     }
 }
 
 test "a song of Spotify's own choice still makes way for the next in the queue" {
     provide { Rt, KeysRt } {
-        // Another song, another one that never says its name, and the right name after the queue was changed.
+        // Another song, another one that says its name later, and the right name after the queue was changed.
         for how in 0..3i64 {
             let me = near_the_end()
             if how == 2 { let _ = keep(me, c"spNext", song_uri(1)) }
             if how == 1 {
-                let bare = json_of(c"type", k(c"track_changed"))
-                put(bare, c"item", json_of(c"uri", song_uri(904)))
-                soloist_says(me, bare)
+                soloist_says(me, unnamed(904, false))
                 assert same(said_now(me), k(c"get_state,"))
-                let _ = keep(me, c"unsaidAt", amount(Rt.media_time() - 3.0))
-                soloist_says(me, bare)
-            } else { soloist_says(me, is_changed_to(904, if how == 0 { c"Something else" } else { c"Song 4" })) }
+            }
+            soloist_says(me, if how == 1 { state_of(904, c"Something else", c"playing", true, 100) } else { is_changed_to(904, if how == 0 { c"Something else" } else { c"Song 4" }) })
             assert same(said_now(me), k(c"pause,play,"))
-            assert my_n(me, c"index") == 4
+            assert my_n(me, c"index") == 4 && same(my(me, c"askedFor"), song_uri(4))
             empty_player(me)
         }
     }
@@ -447,53 +445,54 @@ fn unnamed(n: i64, snapshot: bool) -> Obj needs { Rt } {
     news
 }
 
-test "a song that never gets a name is dealt with after two seconds, also when nothing more is told" {
+test "a name that comes late doesn't undo what you did meanwhile" {
     provide { Rt, KeysRt } {
-        let me = near_the_end()
-        defer empty_player(me)
-        with_player(me)
-        soloist_says(me, unnamed(904, false))
-        soloist_says(me, unnamed(904, true))
-        tick_spotify(me)
-        assert same(said_now(me), k(c"get_state,"))
-        let _ = keep(me, c"unsaidAt", amount(Rt.media_time() - 3.0))
-        tick_spotify(me)
-        assert same(said_now(me), k(c"pause,play,"))
-        assert my_n(me, c"index") == 4
-        tick_spotify(me)
-        assert same(said_now(me), k(c""))
-    }
-}
-
-test "the wait for a name ends when the song before goes on, or when another one is started" {
-    provide { Rt, KeysRt } {
-        for how in 0..2 {
+        // Paused, before and after Soloist says so. Another song of Spotify, and one of this Mac.
+        for how in 0..4i64 {
             let me = near_the_end()
             defer empty_player(me)
-            with_player(me)
-            put(current(me), c"secs", num(180))
             soloist_says(me, unnamed(904, false))
-            if how == 0 { soloist_says(me, state_of(3, c"Song 3", c"playing", true, 0)) } else { play_spotify(me, item(my(me, c"queue"), 1)) }
+            if how == 0 { by_hand(me) }
+            if how == 1 { soloist_says(me, state_of(904, c"", c"paused", true, 100)) }
+            if how == 2 { play_spotify(me, item(my(me, c"queue"), 1)) }
+            if how == 3 {
+                play_next(me, songs_of(1))
+                advance(me, false)
+            }
             recorded(me)
-            let at_song = my_n(me, c"index")
-            let _ = keep(me, c"unsaidAt", if my(me, c"unsaidAt").ok() { amount(Rt.media_time() - 3.0) } else { nil() })
-            tick_spotify(me)
+            let shown = at(current(me), c"id")
+            soloist_says(me, state_of(904, c"Something else", if how == 1 { c"paused" } else { c"playing" }, true, 200))
+            if how == 3 { soloist_says(me, state_of(904, c"Something else", c"paused", true, 200)) }
             assert same(said_now(me), k(c""))
-            assert my_n(me, c"index") == at_song
+            assert same(at(current(me), c"id"), shown) && my_n(me, c"follow") == 0
         }
     }
 }
 
-test "each song without a name gets its own two seconds" {
+test "a song chosen on another device is followed, also at the end of a song" {
+    provide { Rt, KeysRt } {
+        // Together with the move to that device, after it, and with its name told later.
+        for how in 0..3i64 {
+            let me = near_the_end()
+            defer empty_player(me)
+            if how > 0 { soloist_says(me, state_of(3, c"Song 3", c"playing", false, 199000)) }
+            if how == 2 { soloist_says(me, unnamed(42, false)) }
+            recorded(me)
+            soloist_says(me, state_of(42, c"Phone", c"playing", false, 500))
+            assert my_n(me, c"follow") == 1
+            assert same(at(current(me), c"title"), k(c"Phone"))
+            assert same(said_now(me), k(c"get_queue,"))
+        }
+    }
+}
+
+test "the queue goes on when Spotify has nothing left on another device" {
     provide { Rt, KeysRt } {
         let me = near_the_end()
         defer empty_player(me)
-        soloist_says(me, unnamed(888, false))
-        let _ = keep(me, c"unsaidAt", amount(Rt.media_time() - 3.0))
-        soloist_says(me, unnamed(904, false))
-        assert same(said_now(me), k(c"get_state,get_state,"))
-        soloist_says(me, state_of(904, c"Song 4", c"playing", true, 300))
-        assert same(said_now(me), k(c""))
+        keep_n(me, c"spQueued", 0)
+        soloist_says(me, state_of(-1, c"", c"idle", false, 0))
+        assert same(said_now(me), k(c"play,"))
         assert my_n(me, c"index") == 4
     }
 }
@@ -529,19 +528,37 @@ test "Up next is asked for again when the connection comes back during the same 
 
 test "artists are told apart by their address, and by name when there is none" {
     provide { Rt, KeysRt } {
-        // The same name at another address, and the right name without an address.
-        for how in 0..2 {
+        // The same name at another address, the right name without an address, the address without a name,
+        // and a song kept with the name of its artist only in words, by that artist and by another.
+        for how in 0..5i64 {
             let me = near_the_end()
             defer empty_player(me)
             let song = item(my(me, c"queue"), 4)
-            put(song, c"singerName", k(c"Alex"))
-            put(song, c"singerId", k(if how == 0 { c"someoneElse" } else { c"Alex" }))
+            if how < 3 {
+                put(song, c"singerName", k(c"Alex"))
+                put(song, c"singerId", k(if how == 0 { c"someoneElse" } else { c"Alex" }))
+            } else { put(song, c"artist", k(if how == 3 { c"Alex · Spotify" } else { c"Bob · Spotify" })) }
             let news = changed_by(904, c"Song 4", c"Alex")
-            if how == 1 { let _ = mo(at(item(at(at(at(news, c"item"), c"decorations"), c"creators"), 0), c"entity"), c"removeObjectForKey:", k(c"uri")) }
+            let creator = at(item(at(at(at(news, c"item"), c"decorations"), c"creators"), 0), c"entity")
+            if how == 1 { let _ = mo(creator, c"removeObjectForKey:", k(c"uri")) }
+            if how == 2 { let _ = mo(creator, c"removeObjectForKey:", k(c"decorations")) }
             soloist_says(me, news)
-            assert same(said_now(me), k(if how == 0 { c"pause,play," } else { c"" }))
+            assert same(said_now(me), k(if how == 0 || how == 4 { c"pause,play," } else { c"" }))
             assert my_n(me, c"index") == 4
         }
+    }
+}
+
+test "a seek is kept when the name of the song comes after it" {
+    provide { Rt, KeysRt } {
+        let me = near_the_end()
+        defer empty_player(me)
+        soloist_says(me, unnamed(904, false))
+        let sync = json_of(c"type", k(c"position_sync"))
+        put(sync, c"position", json_of(c"position_ms", num(45000)))
+        soloist_says(me, sync)
+        soloist_says(me, is_changed_to(904, c"Song 4"))
+        assert spotify_position(me) > 44.0
     }
 }
 
@@ -567,29 +584,3 @@ test "the end of one song is not taken for the end of the next" {
     }
 }
 
-test "the wait for a name has no say once a song of this Mac plays, or after the connection was lost" {
-    provide { Rt, KeysRt } {
-        for how in 0..2 {
-            let me = near_the_end()
-            defer empty_player(me)
-            with_player(me)
-            soloist_says(me, unnamed(904, false))
-            if how == 0 {
-                play_next(me, songs_of(1))
-                advance(me, false)
-            } else { keep_n(me, c"linked", 0) }
-            let shown = at(current(me), c"id")
-            recorded(me)
-            let _ = keep(me, c"unsaidAt", amount(Rt.media_time() - 3.0))
-            tick_spotify(me)
-            assert same(at(current(me), c"id"), shown)
-            assert my_n(me, c"follow") == 0 && same(said_now(me), k(c""))
-            if how == 1 {
-                let back = json_of(c"type", k(c"auth_state"))
-                put(back, c"logged_in", flag(true))
-                soloist_says(me, back)
-                assert !my(me, c"unsaid").ok()
-            }
-        }
-    }
-}
