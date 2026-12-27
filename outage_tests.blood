@@ -789,3 +789,20 @@ test "an empty sign-in in the keychain counts as none" {
         assert same(token_in(mi(k(c"abc"), c"dataUsingEncoding:", 4)), k(c"abc"))
     }
 }
+
+test "an empty renewal in Spotify's answer never takes the place of the sign-in" {
+    provide { Rt, ShelfRt } {
+        let answer = json_of(c"access_token", k(c"second"))
+        put(answer, c"refresh_token", k(c""))
+        let me = shelf_network_app()
+        let _ = keep(me, c"refresh", k(c"first"))
+        token_arrived(me, answer, false)
+        assert same(my(me, c"refresh"), k(c"first"))
+        assert same(my(me, c"token"), k(c"second"))
+        // A new sign-in that can't be renewed is none, and the one before stays.
+        let _ = keep(me, c"token", k(c"first"))
+        token_arrived(me, answer, true)
+        assert same(my(me, c"refresh"), k(c"first"))
+        assert same(my(me, c"token"), k(c"first"))
+    }
+}

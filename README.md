@@ -67,7 +67,7 @@ check on your own Mac.
 - Click a song's name in the player to open its album, or an artist's name anywhere to open their page.
 - Space plays and pauses, Cmd-F searches, Cmd-J opens the menu bar player. Scroll over the menu bar icon for the volume.
 
-This is a young app, made in two days. Playing Spotify songs, going on from one to the next and past the end of the
+This is a young app, first made in two days in December 2026. Playing Spotify songs, going on from one to the next and past the end of the
 queue, episodes, whole playlists, switching devices, choosing an output and changing your library were tried on a real account.
 Dragging songs into a new order and changing a cover were tried against a stand-in for Spotify.
 Expect rough edges, and please open an issue when you find one.
@@ -81,6 +81,8 @@ Choose **Connect Spotify…** at the bottom of the sidebar. You do this once:
 2. Create an [app](https://developer.spotify.com/dashboard/create) with Web API ticked and the
    redirect URI `http://127.0.0.1:8989/login`, and copy its Client ID.
 3. In the Spotify app on the same network, play a song and pick **Systole** as the device.
+
+The button says **Spotify ready** once both the player and the sign-in work. You can still click it to change either.
 
 Soloist keeps the key in `~/Library/Application Support/Systole/soloist-data`. The sign-in is in the
 keychain. The Client ID isn't a secret.
