@@ -606,7 +606,11 @@ fn no_queue() -> Obj needs { Rt } { k(c"Nothing is queued.") }
 fn reload(me: Obj) needs { Rt } {
     let queue = my(me, c"queue")
     // The page can be open before the first song comes.
-    if my_n(me, c"section") == 3 && count(queue) > 0 && same(m(my(me, c"status"), c"stringValue"), no_queue()) { status(me, k(c"")) }
+    if my_n(me, c"section") == 3 && count(queue) > 0 {
+        if same(m(my(me, c"status"), c"stringValue"), no_queue()) { status(me, k(c"")) }
+        // It can also wait to come back while a server is asked again.
+        if same(my(me, c"beforeTrying"), no_queue()) { let _ = keep(me, c"beforeTrying", k(c"")) }
+    }
     let first = my_n(me, c"index") + 1
     let left = count(queue) - first
     let _ = keep(me, c"rowsNext", if left > 0 { Rt.send_ii(queue, Rt.sel(c"subarrayWithRange:"), first, left) } else { list() })
