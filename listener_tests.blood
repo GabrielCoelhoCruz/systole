@@ -403,3 +403,17 @@ test "Up next is whole again after the connection was lost, and stays whole when
         assert count(my(me, c"queue")) == 11
     }
 }
+
+test "the Queue page stops saying that nothing is queued once songs come" {
+    provide { Rt } {
+        // From a phone, and added here.
+        for phone in [true, false] {
+            let me = page_app()
+            let note = keep(me, c"status", m(new(c"NSTextField"), c"autorelease"))
+            show_section(me, 3)
+            assert gi(m(note, c"stringValue"), c"length") > 0
+            if phone { soloist_says(me, state_of(42, c"Phone", c"playing", false, 40000)) } else { queue_last(me, rows_for([1])) }
+            assert !same(m(note, c"stringValue"), k(c"Nothing is queued."))
+        }
+    }
+}

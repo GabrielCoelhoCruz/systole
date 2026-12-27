@@ -602,8 +602,11 @@ fn watch_pointer(me: Obj, v: Obj) needs { Rt } {
     let _ = mo(v, c"addTrackingArea:", m(area, c"autorelease"))
 }
 
+fn no_queue() -> Obj needs { Rt } { k(c"Nothing is queued.") }
 fn reload(me: Obj) needs { Rt } {
     let queue = my(me, c"queue")
+    // The page can be open before the first song comes.
+    if my_n(me, c"section") == 3 && count(queue) > 0 && same(m(my(me, c"status"), c"stringValue"), no_queue()) { status(me, k(c"")) }
     let first = my_n(me, c"index") + 1
     let left = count(queue) - first
     let _ = keep(me, c"rowsNext", if left > 0 { Rt.send_ii(queue, Rt.sel(c"subarrayWithRange:"), first, left) } else { list() })
@@ -1406,7 +1409,7 @@ fn show_section(me: Obj, section: i64) needs { Rt } {
     keep_n(me, c"order", 0)
     write(my(me, c"filter"), k(c""))
     ask_kept(me)
-    let empty = if section == 1 { k(c"No music found in your folders yet.") } else if section == 2 { k(c"Songs you like will be here.") } else { k(c"Nothing is queued.") }
+    let empty = if section == 1 { k(c"No music found in your folders yet.") } else if section == 2 { k(c"Songs you like will be here.") } else { no_queue() }
     status(me, if count(rows) > 0 { k(c"") } else { empty })
     if section == 0 { trending(me) }
     if section == 10 {
