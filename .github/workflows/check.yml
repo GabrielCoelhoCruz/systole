@@ -1,0 +1,29 @@
+# The checks of CONTRIBUTING.md, for every pull request and for main once several are merged.
+name: Check
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  check:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      # The installer is of a fixed commit, and it checks what it downloads.
+      - name: Install Blood
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/install.sh" https://raw.githubusercontent.com/anomalyco/blood/0d07ddcf89721ce27cff19f8a346029fc0f28937/tools/install/install.sh
+          sh "$RUNNER_TEMP/install.sh" --version 0.0.22
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - run: blood check
+      - run: blood lint
+      - run: blood test
+      - run: ./build.sh
