@@ -596,6 +596,8 @@ fn read_on(me: Obj, one: Obj, json: Obj) needs { Rt } {
         keep_n(me, c"closed", 0)
         status(me, if n == 0 && done { k(c"Nothing here yet.") } else { k(c"") })
         show_list(me, shown(one))
+        // How long all of it is can change while the start of it stays the same.
+        if n >= LONGEST { head_line(me) }
     }
     if hearts && enough { hearts_known(me) }
     // Once in a visit, as some lists change all the time.

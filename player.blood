@@ -784,6 +784,7 @@ pub fn on_tick(this: Obj, cmd: Sel, timer: Obj) needs { Rt } {
     tick_net(this, Rt.media_time())
     tick_spotify(this)
     tick_again(this)
+    tick_popover(this)
     tick_covers(this)
     tick_shelves(this)
     tick_home(this)

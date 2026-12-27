@@ -5,6 +5,7 @@ namespace film
 @repr(transparent) @derive(Copy) pub struct Obj { pub raw: u64 }
 @repr(transparent) @derive(Copy) pub struct Sel { pub raw: u64 }
 
+/// A shape with an `f64` has a name of its own for `objc_msgSend`: `cocoa.blood` of the app says why.
 pub extern service Mac {
     fn get_class(name: std.ffi.CStr) -> Obj = "objc_getClass"
     fn sel(name: std.ffi.CStr) -> Sel = "sel_registerName"
@@ -12,12 +13,12 @@ pub extern service Mac {
     fn send_o(o: Obj, s: Sel, a: Obj) -> Obj = "objc_msgSend"
     fn send_oo(o: Obj, s: Sel, a: Obj, b: Obj) -> Obj = "objc_msgSend"
     fn send_ob(o: Obj, s: Sel, a: Obj, b: bool) -> Obj = "objc_msgSend"
-    fn send_f(o: Obj, s: Sel, a: f64) -> Obj = "objc_msgSend"
-    fn send_ff(o: Obj, s: Sel, a: f64, b: f64) -> Obj = "objc_msgSend"
-    fn send_4f(o: Obj, s: Sel, a: f64, b: f64, c: f64, d: f64) -> Obj = "objc_msgSend"
+    fn send_f(o: Obj, s: Sel, a: f64) -> Obj = "film_msg_f"
+    fn send_ff(o: Obj, s: Sel, a: f64, b: f64) -> Obj = "film_msg_ff"
+    fn send_4f(o: Obj, s: Sel, a: f64, b: f64, c: f64, d: f64) -> Obj = "film_msg_4f"
     fn send_text(o: Obj, s: Sel, b: [u8], enc: u64) -> Obj = "objc_msgSend"
-    fn send_of(o: Obj, s: Sel, a: Obj, b: f64) -> Obj = "objc_msgSend"
-    fn get_f(o: Obj, s: Sel) -> f64 = "objc_msgSend"
+    fn send_of(o: Obj, s: Sel, a: Obj, b: f64) -> Obj = "film_msg_of"
+    fn get_f(o: Obj, s: Sel) -> f64 = "film_msg_get_f"
     fn pool_push() -> u64 = "objc_autoreleasePoolPush"
     fn pool_pop(p: u64) = "objc_autoreleasePoolPop"
     fn space() -> u64 = "CGColorSpaceCreateDeviceRGB"

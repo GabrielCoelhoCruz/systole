@@ -798,8 +798,7 @@ fn light_name(me: Obj, event: Obj) -> bool needs { Rt } {
 }
 /// The artist's name in this row, when the pointer is on it and it leads somewhere. The row keeps the click, so it can still be picked and dragged there.
 fn name_under(me: Obj, table: Obj, row: i64, event: Obj) -> Obj needs { Rt } {
-    let cell = if row >= 0 { Rt.view_at(table, Rt.sel(c"viewAtColumn:row:makeIfNecessary:"), 0, row, false) } else { nil() }
-    let name = my(cell, c"artist")
+    let name = my(cell_at(table, row), c"artist")
     if !name.ok() || !names_artist(me, item(rows_of(me, table), row)) { return nil() }
     let spot = mo(event, c"valueForKey:", k(c"locationInWindow"))
     let hit = Rt.send_ff(m(m(event, c"window"), c"contentView"), Rt.sel(c"hitTest:"), part(spot, 0), part(spot, 1))
