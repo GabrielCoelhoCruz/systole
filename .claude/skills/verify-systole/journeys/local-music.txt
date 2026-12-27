@@ -1,0 +1,14 @@
+press On this Mac
+expect 7 songs
+# Title and artist come from the file's tags, and one without tags has its name.
+expect Harbour Lights
+expect Vela Norte
+expect On this Mac
+shot list
+play Harbour Lights
+expect "Pause"
+expect Harbour Lights | Vela Norte | Playing from On this Mac
+shot playing
+press Pause
+refuse "Pause"
+file local-songs.plist
