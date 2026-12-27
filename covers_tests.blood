@@ -210,7 +210,7 @@ test "cards and headers don't wait for songs, nor take their turns" {
 test "an address that is no address takes no turn" {
     provide { Rt } {
         let me = cover_app()
-        cover(me, row_art(), json_of(c"art", k(c"http://[")))
+        cover(me, row_art(), json_of(c"art", k(c"http://a:b")))
         assert asking(me) == 0
     }
 }
