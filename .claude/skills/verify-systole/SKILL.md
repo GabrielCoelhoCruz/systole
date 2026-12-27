@@ -1,0 +1,95 @@
+---
+name: verify-systole
+description: "Drive the real Systole app on this Mac and prove what a change does: press its buttons, play songs, search, follow a stand-in for Spotify's player, relaunch, and take pictures of the window. Use before merging any change to what Systole shows, plays or saves, or when asked to run, try or screenshot Systole."
+---
+
+# Verify Systole
+
+Systole is a native Mac app. The surface is its window, its mini player in the menu bar and its menus. This skill builds a copy with an id of its own, starts it nearly invisible and silent, and does with its real controls what a hand would do.
+
+The copy never touches the Systole somebody uses: it has its own settings, files, keychain name and home folder, no network, and it takes no focus and no media keys. Never run a test program with the id `local.systole` or `local.systole.dev`.
+
+All commands run from the root of the repository. You need an Apple Silicon Mac, Blood 0.0.22, Apple's command line tools and Python 3.
+
+```sh
+v=.claude/skills/verify-systole/scripts/verify.py
+j=.claude/skills/verify-systole/journeys
+```
+
+## Launch
+
+```sh
+$v build      # a few seconds; does nothing when the sources are the same
+```
+
+`drive` starts the app, waits for its `ready`, runs your commands and quits it, so nothing stays open. Every drive starts with an empty home and seven silent songs in its Music folder: Harbour Lights, Paper Boats, Copper Sky, Night Bus and Low Tide (30 s each), Short One (3 s), and `7`, which has no tags.
+
+One drive at a time in a checkout. Two checkouts can run side by side.
+
+## Doctor
+
+```sh
+$v doctor
+```
+
+It changes nothing. It checks the Blood version, that the copy is of these sources, its id, and that nothing is left running from an earlier drive. `drive` runs it first and stops when it fails. After `NOT READY: still running`, use `$v clean` and build again.
+
+## Drive
+
+```sh
+$v drive local-music < $j/local-music.txt
+$v drive my-check <<'E'
+press On this Mac
+play Copper Sky
+expect "Pause"
+shot playing
+E
+```
+
+| Command | Does |
+|---|---|
+| `press NAME` | clicks the button with this title or VoiceOver name. `NAME #2` is the second one on screen |
+| `menu TITLE` | chooses an item of the menu bar, such as `Mini player` or `Lyrics` |
+| `play WORDS` | double-clicks the first song on screen whose row has these words |
+| `type TEXT` | types in the search field; `type` alone clears it |
+| `expect TEXT`, `refuse TEXT` | wants the text on screen, or gone, within 5 seconds. Buttons are in quotes: `expect "Pause"` |
+| `rows`, `text`, `controls` | list the songs, all words and all controls on screen. Start here when a name isn't found |
+| `remember X`, `same X`, `differs X` | keep the order of the songs on screen and compare it later, also after a relaunch |
+| `shot X` | a picture of the window, or of the mini player while it is open |
+| `file F`, `file F KEY VALUE` | show a file the app saved, or want a value in it |
+| `wait S` | waits this many seconds. Prefer `expect` |
+| `phone …`, `soloist` | with `--soloist`: what somebody does on a phone, and what the app told Spotify's player. See [the Spotify player](features/spotify-player.md) |
+
+`--home NAME` goes on with the home of an earlier drive, for what has to survive a relaunch.
+
+The exit code is 0 only when every line worked and the app quit by itself.
+
+## Evidence
+
+`.verify/evidence/NAME/` has `transcript.txt` with each command and its result, the pictures, and `stderr.txt`. Git ignores the folder.
+
+- Prove the change with the steps a user takes. Run the same script on `main` and on your branch, and show both.
+- Capture the step and what came of it, not only the last screen.
+- For what is saved, relaunch with `--home` and look again, or check the file with `file`.
+- Look at the pictures. A transcript doesn't see a control that is in the wrong place.
+- Say what you couldn't reach. A real Spotify account, sound you can hear, dragging, right-click menus, dialogs and the network aren't covered here.
+
+`blood check && blood lint && blood test` still has to pass. A change to accounts, tokens or likes also needs `/verify-account-orders`.
+
+## Cleanup
+
+```sh
+$v clean
+```
+
+It stops what runs from this checkout's `.verify` folder, by path, and removes the copy, its homes and its settings. The proof in `.verify/evidence` stays.
+
+## Features
+
+[The map](features/README.md) says how to reach and prove each feature. Read the file of the feature you changed before you drive.
+
+## Helpers
+
+- `scripts/verify.py`: all commands above. Without arguments it prints its usage.
+- `scripts/drive.m`: loaded into the copy only. It finds and presses the controls.
+- `scripts/soloist.py`: the stand-in for Spotify's player. The app starts it itself.

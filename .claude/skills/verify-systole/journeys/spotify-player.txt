@@ -1,0 +1,17 @@
+# The player is paired and nobody is signed in to the Web API.
+expect Connect Spotify…
+refuse Spotify ready
+phone follow 50
+press Queue
+expect 51 songs
+wait 1
+expect 51 songs
+phone queue
+wait 1
+expect 51 songs
+shot follow
+phone finish
+expect 50 songs
+press Pause
+wait 1
+soloist

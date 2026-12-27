@@ -1,0 +1,274 @@
+#!/usr/bin/env python3
+"""Drives a test copy of Systole. See ../SKILL.md.
+
+  verify.py build                     builds the copy from this checkout (again only when a source file changed)
+  verify.py doctor                    says whether the copy is worth driving, and changes nothing
+  verify.py drive NAME [--soloist] [--home FOLDER_FROM_A_RUN]   reads commands from stdin; proof goes to .verify/evidence/NAME
+  verify.py clean                     removes the copy and what it left on this Mac, and keeps the proof
+"""
+import hashlib, json, os, plistlib, select, shutil, struct, subprocess, sys, time, wave
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[3]
+WORK = ROOT / ".verify"
+APP = WORK / "Systole Verify.app"
+PROGRAM = APP / "Contents/MacOS/systole"
+# The id decides which sign-in, settings and files are used, so it is never the one of an app somebody uses. Each checkout has its own.
+ID = "local.systole.verify-" + hashlib.sha256(str(ROOT).encode()).hexdigest()[:8]
+
+
+def run(*args, **more):
+    return subprocess.run([str(a) for a in args], check=True, **more)
+
+
+def stamp():
+    seen = hashlib.sha256()
+    for f in sorted([*ROOT.glob("*.blood"), ROOT / "package.lock", HERE / "drive.m"]):
+        if f.is_file() and not f.name.endswith("_tests.blood"):
+            seen.update(f.name.encode() + f.read_bytes())
+    return seen.hexdigest()
+
+
+def built():
+    try:
+        return (WORK / "stamp").read_text() == stamp()
+    except OSError:
+        return False
+
+
+def build():
+    if built():
+        return print("already built from these sources")
+    shutil.rmtree(APP, ignore_errors=True)
+    PROGRAM.parent.mkdir(parents=True)
+    run("blood", "build", "systole.main", "-o", PROGRAM, cwd=ROOT)
+    run("clang", "-dynamiclib", "-fobjc-arc", "-framework", "AppKit", "-framework", "AVFoundation", "-framework", "CoreMedia", "-framework", "MediaPlayer", HERE / "drive.m", "-o", WORK / "drive.dylib")
+    about = dict(CFBundleExecutable="systole", CFBundleIdentifier=ID, CFBundleName="Systole Verify", CFBundlePackageType="APPL", LSMinimumSystemVersion="15.0", NSHighResolutionCapable=True, NSAppTransportSecurity=dict(NSAllowsLocalNetworking=True))
+    with open(APP / "Contents/Info.plist", "wb") as f:
+        plistlib.dump(about, f)
+    # Signed for this Mac only, without the hardened runtime, which would refuse drive.dylib.
+    run("codesign", "--force", "--sign", "-", APP, stderr=subprocess.DEVNULL)
+    (WORK / "stamp").write_text(stamp())
+    print("built", ID)
+
+
+def ours():
+    """The copy and its stand-in for Soloist, by the path they run from. Something else that only names the folder doesn't count."""
+    def is_ours(command):
+        return command.startswith(str(WORK) + "/") or f"-I {WORK}/homes/" in command and "/soloist -n Systole" in command
+
+    out = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True).stdout
+    return [(int(pid), command) for pid, _, command in (line.strip().partition(" ") for line in out.splitlines()) if is_ours(command)]
+
+
+def doctor():
+    bad = []
+    version = subprocess.run(["blood", "--version"], capture_output=True, text=True).stdout.split()
+    wanted = "0.0.22"
+    print("blood", version[1] if len(version) > 1 else "missing", "(the project asks for " + wanted + ")")
+    if len(version) < 2 or version[1] != wanted:
+        bad.append("another Blood version")
+    if not built():
+        bad.append("no copy built from these sources: verify.py build")
+    elif plistlib.loads((APP / "Contents/Info.plist").read_bytes())["CFBundleIdentifier"] != ID:
+        bad.append("the copy has another id")
+    else:
+        print("copy", ID, "is up to date")
+    for pid, command in ours():
+        bad.append(f"still running from an earlier drive: {pid} {command[:90]}")
+    print("\n".join("NOT READY: " + b for b in bad) or "ready to drive")
+    return 1 if bad else 0
+
+
+SONGS = [("Harbour Lights", "Vela Norte", 30), ("Paper Boats", "Oslo Parade", 30), ("Copper Sky", "Mira Quade", 30), ("Night Bus", "Ada Vermelho", 30), ("Low Tide", "Hollow Coast", 30), ("Short One", "Tin Cathedral", 3), (None, None, 30)]
+
+
+def make_songs(folder):
+    """Silent FLAC files with tags, and one without any, named 1.flac to 7.flac."""
+    ready = WORK / "songs"
+    if not ready.exists():
+        fresh = WORK / "songs.new"
+        shutil.rmtree(fresh, ignore_errors=True)
+        fresh.mkdir(parents=True)
+        for n, (title, artist, seconds) in enumerate(SONGS, 1):
+            with wave.open(str(fresh / "a.wav"), "wb") as w:
+                w.setparams((1, 2, 8000, 0, "NONE", ""))
+                w.writeframes(bytes(16000 * seconds))
+            run("afconvert", "-f", "flac", "-d", "flac", fresh / "a.wav", fresh / f"{n}.flac")
+            if title:
+                # Tags go in a block of their own, right after the first one, which is 4 + 34 bytes behind "fLaC".
+                words = [b"TITLE=" + title.encode(), b"ARTIST=" + artist.encode()]
+                tags = struct.pack("<I", 6) + b"verify" + struct.pack("<I", len(words)) + b"".join(struct.pack("<I", len(x)) + x for x in words)
+                data = bytearray((fresh / f"{n}.flac").read_bytes())
+                last = data[4] & 128
+                data[4] &= 127
+                (fresh / f"{n}.flac").write_bytes(bytes(data[:42]) + bytes([last | 4]) + len(tags).to_bytes(3, "big") + tags + bytes(data[42:]))
+        (fresh / "a.wav").unlink()
+        fresh.rename(ready)
+    for f in ready.iterdir():
+        shutil.copy(f, folder)
+
+
+def drive(name, soloist, kept):
+    if doctor():
+        return 1
+    proof = WORK / "evidence" / name
+    shutil.rmtree(proof, ignore_errors=True)
+    proof.mkdir(parents=True)
+    home = WORK / "homes" / (kept or name)
+    if not kept:
+        shutil.rmtree(home, ignore_errors=True)
+        subprocess.run(["defaults", "delete", ID], capture_output=True)
+        # Lyrics would ask a server outside.
+        run("defaults", "write", ID, "lyrics", "-int", "0")
+    files = home / "Library/Application Support" / ("Systole " + ID)
+    for d in (files, home / "Music", home / "Library/Preferences", home / "Library/Caches"):
+        d.mkdir(parents=True, exist_ok=True)
+    if not kept:
+        make_songs(home / "Music")
+    subprocess.run(["defaults", "delete", ID, "soloistKey"], capture_output=True)
+    if soloist:
+        shutil.copy(HERE / "soloist.py", files / "soloist")
+        os.chmod(files / "soloist", 0o755)
+        run("defaults", "write", ID, "soloistKey", "-int", "1")
+    if (files / "phone.txt").exists():
+        (files / "phone.txt").unlink()
+    env = dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home), SYSTOLE_VERIFY="1", DYLD_INSERT_LIBRARIES=str(WORK / "drive.dylib"))
+    script = open(proof / "transcript.txt", "w", buffering=1)
+
+    def note(text):
+        print(text)
+        print(text, file=script)
+
+    app = subprocess.Popen([PROGRAM], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=open(proof / "stderr.txt", "w"))
+    failed = []
+    left = b""
+
+    def answer(limit=20):
+        """Everything up to "done"."""
+        nonlocal left
+        end, out = time.time() + limit, []
+        while time.time() < end:
+            while b"\n" in left:
+                line, left = left.split(b"\n", 1)
+                if line == b"done":
+                    return out
+                out.append(line.decode(errors="replace"))
+            if select.select([app.stdout], [], [], 0.2)[0]:
+                got = os.read(app.stdout.fileno(), 65536)
+                if not got:
+                    return out + [f"FAILED the app ended ({app.wait()}), see stderr.txt"]
+                left += got
+        return out + ["FAILED no answer in time"]
+
+    def tell(line):
+        app.stdin.write(line.encode() + b"\n")
+        app.stdin.flush()
+        return answer()
+
+    def see(out):
+        for o in out:
+            note("  " + o)
+            if o.startswith("FAILED"):
+                failed.append(o)
+
+    try:
+        see(answer())
+        for line in sys.stdin.read().splitlines():
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            if app.poll() is not None:
+                break
+            note("> " + line)
+            verb, _, rest = line.partition(" ")
+            if verb == "wait":
+                time.sleep(float(rest))
+            elif verb == "shot":
+                see(tell(f"shot {proof / rest}.png"))
+            elif verb == "phone":
+                with open(files / "phone.txt", "a") as f:
+                    print(rest, file=f)
+            elif verb in ("expect", "refuse"):
+                # Looks again for up to five seconds, since most of what the app does takes a moment.
+                end = time.time() + 5
+                while True:
+                    text = "\n".join(tell("text") + tell("controls") + tell("rows"))
+                    good = (rest in text) == (verb == "expect")
+                    if good or time.time() > end:
+                        break
+                    time.sleep(0.2)
+                see([("ok " if good else "FAILED ") + line])
+            elif verb == "soloist":
+                # What the app has told the stand-in so far.
+                see(["  " + l for l in (files / "soloist.log").read_text().splitlines()])
+            elif verb == "file":
+                # "file queue.plist" shows a file the app keeps, and "file queue.plist index 1" wants that value in it.
+                parts = rest.split(" ", 2)
+                try:
+                    data = plistlib.loads((files / parts[0]).read_bytes())
+                except OSError:
+                    see([f"FAILED {line}: there is no such file"])
+                    continue
+                if len(parts) == 3:
+                    good = str(data.get(parts[1])) == parts[2]
+                    see([f"{'ok' if good else 'FAILED'} {line}: it has {data.get(parts[1])}"])
+                else:
+                    see(json.dumps(data, default=str, ensure_ascii=False, indent=1).splitlines()[:60])
+            elif verb in ("remember", "same", "differs"):
+                # The songs of the list on screen, in order. They stay with the home, so a later launch can compare.
+                now, kept_rows = [o.split(". ", 1)[1] for o in tell("rows 200") if o.startswith("  ")], home / (rest + ".rows.json")
+                if verb == "remember":
+                    kept_rows.write_text(json.dumps(now))
+                before = json.loads(kept_rows.read_text())
+                good = verb == "remember" or (now == before) == (verb == "same")
+                see([("ok " if good else "FAILED ") + line] + ["  " + x for x in now])
+            else:
+                see(tell(line))
+    finally:
+        if app.poll() is None:
+            try:
+                app.stdin.close()
+                app.wait(10)
+            except Exception:
+                app.kill()
+                app.wait()
+                failed.append("FAILED the app didn't quit by itself")
+        for pid, _ in ours():
+            os.kill(pid, 15)
+    if app.returncode:
+        failed.append(f"FAILED the app ended with {app.returncode}")
+    note(f"{'FAILED' if failed else 'PASSED'} {name}: proof in {proof}")
+    return 1 if failed else 0
+
+
+def clean():
+    for pid, command in ours():
+        os.kill(pid, 15)
+        print("stopped", pid)
+    for d in (APP, WORK / "homes", WORK / "songs", WORK / "drive.dylib", WORK / "stamp"):
+        shutil.rmtree(d) if d.is_dir() else d.unlink(missing_ok=True)
+    subprocess.run(["defaults", "delete", ID], capture_output=True)
+    real = Path.home() / "Library"
+    for left in (real / "Preferences" / (ID + ".plist"), real / "Caches" / ID, real / "HTTPStorages" / ID):
+        shutil.rmtree(left) if left.is_dir() else left.unlink(missing_ok=True)
+    print("clean; proof stays in", WORK / "evidence")
+
+
+def main(args):
+    if args[:1] == ["build"]:
+        build()
+    elif args[:1] == ["doctor"]:
+        return doctor()
+    elif args[:1] == ["clean"]:
+        clean()
+    elif args[:1] == ["drive"] and len(args) > 1:
+        kept = args[args.index("--home") + 1] if "--home" in args else None
+        return drive(args[1], "--soloist" in args, kept)
+    else:
+        print(__doc__)
+        return 2
+
+
+sys.exit(main(sys.argv[1:]))
