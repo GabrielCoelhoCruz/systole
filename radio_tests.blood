@@ -83,8 +83,12 @@ test "the song comes first, and each step waits for the one before" {
         soloist_says(me, there_are([7]))
         assert same(said_now(me), k(c"skip_next,"))
         soloist_says(me, plays_in(900, station_of(7)))
+        soloist_says(me, there_are([7]))
         assert my(me, c"radio").ok()
+        let _ = said_now(me)
         soloist_says(me, is_changed_to(7, c"Song 7"))
+        assert same(said_now(me), k(c"get_queue,"))
+        soloist_says(me, there_are([]))
         assert !my(me, c"radio").ok()
         assert my_n(me, c"follow") == 1
         soloist_says(me, plays_in(7, station_of(7)))
@@ -109,9 +113,14 @@ test "songs in the player's queue come right after the song, in their order" {
         assert given(me) == [7, 41, 42]
         let _ = said_now(me)
         soloist_says(me, there_are([41, 42, 7, 41, 42]))
-        for n in [41i64, 42, 7] {
-            assert same(said_now(me), k(c"skip_next,"))
-            soloist_says(me, is_changed_to(n, c"Any"))
+        let left: Vec<Vec<i64>> = [[42, 7, 41, 42], [7, 41, 42], [41, 42]]
+        for some in left {
+            assert has_text(said_now(me), c"skip_next,")
+            // Each skip is told twice, and that counts once.
+            soloist_says(me, plays_in(41, station_of(7)))
+            soloist_says(me, is_changed_to(41, c"Any"))
+            assert my(me, c"radio").ok() && !has_text(said_now(me), c"skip_next")
+            soloist_says(me, there_are(some))
         }
         assert !my(me, c"radio").ok()
     }
@@ -262,5 +271,93 @@ test "when the player stops, a radio on its way is over" {
         // The song that was asked for starts when the player is back.
         assert my(me, c"goOnAt").ok()
         assert my_n(me, c"volumeUntold") == 1
+    }
+}
+
+test "refused, the songs in the player's queue still follow the song" {
+    provide { Rt, KeysRt } {
+        let me = radio_app()
+        defer empty_player(me)
+        follow_spotify(me)
+        soloist_says(me, there_are([41, 42]))
+        start_radio(me, a_song(7))
+        soloist_says(me, json_of(c"type", k(c"error")))
+        assert count(my(me, c"queue")) == 3
+        assert same(at(item(my(me, c"queue"), 2), c"id"), song_uri(42))
+    }
+}
+
+test "a song can't be queued while a radio starts, and that is said" {
+    provide { Rt, KeysRt } {
+        for next in [true, false] {
+            let me = radio_app()
+            let _ = keep(me, c"status", m(new(c"NSTextField"), c"autorelease"))
+            start_radio(me, a_song(7))
+            if next { play_next(me, songs_of(1)) } else { queue_last(me, songs_of(1)) }
+            assert count(my(me, c"queue")) == 1
+            assert same(m(my(me, c"status"), c"stringValue"), k(c"A radio is starting. Try again in a moment."))
+            empty_player(me)
+        }
+    }
+}
+
+test "a report of ten songs that are all queued by hand says nothing about the rest" {
+    provide { Rt, KeysRt } {
+        let me = radio_app()
+        defer empty_player(me)
+        start_radio(me, a_song(7))
+        soloist_says(me, plays_in(900, station_of(7)))
+        let _ = said_now(me)
+        let ten = there_are(from_to(40, 50))
+        put(ten, c"upcoming", some_of(at(ten, c"upcoming"), 0, 10))
+        soloist_says(me, ten)
+        assert given(me).len() == 0
+        soloist_says(me, there_are(from_to(40, 51)))
+        // The song, and all eleven once more.
+        assert given(me).len() == 12
+    }
+}
+
+test "of two radios the last one plays, also when the first comes late" {
+    provide { Rt, KeysRt } {
+        let me = radio_app()
+        defer empty_player(me)
+        start_radio(me, a_song(7))
+        start_radio(me, a_song(8))
+        let _ = said_now(me)
+        soloist_says(me, plays_in(700, station_of(7)))
+        assert same(said_now(me), k(c""))
+        soloist_says(me, plays_in(8, station_of(8)))
+        soloist_says(me, there_are([]))
+        assert !my(me, c"radio").ok() && my_n(me, c"follow") == 1
+        let _ = said_now(me)
+        // Only now the first one: the second is asked for again.
+        soloist_says(me, plays_in(700, station_of(7)))
+        assert given(me) == [8]
+    }
+}
+
+test "a radio that comes late gives way to the mix that was picked since" {
+    provide { Rt, KeysRt } {
+        let me = radio_app()
+        defer empty_player(me)
+        start_radio(me, a_song(7))
+        play_whole(me, k(c"spotify:playlist:55"), false)
+        soloist_says(me, plays_in(60, k(c"spotify:playlist:55")))
+        let _ = said_now(me)
+        for _ in 0..2 { soloist_says(me, plays_in(700, station_of(7))) }
+        assert given(me) == [55]
+        assert !has_text(said(me), c"pause")
+    }
+}
+
+test "a card's own line works whatever plays" {
+    provide { Rt } {
+        let me = page_app()
+        let line = m(new(c"NSMenuItem"), c"autorelease")
+        let _ = mi(line, c"setTag:", 104)
+        assert !on_fits(me, Rt.sel(c"validateMenuItem:"), line)
+        let _ = keep(line, c"row", json_of(c"singer", k(c"abc")))
+        assert on_fits(me, Rt.sel(c"validateMenuItem:"), line)
     }
 }

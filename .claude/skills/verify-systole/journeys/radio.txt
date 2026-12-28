@@ -52,6 +52,26 @@ row Tune 2 > Start radio
 expect The radio starts after your queue
 press Queue
 expect 0. Tune 2
-expect 1. Tune 1
-expect 2 songs
+# The one from the player's queue came along when the radio was refused.
+expect 1. Phone Song 777
+expect 2. Tune 1
+expect 3 songs
 shot queued
+# Refused while the player has a song that somebody queued there: it still comes.
+wait 4
+phone follow 5
+expect Phone Song 1000
+phone queue-song
+expect Phone Song 777
+phone radio refused
+wait 1
+key ⌘K
+keys night drive
+key Return
+expect Tune 6
+row Tune 6 > Start radio
+expect Spotify didn't start this radio
+press Queue
+expect 0. Tune 6
+expect 1. Phone Song 777
+shot refused-queued

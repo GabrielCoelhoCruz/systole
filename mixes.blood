@@ -153,10 +153,4 @@ fn forget_mixes(me: Obj) needs { Rt } {
     for name in [c"mixAsks", c"noMixes", c"mixAsked"] { let _ = keep(me, name, nil()) }
     let all = copy_list(my(me, c"flying"))
     for i in 0..count(all) { if has_start(my(item(all, i), c"what"), c"mix ") { end_question(me, item(all, i)) } }
-    let again = my(me, c"again")
-    let i = count(again) - 1
-    while i >= 0 {
-        if has_start(at(item(again, i), c"what"), c"mix ") { let _ = mi(again, c"removeObjectAtIndex:", i) }
-        i -= 1
-    }
 }

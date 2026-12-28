@@ -357,6 +357,8 @@ fn soloist_says(me: Obj, json: Obj) needs { Rt } {
     }
     if text_of(at(at(json, c"context"), c"uri")) {
         let _ = keep(me, c"spContext", at(at(json, c"context"), c"uri"))
+        // Somebody picked another list on a phone.
+        if !same(my(me, c"spContext"), my(me, c"wholeAsked")) { let _ = keep(me, c"wholeAsked", nil()) }
         if same(at(json, c"status"), k(c"playing")) { let _ = keep(me, c"mixAsked", nil()) }
         mix_heard(me, at(json, c"context"))
         let _ = keep(me, c"spFrom", context_source(me, at(json, c"context")))

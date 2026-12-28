@@ -330,6 +330,7 @@ fn play_whole(me: Obj, uri: Obj, mixed: bool) needs { Rt } {
         return
     }
     follow_spotify(me)
+    let _ = keep(me, c"wholeAsked", uri)
     keep_n(me, c"spAsked", 0)
     keep_n(me, c"spNear", 0)
     keep_n(me, c"spQueued", 0)
@@ -634,6 +635,7 @@ pub fn on_fits(this: Obj, cmd: Sel, line: Obj) -> bool needs { Rt } {
     if tag == 101 { let _ = mi(line, c"setState:", if is_endless() { 1 } else { 0 }) }
     if tag == 120 { let _ = mi(line, c"setState:", if is_even() { 1 } else { 0 }) }
     if tag == 147 || tag == 148 { return undo_line(this, line) }
+    if my(line, c"row").ok() { return radio_of(my(line, c"row")).ok() }
     // A dialog in front waits for its answer first.
     if !my(line, c"table").ok() { return !is_dialog_open() && list_fits(this, tag) }
     let row = clicked(this, line)
@@ -689,7 +691,7 @@ fn not_added(me: Obj) needs { Rt } {
     say_briefly(me, k(c"Couldn't add to Spotify's queue. Try again in a moment."))
 }
 fn queue_last(me: Obj, songs: Obj) needs { Rt } {
-    if count(songs) == 0 { return }
+    if count(songs) == 0 || radio_starting(me) { return }
     if my_n(me, c"follow") == 1 {
         queue_there(me, songs)
         return

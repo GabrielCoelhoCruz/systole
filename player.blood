@@ -152,7 +152,8 @@ pub fn on_done(this: Obj, cmd: Sel, session: Obj, task: Obj, problem: Obj) needs
     let art = if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"art ")) { mi(what, c"substringFromIndex:", 4) } else { nil() }
     // Before anything else, as a cover that has to come later doesn't hold up the others.
     if art.ok() { end_turn(this, art) }
-    if asked_too_fast(this, task, what) { return }
+    // A mix waits for its name with a limit of its own.
+    if !has_start(what, c"mix ") && asked_too_fast(this, task, what) { return }
     if art.ok() {
         let image = m(mo(m(cls(c"NSImage"), c"alloc"), c"initWithData:", bytes), c"autorelease")
         if how_it_ended(code, image.ok()) == Ended.Answered { art_arrived(this, art, image) } else { art_failed(this, art) }
@@ -744,7 +745,7 @@ fn keep_favourites(me: Obj) needs { Rt } {
 }
 
 fn play_next(me: Obj, songs: Obj) needs { Rt } {
-    if count(songs) == 0 { return }
+    if count(songs) == 0 || radio_starting(me) { return }
     if my_n(me, c"follow") == 1 {
         queue_there(me, songs)
         return

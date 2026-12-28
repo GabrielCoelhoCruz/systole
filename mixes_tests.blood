@@ -81,7 +81,7 @@ test "without an answer the mix stays, and its name is asked for later, but not 
         for n in 1..10i64 {
             tick_mixes(me)
             assert times_asked(sent, c"mix ") == std.num.min(n, NAME_TRIES)
-            if n <= NAME_TRIES { net_says(me, last_asked(sent, c"mix "), if n % 2 == 0 { 504 } else { 0 }, c"upstream request timeout") }
+            if n <= NAME_TRIES { net_says(me, last_asked(sent, c"mix "), if n % 3 == 0 { 504 } else if n % 3 == 1 { 429 } else { 0 }, c"upstream request timeout") }
             tick_mixes(me)
             assert times_asked(sent, c"mix ") == std.num.min(n, NAME_TRIES)
             let _ = keep(mo(my(me, c"mixAsks"), c"objectForKey:", k(WEEKLY)), c"askAt", num(0))
