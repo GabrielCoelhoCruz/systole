@@ -45,3 +45,14 @@ shot none
 # Search is behind the page, so it closes it.
 menu Search
 refuse "Close the lyrics"
+# Find in this list and Back close the page first: what they change is under it.
+press On this Mac
+menu Lyrics
+expect "Close the lyrics"
+key ⌥⌘F
+refuse "Close the lyrics"
+key Escape
+menu Lyrics
+expect "Close the lyrics"
+key ⌥⌘←
+refuse "Close the lyrics"

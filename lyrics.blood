@@ -161,7 +161,7 @@ fn follow_words(me: Obj, moves: bool) needs { Rt } {
     let _ = mb(my(me, c"wordsSaid"), c"setHidden:", count(words) > 0)
     let _ = m(m(my(me, c"window"), c"contentView"), c"layoutSubtreeIfNeeded")
     let box = mo(page, c"valueForKey:", k(c"bounds"))
-    let fits = join(ns("${part(box, 2)} ${part(box, 3)} "), if over { k(c"over") } else { k(c"") })
+    let fits = join(ns("${part(box, 2)} ${part(box, 3)} ${my_n(me, c"textSize")} "), if over { k(c"over") } else { k(c"") })
     let lines = my(me, c"wordsLines")
     let fresh = words.raw != my(me, c"wordsShown").raw || !same(fits, my(me, c"wordsFit"))
     if fresh {
@@ -175,7 +175,9 @@ fn follow_words(me: Obj, moves: bool) needs { Rt } {
         let _ = m(old, c"release")
         for i in 0..count(words) {
             let text = at(item(words, i), c"text")
-            add(lines, words_row(me, if gi(text, c"length") == 0 { k(c"♪") } else { text }, i, points, wide - 20.0))
+            let row = words_row(me, if gi(text, c"length") == 0 { k(c"♪") } else { text }, i, points, wide - 20.0)
+            fit_new(me, row)
+            add(lines, row)
         }
         // Room for the first and the last line to come to the same place as the others.
         let _ = Rt.send_4f(lines, Rt.sel(c"setEdgeInsets:"), part(box, 3) * 0.38, 0.0, part(box, 3) * 0.55, 0.0)

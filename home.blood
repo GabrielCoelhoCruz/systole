@@ -629,6 +629,8 @@ fn open_row(me: Obj, row: Obj) needs { Rt } {
 fn can_go_back(me: Obj) -> bool needs { Rt } { my_n(me, c"section") == 4 || count(my(me, c"trail")) > 0 }
 fn go_back(me: Obj) needs { Rt } {
     if !can_go_back(me) { return }
+    // The page that changes is under the lyrics.
+    open_words(me, false)
     note_page(me, c"ahead")
     if my_n(me, c"section") == 4 {
         // A search covers a page, which is still there.
@@ -645,6 +647,7 @@ fn go_back(me: Obj) needs { Rt } {
 fn go_forward(me: Obj) needs { Rt } {
     let next = item(my(me, c"ahead"), count(my(me, c"ahead")) - 1)
     if !next.ok() { return }
+    open_words(me, false)
     // The search that lies ahead covers this page again, so the way back doesn't have it twice.
     if gi(at(next, c"section"), c"integerValue") != 4 { note_page(me, c"trail") }
     let _ = m(my(me, c"ahead"), c"removeLastObject")

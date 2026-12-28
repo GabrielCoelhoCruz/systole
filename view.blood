@@ -1129,6 +1129,8 @@ fn build_window(me: Obj) needs { Rt } {
     let all = genres()
     for i in 0..count(all) { add(genre, twin(me, c"chips", chip(me, item(all, i), 40 + i))) }
     light_chips(me, c"chips", c"genre")
+    // With larger text the last chips are cut off instead of widening the window.
+    let _ = Rt.send_pri(genre, Rt.sel(c"setClippingResistancePriority:forOrientation:"), 1.0, 0)
     let spans = keep(me, c"spans", stack(false, 8.0))
     pad(spans, 0.0, 8.0)
     let lengths = [c"Last 4 weeks", c"Last 6 months", c"Last year"]

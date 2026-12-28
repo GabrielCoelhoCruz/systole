@@ -188,6 +188,8 @@ fn list_act(me: Obj, tag: i64) needs { Rt } {
     if tag == 165 && can_sort(me) {
         open_window(me)
         open_stage(me, false)
+        // The field is under the lyrics too.
+        open_words(me, false)
         let _ = mo(my(me, c"filter"), c"selectText:", nil())
     }
     if tag == 167 { go_forward(me) }
