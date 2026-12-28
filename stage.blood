@@ -53,12 +53,12 @@ fn main_colours(pixels: Vec<u8>) -> Vec<f32> {
         }
         if best == 24 { break }
         taken.push(best)
-        // As bright as it can be with the same hue, and never pale: it lights a dark picture.
+        // As bright as it can be, and more vivid than the mix of many shades is: it lights a dark picture.
         let r = sums[best * 3]
         let g = sums[best * 3 + 1]
         let b = sums[best * 3 + 2]
         let top = std.num.max(r, std.num.max(g, b))
-        for x in [r, g, b] { out.push(std.num.max(x / top, 0.05) * 0.95) }
+        for x in [r, g, b] { out.push(std.num.max((x / top) * (x / top), 0.05) * 0.95) }
     }
     // A cover without colour gets the app's own red. One with a single colour gets two shades of it.
     if out.is_empty() { for x in [0.95f32, 0.20, 0.28] { out.push(x) } }
