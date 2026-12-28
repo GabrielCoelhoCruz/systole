@@ -1133,6 +1133,7 @@ fn build_window(me: Obj) needs { Rt } {
     track_width(find, middle, 24.0)
     track_width(songs, middle, 24.0)
 
+    build_wash(me, middle)
     let root = stack(false, 0.0)
     let _ = mi(root, c"setAlignment:", 3)
     let right = now_panel(me)

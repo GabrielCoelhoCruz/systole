@@ -103,6 +103,34 @@ fn tint_stage(me: Obj, dt: f32) -> Vec<f32> needs { Rt } {
     kept.slice(9, 18)
 }
 
+/// The top of every page takes a little of the cover's colour, and fades into the dark below.
+fn build_wash(me: Obj, middle: Obj) needs { Rt } {
+    let v = m(new(c"NSView"), c"autorelease")
+    let shade = keep(me, c"wash", m(cls(c"CAGradientLayer"), c"layer"))
+    for pair in [(c"setStartPoint:", 1.0f64), (c"setEndPoint:", 0.0)] { let _ = Rt.send_ff(shade, Rt.sel(pair.0), 0.5, pair.1) }
+    let _ = mo(v, c"setLayer:", shade)
+    let _ = mb(v, c"setWantsLayer:", true)
+    let _ = Rt.send_oio(middle, Rt.sel(c"addSubview:positioned:relativeTo:"), v, -1, nil())
+    let _ = mb(v, c"setTranslatesAutoresizingMaskIntoConstraints:", false)
+    for edge in [c"topAnchor", c"leadingAnchor", c"trailingAnchor"] { let _ = mb(mo(m(v, edge), c"constraintEqualToAnchor:", m(middle, edge)), c"setActive:", true) }
+    size(v, c"heightAnchor", 380.0)
+}
+fn show_wash(me: Obj) needs { Rt } {
+    let address = at(current(me), c"art")
+    let wanted = if text_of(address) { address } else { k(c"") }
+    if same(wanted, my(me, c"washArt")) { return }
+    let image = if text_of(address) { mo(my(me, c"covers"), c"objectForKey:", address) } else { nil() }
+    // The cover isn't there yet: the last song's colour stays until it is.
+    if text_of(address) && gi(address, c"length") > 0 && !image.ok() { return }
+    let _ = keep(me, c"washArt", wanted)
+    let two = list()
+    let ink = cover_colours(image)
+    // Without a cover the page is as dark as ever.
+    let strong: f64 = if image.ok() { 0.15 } else { 0.0 }
+    for a in [strong, 0.0] { let _ = mo(two, c"addObject:", m(Rt.send_4f(cls(c"NSColor"), Rt.sel(c"colorWithSRGBRed:green:blue:alpha:"), ink[0].to_f64(), ink[1].to_f64(), ink[2].to_f64(), a), c"CGColor")) }
+    let _ = mo(my(me, c"wash"), c"setColors:", two)
+}
+
 // ---- Drawing.
 
 /// The graphics chip, its queue and the program that draws. False when this Mac can't.
@@ -197,8 +225,10 @@ pub fn on_draw(this: Obj, cmd: Sel, view: Obj) needs { Rt } {
 @c_fn("systole_still")
 pub fn on_still(this: Obj, cmd: Sel, view: Obj) needs { Rt } { if is_a(view, c"NSString") { hang_still(this) } }
 
-/// One picture of the look, drawn into an image: `cacheDisplayInRect:` can't see what the graphics chip put on screen.
-fn still(me: Obj, w: i64, h: i64) -> Obj needs { Rt } {
+/// One picture drawn into an image from these numbers: `cacheDisplayInRect:` can't see what the graphics chip put on screen.
+fn still(me: Obj, told: Vec<f32>) -> Obj needs { Rt } {
+    let w = told[0].to_f64().to_i64()
+    let h = told[1].to_f64().to_i64()
     let kind = Rt.send_uuub(cls(c"MTLTextureDescriptor"), Rt.sel(c"texture2DDescriptorWithPixelFormat:width:height:mipmapped:"), 80, w.to_u64(), h.to_u64(), false)
     // Drawn on and read back.
     let _ = mi(kind, c"setUsage:", 5)
@@ -208,8 +238,6 @@ fn still(me: Obj, w: i64, h: i64) -> Obj needs { Rt } {
     let to = mi(m(pass, c"colorAttachments"), c"objectAtIndexedSubscript:", 0)
     let _ = mo(to, c"setTexture:", page)
     let _ = mi(to, c"setStoreAction:", 1)
-    let told = next_numbers(me, w.to_f64(), h.to_f64())
-    told[11] = 1.0
     let orders = m(my(me, c"stageLine"), c"commandBuffer")
     draw_look(me, orders, pass, told)
     let _ = m(orders, c"commit")
@@ -230,7 +258,10 @@ fn hang_still(me: Obj) needs { Rt } {
     let view = my(me, c"stageView")
     let _ = m(m(my(me, c"window"), c"contentView"), c"layoutSubtreeIfNeeded")
     let box = mo(my(me, c"stage"), c"valueForKey:", k(c"bounds"))
-    let image = still(me, std.num.max(part(box, 2).to_i64(), 1) * 2, std.num.max(part(box, 3).to_i64(), 1) * 2)
+    let told = next_numbers(me, std.num.max(part(box, 2).floor(), 1.0) * 2.0, std.num.max(part(box, 3).floor(), 1.0) * 2.0)
+    // Red and blue lie the other way round in an image.
+    told[11] = 1.0
+    let image = still(me, told)
     let sheet = my(me, c"stageStill")
     let _ = mo(m(sheet, c"layer"), c"setContents:", image)
     let _ = mb(sheet, c"setHidden:", false)
@@ -372,6 +403,7 @@ fn rest_controls(me: Obj) needs { Rt } {
 
 /// Twice a second: draws only while somebody can see it, and says so when macOS keeps the sound from us.
 fn tick_stage(me: Obj) needs { Rt } {
+    show_wash(me)
     let on = my_n(me, c"stageOn") == 1
     // The second bit of its state says that some of the window is in sight.
     let seen = gi(my(me, c"window"), c"occlusionState") & 2 != 0

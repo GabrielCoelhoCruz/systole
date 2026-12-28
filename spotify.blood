@@ -1371,7 +1371,7 @@ fn forget_rail(me: Obj) needs { Rt } {
 fn show_link(me: Obj) needs { Rt } {
     let running = my(me, c"soloist").ok()
     let paired = running && my_n(me, c"linked") == 1
-    let words = if paired && my(me, c"refresh").ok() { k(c"Spotify ready") } else if running && !paired { k(c"Pair with Spotify…") } else { k(c"Connect Spotify…") }
+    let words = if is_demo() || paired && my(me, c"refresh").ok() { k(c"Spotify ready") } else if running && !paired { k(c"Pair with Spotify…") } else { k(c"Connect Spotify…") }
     let _ = mo(my(me, c"link"), c"setTitle:", join(k(c"  "), words))
 }
 
