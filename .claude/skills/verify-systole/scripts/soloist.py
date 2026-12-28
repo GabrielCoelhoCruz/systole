@@ -5,6 +5,7 @@ and plays nothing, unless asked for `sound`. Systole starts it like the real one
   queue       the player tells its next ten songs, as it does by itself
   near        the song that plays has 3 seconds left
   finish      it ends, and the next one starts
+  pair        somebody picks Systole as the device, after a setup with a new key
   relink      it ends, and the next one starts as another release with the same name
   sound       with --tones: a program of its own plays the tones, so quietly that it can hardly be heard
   hush        that stops
@@ -15,6 +16,14 @@ data = sys.argv[sys.argv.index("--data-dir") + 1]
 home = os.path.dirname(data)
 log = open(home + "/soloist.log", "a", buffering=1)
 os.makedirs(data, exist_ok=True)
+unpaired = home + "/unpaired"
+if sys.argv[1] == "setup-api-key":
+    # The key comes on stdin. A new one has to be paired.
+    good = sys.stdin.readline().startswith("spak_")
+    print("setup-api-key", "good" if good else "bad", file=log)
+    if good:
+        open(unpaired, "w").close()
+    sys.exit(0 if good else 1)
 sounding = []
 
 
@@ -67,6 +76,12 @@ class Line:
         with self.lock:
             self.conn.sendall(b"\x81" + head + body)
 
+    def sign_in(self):
+        there = not os.path.exists(unpaired)
+        self.send(dict(type="auth_state", logged_in=there, is_active=there, device_name="Systole"))
+        if there:
+            self.state()
+
     def state(self):
         idle = now["status"] == "idle"
         self.send(dict(type="playback_state", status=now["status"], item=dict(uri="", decorations={}) if idle else entity(now["uri"]), position=position(), is_active=True, options=dict(shuffle=False, repeat="off")))
@@ -92,8 +107,7 @@ class Line:
         yes = base64.b64encode(hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()).decode()
         self.conn.sendall(f"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {yes}\r\n\r\n".encode())
         lines.append(self)
-        self.send(dict(type="auth_state", logged_in=True, is_active=True, device_name="Systole"))
-        self.state()
+        self.sign_in()
         read = self.conn.makefile("rb")
         while True:
             head = read.read(2)
@@ -151,6 +165,9 @@ def phone():
                 queued.clear()
                 ahead[:] = [song(1001 + i) for i in range(int(n))]
                 line.start(song(1000))
+            elif word == "pair":
+                os.remove(unpaired)
+                line.sign_in()
             elif word == "queue":
                 line.queue(10)
             elif word == "near":

@@ -802,6 +802,7 @@ pub fn on_tick(this: Obj, cmd: Sel, timer: Obj) needs { Rt } {
     tick_more(this)
     tick_lists(this)
     tick_undo(this)
+    tick_setup(this)
     tick_likes(this)
     tick_missed(this)
     tick_sleep(this)

@@ -111,15 +111,20 @@ Expect rough edges, and please open an issue when you find one.
 
 ## Connect Spotify
 
-Choose **Connect Spotify…** at the bottom of the sidebar. You do this once:
+Choose **Connect Spotify…** at the bottom of the sidebar. A card leads through four steps and opens the page that each one needs. You do this once:
 
-1. Create a [Soloist key](https://developer.spotify.com/dashboard/soloist). Systole then downloads
-   Soloist from Spotify and checks Spotify's signature.
-2. Create an [app](https://developer.spotify.com/dashboard/create) with Web API ticked and the
-   redirect URI `http://127.0.0.1:8989/login`, and copy its Client ID.
-3. In the Spotify app on the same network, play a song and pick **Systole** as the device.
+1. **A key.** Create a [Soloist key](https://developer.spotify.com/dashboard/soloist) and copy it. Systole takes it from the clipboard when you
+   come back, downloads Soloist from Spotify and checks Spotify's signature.
+2. **An app of your own.** On [Spotify's page](https://developer.spotify.com/dashboard/create) tick Web API and paste the redirect URI
+   `http://127.0.0.1:8989/login`, which is on your clipboard by then. Create the app and copy its Client ID, which Systole takes too.
+3. **The sign-in**, in your browser.
+4. **Pick Systole.** In the Spotify app on the same network, play a song and pick **Systole** as the device.
 
-The button says **Spotify ready** once both the player and the sign-in work. You can still click it to change either.
+You can stop at any step. The card goes on there the next time, and shows what is done and what is left. The button in the sidebar says
+**Spotify ready** once both the player and the sign-in work. Click it, and then a step, to do that step again.
+
+Systole looks at the clipboard only while the card is open and in front, and only at what you copied after it opened a page. It takes nothing but a
+key or a Client ID. macOS may ask you whether it may paste. You can also paste both yourself.
 
 Soloist keeps the key in `~/Library/Application Support/Systole/soloist-data`. The sign-in is in the
 keychain. The Client ID isn't a secret.
@@ -167,7 +172,7 @@ catalogue and playback, `net.blood` asks again when a server goes silent, `stuck
 keeps the lists you opened in memory and checks them when you open them again, `home.blood`
 has Home and the album and artist pages, `extras.blood` the listening memory, lyrics and sleep timer, `library.blood`
 everything that changes your Spotify library, `edit.blood` picking songs and editing a playlist, `undo.blood` taking such changes back, `keys.blood` the table of all commands and
-their keys, `command.blood` the command menu, `sound.blood` this Mac's
+their keys, `command.blood` the command menu, `setup.blood` the steps to connect Spotify, `sound.blood` this Mac's
 outputs and loudness, `ear.blood` what the music does, `shape.blood` the equalizer, `stage.blood` and `looks.blood` the visualizer, `lyrics.blood` the lyrics page, `view.blood` the window and the popover, and `queue.blood`
 the queue rules, which `blood test` checks.
 

@@ -144,7 +144,7 @@ pub fn on_press(block: Obj, event: Obj) -> Obj needs { Rt } {
         return nil()
     }
     // A slider that has the focus moves with the arrows.
-    if m(event, c"window").raw != my(me, c"window").raw || has_text(word, c"⌘") || arrow && is_a(first, c"NSSlider") { return event }
+    if m(event, c"window").raw != my(me, c"window").raw || has_text(word, c"⌘") || is_setup_open(me) || arrow && is_a(first, c"NSSlider") { return event }
     if words_key(me, word) || stage_key(me, word) { return nil() }
     let tag = tag_for(word)
     if tag == 0 { return event }

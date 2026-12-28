@@ -1,0 +1,284 @@
+/// Connecting Spotify, one step at a time, on a card over the window: the player's key, an app of your own, the sign-in, and picking
+/// Systole once. A step is done when its result is there, so a setup that was left half finished goes on where it stopped.
+///
+/// The clipboard is looked at only while the card is open, only after a page was opened from it, and only when something was copied
+/// since. What isn't a key or a Client ID is left alone, and nothing of it is shown or written down.
+namespace systole
+
+const CALLBACK: std.ffi.CStr = c"http://127.0.0.1:8989/login"
+
+fn fits_rule(text: Obj, rule: std.ffi.CStr) -> bool needs { Rt } {
+    let whole = moo(cls(c"NSPredicate"), c"predicateWithFormat:argumentArray:", k(c"SELF MATCHES %@"), mo(cls(c"NSArray"), c"arrayWithObject:", k(rule)))
+    text_of(text) && Rt.get_bo(whole, Rt.sel(c"evaluateWithObject:"), text)
+}
+fn is_client_id(text: Obj) -> bool needs { Rt } { fits_rule(text, c"[0-9a-fA-F]{32}") }
+/// Spotify doesn't say what a key looks like, so one that begins otherwise isn't taken by itself. It can still be pasted.
+fn is_player_key(text: Obj) -> bool needs { Rt } { fits_rule(text, c"spak_[A-Za-z0-9_.~+/=-]{12,400}") }
+fn trimmed(text: Obj) -> Obj needs { Rt } { mo(text, c"stringByTrimmingCharactersInSet:", m(cls(c"NSCharacterSet"), c"whitespaceAndNewlineCharacterSet")) }
+
+// ---- The steps.
+
+fn is_step_done(me: Obj, n: i64) -> bool needs { Rt } {
+    if n == 1 { saved(c"soloistKey").ok() && exists(soloist()) } else if n == 2 { text_of(saved(c"spotifyClient")) && gi(saved(c"spotifyClient"), c"length") > 0 } else if n == 3 { my(me, c"refresh").ok() } else { my_n(me, c"linked") == 1 || saved(c"soloistPaired").ok() }
+}
+/// The step on the card: the one somebody chose, or the first that isn't done. 5 when all are.
+fn setup_step(me: Obj) -> i64 needs { Rt } {
+    if my_n(me, c"setupChose") > 0 { return my_n(me, c"setupChose") }
+    for n in 1..5i64 { if !is_step_done(me, n) { return n } }
+    5
+}
+fn step_title(n: i64) -> std.ffi.CStr { if n == 1 { c"Get a key for Spotify's player" } else if n == 2 { c"Make your own Spotify app" } else if n == 3 { c"Sign in" } else { c"Pick Systole once in Spotify" } }
+fn step_words(me: Obj, n: i64) -> Obj needs { Rt } {
+    if n == 1 {
+        if my(me, c"key").ok() { return k(c"Your key is here. Systole now gets Spotify's player from Spotify and checks its signature.") }
+        return k(c"Spotify's own player, Soloist, makes the sound. Create a key on Spotify's page, copy it and come back: Systole takes it from the clipboard.")
+    }
+    if n == 2 { return k(c"It gives Systole your likes, playlists and search. Tick Web API, paste the redirect URI, which is copied for you as the page opens, and create the app. Then copy its Client ID and come back.\n\nRedirect URI: http://127.0.0.1:8989/login") }
+    if n == 3 { return k(c"Spotify asks in your browser whether Systole may use your account. Choose Agree there, and come back.") }
+    if n == 4 { return k(c"Open Spotify on this Mac or on a phone in the same network, play a song and pick Systole as the device. This card sees when it worked.") }
+    k(c"All four steps are done. Click one to do it again, for another key or another account.")
+}
+fn step_button(me: Obj, n: i64) -> std.ffi.CStr needs { Rt } {
+    if n == 1 { if my(me, c"key").ok() || saved(c"soloistKey").ok() && !exists(soloist()) { c"Get the player" } else { c"Open the key page" } } else if n == 2 { c"Copy URI and open the page" } else if n == 3 { c"Open the sign-in" } else { c"" }
+}
+
+// ---- The clipboard.
+
+/// A test has a board of its own.
+fn board(me: Obj) -> Obj needs { Rt } { if my(me, c"board").ok() { my(me, c"board") } else { m(cls(c"NSPasteboard"), c"generalPasteboard") } }
+/// From here on something that is copied can be for this step.
+fn watch_board(me: Obj, step: i64) needs { Rt } {
+    keep_n(me, c"boardFor", step)
+    keep_n(me, c"boardAt", gi(board(me), c"changeCount"))
+}
+fn look_at_board(me: Obj) needs { Rt } {
+    let step = my_n(me, c"boardFor")
+    if step == 0 || step != setup_step(me) { return }
+    let from = board(me)
+    let now = gi(from, c"changeCount")
+    if now == my_n(me, c"boardAt") { return }
+    // Each copy is looked at once.
+    keep_n(me, c"boardAt", now)
+    // 3 is "never let this app read it", for macOS 15.4 and later.
+    if Rt.get_bs(from, Rt.sel(c"respondsToSelector:"), Rt.sel(c"accessBehavior")) && gi(from, c"accessBehavior") == 3 { return }
+    let text = trimmed(mo(from, c"stringForType:", k(c"public.utf8-plain-text")))
+    if step == 1 && is_player_key(text) {
+        take_key(me, text)
+        setup_says(me, k(c"Key taken from the clipboard."))
+    }
+    if step == 2 && is_client_id(text) {
+        take_client(me, text)
+        setup_says(me, k(c"Client ID taken from the clipboard."))
+    }
+}
+
+// ---- What each step does.
+
+fn take_key(me: Obj, text: Obj) needs { Rt } {
+    let _ = keep(me, c"key", text)
+    keep_n(me, c"boardFor", 0)
+    keep_n(me, c"setupChose", 0)
+    start_player(me)
+}
+/// Starts Spotify's player, with the new key if there is one, and gets it first if it isn't here or not whole.
+fn start_player(me: Obj) needs { Rt } {
+    if !my(me, c"key").ok() && !saved(c"soloistKey").ok() { return }
+    keep_n(me, c"spTries", 0)
+    let start = my(me, c"key").ok() || !my(me, c"soloist").ok()
+    if !exists(soloist()) || (start && !is_whole(soloist())) { get_soloist(me) } else if start { use_key(me) }
+}
+fn take_client(me: Obj, text: Obj) needs { Rt } {
+    keep_n(me, c"boardFor", 0)
+    keep_n(me, c"setupChose", 0)
+    // The same one again leaves the sign-in alone.
+    if same(text, saved(c"spotifyClient")) { return }
+    save(c"spotifyClient", text)
+    drop_token(me)
+}
+fn open_address(address: Obj) needs { Rt } { let _ = mo(m(cls(c"NSWorkspace"), c"sharedWorkspace"), c"openURL:", mo(cls(c"NSURL"), c"URLWithString:", address)) }
+/// The button of the step.
+fn go_step(me: Obj) needs { Rt } {
+    let step = setup_step(me)
+    setup_says(me, k(c""))
+    if step == 1 {
+        if my(me, c"key").ok() || saved(c"soloistKey").ok() && !exists(soloist()) {
+            start_player(me)
+            return
+        }
+        watch_board(me, 1)
+        open_address(k(c"https://developer.spotify.com/dashboard/soloist"))
+    }
+    if step == 2 {
+        let _ = m(board(me), c"clearContents")
+        let _ = moo(board(me), c"setString:forType:", k(CALLBACK), k(c"public.utf8-plain-text"))
+        // After that, or the URI itself would count as something new.
+        watch_board(me, 2)
+        open_address(k(c"https://developer.spotify.com/dashboard/create"))
+        setup_says(me, k(c"The redirect URI is on the clipboard."))
+    }
+    if step == 3 {
+        keep_n(me, c"setupChose", 0)
+        sign_in(me)
+    }
+}
+/// What was typed or pasted.
+fn use_typed(me: Obj) needs { Rt } {
+    let text = trimmed(m(my(me, c"setupField"), c"stringValue"))
+    if gi(text, c"length") == 0 { return }
+    if setup_step(me) == 1 {
+        if fits_rule(text, c"\\S+") { take_key(me, text) } else { setup_says(me, k(c"A key is one word, without spaces."), true) }
+    } else if is_client_id(text) { take_client(me, text) } else { setup_says(me, k(c"A Client ID has 32 characters: digits, and letters from a to f."), true) }
+    draw_setup(me)
+}
+
+// ---- The card.
+
+fn is_setup_open(me: Obj) -> bool needs { Rt } { m(my(me, c"setupShade"), c"superview").ok() }
+fn open_setup(me: Obj) needs { Rt } {
+    if is_demo() {
+        status(me, k(c"This is the demo. Open Systole without it to connect Spotify."))
+        return
+    }
+    open_window(me)
+    if is_setup_open(me) { return }
+    for name in [c"setupChose", c"boardFor"] { keep_n(me, name, 0) }
+    let _ = keep(me, c"setupLooks", nil())
+    let _ = keep(me, c"setupWords", nil())
+    let _ = keep(me, c"setupShade", spacer())
+    fill(my(me, c"setupShade"), m(my(me, c"window"), c"contentView"))
+    // One that stopped too often is tried again.
+    if is_step_done(me, 1) { start_player(me) }
+    draw_setup(me)
+}
+fn close_setup(me: Obj) needs { Rt } {
+    let _ = m(my(me, c"setupShade"), c"removeFromSuperview")
+    for name in [c"setupShade", c"setupField", c"setupNote", c"setupLooks"] { let _ = keep(me, name, nil()) }
+    keep_n(me, c"boardFor", 0)
+    let _ = mo(my(me, c"window"), c"makeFirstResponder:", nil())
+}
+/// Says something on the card.
+fn setup_says(me: Obj, text: Obj, wrong: bool = false) needs { Rt } {
+    keep_n(me, c"setupWrong", if wrong { 1 } else { 0 })
+    keep_n(me, c"setupHeard", 0)
+    let _ = keep(me, c"setupWords", text)
+    write_note(me)
+}
+fn write_note(me: Obj) needs { Rt } {
+    let _ = mo(my(me, c"setupNote"), c"setTextColor:", if my_n(me, c"setupWrong") == 1 { flush() } else { foam() })
+    write(my(me, c"setupNote"), my(me, c"setupWords"))
+}
+/// What the app says about the player or the sign-in comes here too, as the card covers its usual place. `status` said this, or that there is nothing to say any more. That ends only its own words.
+fn setup_hears(me: Obj, text: Obj) needs { Rt } {
+    if !is_setup_open(me) || gi(text, c"length") == 0 && my_n(me, c"setupHeard") == 0 { return }
+    setup_says(me, text)
+    keep_n(me, c"setupHeard", 1)
+}
+/// Twice a second.
+fn tick_setup(me: Obj) needs { Rt } {
+    if !is_setup_open(me) { return }
+    // While somebody is still at Spotify's page, what they copy there isn't read yet.
+    if gb(m(cls(c"NSApplication"), c"sharedApplication"), c"isActive") { look_at_board(me) }
+    draw_setup(me)
+}
+
+/// Draws the card again when a step was done or another one was chosen. Otherwise it stays, with the words typed in it.
+fn draw_setup(me: Obj) needs { Rt } {
+    if !is_setup_open(me) { return }
+    // A step that was opened again and is on its way ends like any other.
+    let step = setup_step(me)
+    let looks = join(number_word(step), if my(me, c"key").ok() { k(c" key") } else { k(c"") })
+    for n in 1..5i64 { looks = join(looks, if is_step_done(me, n) { k(c" 1") } else { k(c" 0") }) }
+    if same(looks, my(me, c"setupLooks")) { return }
+    let _ = keep(me, c"setupLooks", looks)
+    let shade = my(me, c"setupShade")
+    let old = m(m(shade, c"subviews"), c"copy")
+    for i in 0..count(old) { let _ = m(item(old, i), c"removeFromSuperview") }
+    let _ = m(old, c"release")
+    // It takes the clicks beside the card, and does nothing with them: one of them is often the click that comes back from the browser.
+    let cover_all = words(me, c"", 0)
+    paint(cover_all, mf(ink(), c"colorWithAlphaComponent:", 0.75), 0.0)
+    let _ = mb(cover_all, c"setAccessibilityElement:", false)
+    fill(cover_all, shade)
+    let card = card_in(me, shade, 520.0, 88.0)
+    let _ = mo(card, c"setAccessibilityLabel:", k(c"Connect Spotify"))
+    pad(card, 24.0, 28.0)
+    let title = label(20.0, 0.4, foam())
+    write(title, if step == 5 { k(c"Spotify is connected") } else { k(c"Connect Spotify") })
+    add(card, title)
+    let sub = label(12.0, 0.0, mist())
+    write(sub, k(c"You need Spotify Premium. You do this once."))
+    add(card, sub)
+    let _ = Rt.send_of(card, Rt.sel(c"setCustomSpacing:afterView:"), sub, 16.0)
+    for n in 1..5i64 { add(card, step_line(me, n, step)) }
+    let _ = Rt.send_of(card, Rt.sel(c"setCustomSpacing:afterView:"), m(m(card, c"arrangedSubviews"), c"lastObject"), 16.0)
+    let about = mo(cls(c"NSTextField"), c"wrappingLabelWithString:", step_words(me, step))
+    let _ = mo(about, c"setTextColor:", foam())
+    let _ = mf(about, c"setPreferredMaxLayoutWidth:", 464.0)
+    add(card, about)
+    let _ = keep(me, c"setupField", nil())
+    if step == 1 && !my(me, c"key").ok() || step == 2 { add(card, setup_field(me, step)) }
+    let note = keep(me, c"setupNote", mo(cls(c"NSTextField"), c"wrappingLabelWithString:", k(c"")))
+    let _ = mf(note, c"setPreferredMaxLayoutWidth:", 464.0)
+    write_note(me)
+    add(card, note)
+    add(card, setup_buttons(me, step))
+    fit_new(me, card)
+    let _ = mo(my(me, c"window"), c"makeFirstResponder:", my(me, c"setupField"))
+}
+/// A step's line: what it is and whether it is done. A click opens it, also to do it again.
+fn step_line(me: Obj, n: i64, now: i64) -> Obj needs { Rt } {
+    let done = is_step_done(me, n)
+    let b = words(me, c"", 182 + n)
+    let state = if done { c"Done" } else if n == now { c"Now" } else { c"Still to do" }
+    let _ = mo(b, c"setImage:", even_symbol(if done { c"checkmark.circle.fill" } else if n == now { c"circle.inset.filled" } else { c"circle" }, state))
+    let _ = mi(b, c"setImagePosition:", 7)
+    let _ = mb(b, c"setImageHugsTitle:", true)
+    let _ = mi(b, c"setAlignment:", 0)
+    let _ = mo(b, c"setTitle:", join(k(c"  "), k(step_title(n))))
+    let _ = mo(b, c"setContentTintColor:", if n == now { red() } else if done { foam() } else { mist() })
+    let _ = mo(b, c"setAccessibilityLabel:", join(join(k(step_title(n)), k(c": ")), k(state)))
+    size(b, c"heightAnchor", 24.0)
+    b
+}
+fn setup_field(me: Obj, step: i64) -> Obj needs { Rt } {
+    let f = keep(me, c"setupField", m(new(if step == 1 { c"NSSecureTextField" } else { c"NSTextField" }), c"autorelease"))
+    let name = if step == 1 { k(c"Or paste the key here") } else { k(c"Or paste the Client ID here") }
+    let _ = mo(f, c"setPlaceholderString:", name)
+    let _ = mo(f, c"setAccessibilityLabel:", name)
+    // The Client ID is no secret. A saved key is never shown.
+    if step == 2 { write(f, saved(c"spotifyClient")) }
+    size(f, c"widthAnchor", 464.0)
+    // Only Return counts, not leaving the field halfway.
+    let _ = mb(m(f, c"cell"), c"setSendsActionOnEndEditing:", false)
+    wire(me, f, 181)
+    f
+}
+fn setup_buttons(me: Obj, step: i64) -> Obj needs { Rt } {
+    let row = stack(false, 10.0)
+    let name = step_button(me, step)
+    if gi(k(name), c"length") > 0 {
+        let go = chip(me, k(name), 180)
+        paint(go, red(), 15.0)
+        let _ = mo(go, c"setContentTintColor:", ink())
+        add(row, go)
+    }
+    if my(me, c"setupField").ok() { add(row, chip(me, k(c"Use it"), 181)) }
+    let later = chip(me, if step == 5 { k(c"Close") } else { k(c"Later") }, 182)
+    let _ = mo(later, c"setKeyEquivalent:", k(c"\u{1b}"))
+    add(row, later)
+    row
+}
+fn setup_act(me: Obj, tag: i64) needs { Rt } {
+    if tag == 180 { go_step(me) }
+    if tag == 181 { use_typed(me) }
+    if tag == 182 {
+        close_setup(me)
+        return
+    }
+    if tag > 182 {
+        keep_n(me, c"setupChose", tag - 182)
+        keep_n(me, c"boardFor", 0)
+        setup_says(me, k(c""))
+    }
+    draw_setup(me)
+}

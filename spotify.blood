@@ -852,6 +852,12 @@ fn open_door(me: Obj) -> bool needs { Rt } {
     for pair in [(0u64, 16u8), (1u64, 2u8), (2u64, 35u8), (3u64, 29u8), (4u64, 127u8), (7u64, 1u8)] {
         poke(spot + pair.0, (pair.1).to_u64(), 1)
     }
+    // After an answer macOS keeps the port for half a minute, and a sign-in that was cancelled is often tried again before that.
+    // 65535 is the socket itself, 4 is "use it again". Another app that listens there still keeps it.
+    let yes = Rt.calloc(1, 4)
+    defer Rt.free(yes)
+    poke(yes, 1, 4)
+    let _ = Rt.socket_option(fd, 65535, 4, yes, 4)
     if Rt.bind(fd, spot, 16) != 0 || Rt.listen(fd, 4) != 0 {
         let _ = Rt.close(fd)
         return false
@@ -1374,54 +1380,6 @@ fn show_link(me: Obj) needs { Rt } {
     let paired = running && my_n(me, c"linked") == 1
     let words = if is_demo() || paired && my(me, c"refresh").ok() { k(c"Spotify ready") } else if running && !paired { k(c"Pair with Spotify…") } else { k(c"Connect Spotify…") }
     let _ = mo(my(me, c"link"), c"setTitle:", join(k(c"  "), words))
-}
-
-fn connect_dialog(me: Obj) needs { Rt } {
-    if is_demo() {
-        status(me, k(c"This is the demo. Open Systole without it to connect Spotify."))
-        return
-    }
-    let form = stack(true, 6.0)
-    let first = label(12.0, 0.23, m(cls(c"NSColor"), c"labelColor"))
-    write(first, if saved(c"soloistKey").ok() { k(c"Soloist key (saved, leave empty to keep it)") } else { k(c"Soloist key: plays Spotify on this Mac") })
-    let key = m(new(c"NSSecureTextField"), c"autorelease")
-    let second = label(12.0, 0.23, m(cls(c"NSColor"), c"labelColor"))
-    write(second, k(c"Client ID: search, likes and playlists"))
-    let client = m(new(c"NSTextField"), c"autorelease")
-    write(client, saved(c"spotifyClient"))
-    for v in [first, key, second, client] { add(form, v) }
-    size(key, c"widthAnchor", 330.0)
-    size(client, c"widthAnchor", 330.0)
-    let _ = Rt.send_ff(form, Rt.sel(c"setFrameSize:"), 330.0, 104.0)
-    let alert = m(new(c"NSAlert"), c"autorelease")
-    let _ = mo(alert, c"setMessageText:", k(c"Connect Spotify"))
-    let _ = mo(alert, c"setInformativeText:", k(c"You need Spotify Premium.\n\n1. Open Spotify's pages and sign in.\n2. Create a Soloist key.\n3. Create an app with Web API ticked and this redirect URI: http://127.0.0.1:8989/login. Copy its Client ID.\n\nThen, in the Spotify app on this network, play a song and pick Systole as the device. You do this once."))
-    let _ = mo(alert, c"setAccessoryView:", form)
-    for title in [c"Connect", c"Cancel", c"Open Spotify's pages"] { let _ = mo(alert, c"addButtonWithTitle:", k(title)) }
-    let answer = gi(alert, c"runModal")
-    while answer == 1002 {
-        let space = m(cls(c"NSWorkspace"), c"sharedWorkspace")
-        let _ = mo(space, c"openURL:", mo(cls(c"NSURL"), c"URLWithString:", k(c"https://developer.spotify.com/dashboard/soloist")))
-        let _ = mo(space, c"openURL:", mo(cls(c"NSURL"), c"URLWithString:", k(c"https://developer.spotify.com/dashboard/create")))
-        answer = gi(alert, c"runModal")
-    }
-    if answer != 1000 { return }
-    let blank = m(cls(c"NSCharacterSet"), c"whitespaceAndNewlineCharacterSet")
-    let typed_key = mo(m(key, c"stringValue"), c"stringByTrimmingCharactersInSet:", blank)
-    let typed_client = mo(m(client, c"stringValue"), c"stringByTrimmingCharactersInSet:", blank)
-    keep_n(me, c"spTries", 0)
-    if gi(typed_key, c"length") > 0 { let _ = keep(me, c"key", typed_key) }
-    if my(me, c"key").ok() || saved(c"soloistKey").ok() {
-        let start = my(me, c"key").ok() || !my(me, c"soloist").ok()
-        if !exists(soloist()) || (start && !is_whole(soloist())) { get_soloist(me) } else if start { use_key(me) }
-    }
-    let changed = !same(typed_client, saved(c"spotifyClient"))
-    if gi(typed_client, c"length") > 0 && (changed || !my(me, c"refresh").ok()) {
-        save(c"spotifyClient", typed_client)
-        drop_token(me)
-        sign_in(me)
-    }
-    show_link(me)
 }
 
 fn start_spotify(me: Obj) needs { Rt } {

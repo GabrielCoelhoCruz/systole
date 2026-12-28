@@ -66,6 +66,11 @@ static NSMenuItem *menuItem(NSMenu *menu, NSString *title) {
 // A key as the keyboard sends it, through the app's own queue: "S", "⌘K", "⇧⌘Z", "Return", "Escape", "↓". The copy is never in front, so
 // its window is said to have the keyboard meanwhile. Without that AppKit asks the menu bar and nobody else.
 static BOOL keyboard = NO;
+// Whether the copy takes itself for the app in front. "away" and "back" say so.
+static BOOL inFront = NO;
+// The clipboard of the copy. The one of this Mac is never read or changed.
+static NSPasteboard *board;
+static NSString *opened;
 // AppKit turns all lines of the menu bar off for an app that is never in front, so whether one works is asked here as AppKit would.
 static BOOL works(NSMenuItem *i) {
     if (!i.action) return NO;
@@ -193,6 +198,18 @@ static void run(NSString *line) {
         // Letter by letter, to whatever has the focus.
         [rest enumerateSubstringsInRange:NSMakeRange(0, rest.length) options:NSStringEnumerationByComposedCharacterSequences usingBlock:^(NSString *c, NSRange a, NSRange b, BOOL *stop) { pressKey([c isEqual:@" "] ? @"Space" : c); }];
         say([@"ok keys " stringByAppendingString:rest]);
+    } else if ([verb isEqual:@"back"] || [verb isEqual:@"away"]) {
+        inFront = [verb isEqual:@"back"];
+        say([@"ok " stringByAppendingString:verb]);
+    } else if ([verb isEqual:@"copy"]) {
+        [board clearContents];
+        [board setString:rest forType:NSPasteboardTypeString];
+        say([@"ok copy " stringByAppendingString:rest]);
+    } else if ([verb isEqual:@"clipboard"]) {
+        say([@"clipboard " stringByAppendingString:[board stringForType:NSPasteboardTypeString] ?: @""]);
+    } else if ([verb isEqual:@"opened"]) {
+        // The last page that the app opened in the browser. None is really opened.
+        say([@"opened " stringByAppendingString:opened ?: @""]);
     } else if ([verb isEqual:@"focus"]) {
         // What has the keyboard, by the name VoiceOver has for it, and what is typed in it.
         id first = [roots().firstObject window].firstResponder;
@@ -278,7 +295,7 @@ static void run(NSString *line) {
         // Only what is in front: the mini player while it is open, or else the window.
         say([@"text " stringByAppendingString:words(roots().firstObject)]);
     } else if ([verb isEqual:@"controls"]) {
-        walk(roots().firstObject, ^(NSView *v) { if (nameOf(v)) say([NSString stringWithFormat:@"  %@ \"%@\"%@", v.className, nameOf(v), isOn(v) ? @" on" : @""]); });
+        walk(roots().firstObject, ^(NSView *v) { if (nameOf(v)) say([NSString stringWithFormat:@"  %@ \"%@\"%@", v.className, nameOf(v), [isOn(v) ? @" on" : @"" stringByAppendingString:[v.accessibilityLabel ?: @"" isEqual:nameOf(v)] || !v.accessibilityLabel.length ? @"" : [NSString stringWithFormat:@" says \"%@\"", v.accessibilityLabel]]]); });
         for (NSView *root in roots()) walk(root, ^(NSView *v) { if ([v isKindOfClass:NSSlider.class] && [nameOf(v) isEqual:@"Volume"]) say([NSString stringWithFormat:@"  volume %.2f", [(NSSlider *)v doubleValue]]); });
     } else if ([verb isEqual:@"slide"]) {
         // "slide 125 hertz 6" moves a slider to a value.
@@ -356,12 +373,22 @@ __attribute__((constructor)) static void start(void) {
     SWAP(NSMenu.class, @selector(performKeyEquivalent:), ^BOOL(NSMenu *menu, NSEvent *e) { return menu == NSApp.mainMenu && menuTakes(menu, e); });
     Method active = class_getInstanceMethod(NSApplication.class, @selector(isActive));
     BOOL (*isActive)(id, SEL) = (void *)method_getImplementation(active);
-    method_setImplementation(active, imp_implementationWithBlock(^BOOL(id s) { return keyboard || isActive(s, @selector(isActive)); }));
+    method_setImplementation(active, imp_implementationWithBlock(^BOOL(id s) { return keyboard || inFront || isActive(s, @selector(isActive)); }));
     SWAP(NSWindow.class, @selector(makeKeyAndOrderFront:), ^(NSWindow *w, id x) { w.alphaValue = 0.02; w.ignoresMouseEvents = YES; [w orderFrontRegardless]; });
     // The mini player closes on a click outside it. Here such a click is of whoever uses this Mac meanwhile, so it stays open until told.
     Method closes = class_getInstanceMethod(NSPopover.class, @selector(setBehavior:));
     void (*setCloses)(id, SEL, NSInteger) = (void *)method_getImplementation(closes);
     method_setImplementation(closes, imp_implementationWithBlock(^(id s, NSInteger b) { setCloses(s, @selector(setBehavior:), NSPopoverBehaviorApplicationDefined); }));
+    board = NSPasteboard.pasteboardWithUniqueName;
+    SWAP(object_getClass(NSPasteboard.class), @selector(generalPasteboard), ^NSPasteboard *(id s) { return board; });
+    SWAP(NSWorkspace.class, @selector(openURL:), ^BOOL(id s, NSURL *u) { opened = u.absoluteString; return YES; });
+    // The stand-in for Spotify's player can't have Spotify's signature, so with `--spotify` that check says yes.
+    if (getenv("SYSTOLE_VERIFY_WEB")) {
+        Class task = object_getClass(NSTask.new);
+        Method path = class_getInstanceMethod(task, @selector(setLaunchPath:));
+        void (*setPath)(id, SEL, id) = (void *)method_getImplementation(path);
+        method_setImplementation(path, imp_implementationWithBlock(^(id s, NSString *p) { setPath(s, @selector(setLaunchPath:), [p isEqual:@"/usr/bin/codesign"] ? @"/usr/bin/true" : p); }));
+    }
     SWAP(MPNowPlayingInfoCenter.class, @selector(setNowPlayingInfo:), ^(id s, id x) {});
     SWAP(MPNowPlayingInfoCenter.class, @selector(setPlaybackState:), ^(id s, NSUInteger x) {});
     SWAP(MPRemoteCommand.class, @selector(addTarget:action:), ^(id s, id t, SEL a) {});
@@ -387,6 +414,7 @@ __attribute__((constructor)) static void start(void) {
         NSString *lyrics = [r.URL.host isEqual:@"lrclib.net"] ? NSProcessInfo.processInfo.environment[@"SYSTOLE_LYRICS"] : nil;
         const char *web = getenv("SYSTOLE_VERIFY_WEB");
         if (lyrics) c.URL = [NSURL URLWithString:[NSString stringWithFormat:@"http://127.0.0.1:%@/?%@", lyrics, r.URL.query]];
+        else if (web && [r.URL.host isEqual:@"soloist-builds.spotifycdn.com"]) c.URL = [NSURL URLWithString:[@(web) stringByAppendingString:@"/soloist.tgz"]];
         else if (!web || ![r.URL.absoluteString hasPrefix:[@(web) stringByAppendingString:@"/"]]) c.URL = [NSURL URLWithString:@"http://127.0.0.1:9/"];
         return asks(s, @selector(dataTaskWithRequest:), c);
     }));

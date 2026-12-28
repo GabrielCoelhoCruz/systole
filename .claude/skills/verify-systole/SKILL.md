@@ -69,6 +69,7 @@ E
 | `row WORDS > TITLE` | chooses a line of the menu that a right click on this song opens |
 | `drag WORDS > N` | drops this song before row N |
 | `list NAME 1 2 3`, `likes 1 2`, `elsewhere NAME 1 2`, `asked` | with `--spotify`: want this at Spotify, change it as another device, and show what was asked. See [undo](features/undo.md) |
+| `copy`, `clipboard`, `away`, `back`, `opened`, `agree`, `disagree` | with `--spotify --new`: the clipboard, the browser and the sign-in. See [Connect Spotify](features/connect-spotify.md) |
 | `phone …`, `told ORDER`, `soloist` | with `--soloist`: what somebody does on a phone, the last order the app gave Spotify's player, and all of them. See [the Spotify player](features/spotify-player.md) |
 
 `--tones` gives Copper Sky something to hear: 125 Hz, 1 kHz and a drum. The copy stays silent.
@@ -77,7 +78,7 @@ E
 
 `$v demo home` takes a picture of the demo, with invented music.
 
-The exit code is 0 only when every line worked and the app quit by itself.
+It stops at the first line that fails. The exit code is 0 only when every line worked and the app quit by itself.
 
 ## Evidence
 
