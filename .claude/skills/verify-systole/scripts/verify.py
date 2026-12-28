@@ -3,11 +3,11 @@
 
   verify.py build                     builds the copy from this checkout (again only when a source file changed)
   verify.py doctor                    says whether the copy is worth driving, and changes nothing
-  verify.py drive NAME [--soloist] [--spotify] [--tones] [--home EARLIER_NAME]   reads commands from stdin; proof goes to .verify/evidence/NAME
+  verify.py drive NAME [--soloist] [--spotify [--new]] [--tones] [--home EARLIER_NAME]   reads commands from stdin; proof goes to .verify/evidence/NAME
   verify.py demo SCENE                a picture of the demo: home, forgotten, likes, artist, podcasts, top, lyrics or tiny
   verify.py clean                     removes the copy and what it left on this Mac, and keeps the proof
 """
-import hashlib, http.server, json, math, os, plistlib, re, select, shutil, struct, subprocess, sys, threading, time, urllib.parse, wave
+import hashlib, http.server, json, math, os, plistlib, re, select, shutil, struct, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request, wave
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -181,7 +181,7 @@ def demo(scene):
     return 0 if picture.exists() else 1
 
 
-def drive(name, soloist, kept, web, tones=False):
+def drive(name, soloist, kept, web, tones, new):
     if not is_name(name) or kept is not None and not is_name(kept):
         print("a name has only letters, digits, - and _")
         return 2
@@ -222,8 +222,11 @@ def drive(name, soloist, kept, web, tones=False):
     if web:
         run("defaults", "write", ID, "spotifyApi", spotify.address + "/v1")
         run("defaults", "write", ID, "spotifyAccounts", spotify.address)
-        run("defaults", "write", ID, "spotifyClient", "0123456789abcdef0123456789abcdef")
-        around.update(SYSTOLE_VERIFY_WEB=spotify.address, SYSTOLE_VERIFY_SIGNED_IN="1")
+        around.update(SYSTOLE_VERIFY_WEB=spotify.address)
+        # With `--new` nothing of Spotify is set up yet.
+        if not new:
+            run("defaults", "write", ID, "spotifyClient", "0123456789abcdef0123456789abcdef")
+            around.update(SYSTOLE_VERIFY_SIGNED_IN="1")
     if (files / "phone.txt").exists():
         (files / "phone.txt").unlink()
     script = open(proof / "transcript.txt", "w", buffering=1)
@@ -272,7 +275,8 @@ def drive(name, soloist, kept, web, tones=False):
             line = line.strip()
             if not line or line.startswith("#"):
                 continue
-            if app.poll() is not None:
+            # What comes after a line that failed starts from the wrong place.
+            if app.poll() is not None or failed:
                 break
             note("> " + line)
             verb, _, rest = line.partition(" ")
@@ -287,7 +291,7 @@ def drive(name, soloist, kept, web, tones=False):
                 # Looks again for up to five seconds, since most of what the app does takes a moment.
                 end = time.time() + 5
                 while True:
-                    text = "\n".join(tell("text") + tell("controls") + tell("rows") + tell("focus") + tell("menus"))
+                    text = "\n".join(tell("text") + tell("controls") + tell("rows") + tell("focus") + tell("menus") + tell("opened") + tell("clipboard"))
                     good = (rest in text) == (verb == "expect")
                     if good or time.time() > end:
                         break
@@ -310,6 +314,16 @@ def drive(name, soloist, kept, web, tones=False):
                 with spotify.lock:
                     spotify.lists[which][2][:] = map(int, songs)
                     spotify.changed(which)
+            elif verb in ("agree", "disagree"):
+                # The browser comes back from Spotify's sign-in with a yes or a no.
+                state = re.search(r"&state=(\w+)", "".join(tell("opened")))
+                try:
+                    with urllib.request.urlopen(f"http://127.0.0.1:8989/login?{'code=yes' if verb == 'agree' else 'error=access_denied'}&state={state[1]}", timeout=5) as page:
+                        see([f"ok {verb}: {page.status}"])
+                except urllib.error.HTTPError as e:
+                    see([f"{'ok' if verb == 'disagree' else 'FAILED'} {verb}: {e.code}"])
+                except Exception as e:
+                    see([f"FAILED {verb}: {e}"])
             elif verb == "asked":
                 # What Spotify was asked to change so far.
                 see(["  " + l for l in spotify.log])
@@ -392,7 +406,7 @@ def main(args):
         return demo(args[1])
     elif args[:1] == ["drive"] and len(args) > 1 and args[-1] != "--home":
         kept = args[args.index("--home") + 1] if "--home" in args else None
-        return drive(args[1], "--soloist" in args, kept, "--spotify" in args, "--tones" in args)
+        return drive(args[1], "--soloist" in args, kept, "--spotify" in args, "--tones" in args, "--new" in args)
     else:
         print(__doc__)
         return 2

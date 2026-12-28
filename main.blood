@@ -8,6 +8,7 @@ pub fn on_act(this: Obj, cmd: Sel, sender: Obj) needs { Rt } {
     // A command from the menu bar or a key ends the command menu, but not one that is about that menu or the words in it.
     if is_a(sender, c"NSMenuItem") && !(tag >= 145 && tag <= 148) { close_menu(this) }
     if tag >= 140 && tag < 160 { key_act(this, tag, sender) }
+    if tag >= 180 && tag < 190 { setup_act(this, tag) }
     if tag >= 200 { stage_act(this, tag, sender) } else if tag >= 90 { library_act(this, tag, sender) }
     if tag == 1 { toggle(this) }
     if tag == 2 { advance(this, false) }
@@ -70,7 +71,7 @@ pub fn on_act(this: Obj, cmd: Sel, sender: Obj) needs { Rt } {
     if tag == 37 { go_back(this) }
     if tag == 38 { sign_in(this) }
     if tag == 26 { flip_popover(this, m(my(this, c"spot"), c"button")) }
-    if tag == 27 { connect_dialog(this) }
+    if tag == 27 { open_setup(this) }
     if tag == 28 {
         open_window(this)
         // The field is behind the visualizer.

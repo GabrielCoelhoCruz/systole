@@ -1,0 +1,69 @@
+# Run with --spotify --new: nothing of Spotify is set up, and its pages and player are stand-ins.
+press Connect Spotify…
+expect Connect Spotify | You need Spotify Premium
+expect "Get a key for Spotify's player: Now"
+expect "Sign in: Still to do"
+shot step-1
+# A click on the card's edge leaves the keyboard in the field.
+click at 366 108
+expect "Or paste the key here" has ""
+# What is on the clipboard before the page was opened isn't taken.
+back
+copy spak_from-before-the-page
+wait 1
+expect "Open the key page"
+press Open the key page
+expect opened https://developer.spotify.com/dashboard/soloist
+away
+copy spak_invented-for-this-test
+wait 1
+# Not while somebody is still in the browser.
+expect "Get a key for Spotify's player: Now"
+back
+expect "Get a key for Spotify's player: Done"
+refuse spak_invented-for-this-test |
+expect "Make your own Spotify app: Now"
+shot step-2
+# The largest text, for a card that is there and for one that comes then.
+key ⌘+
+key ⌘+
+key ⌘+
+shot step-2-large
+press Copy URI and open the page
+expect opened https://developer.spotify.com/dashboard/create
+expect clipboard http://127.0.0.1:8989/login
+key ⌘0
+wait 1
+expect "Make your own Spotify app: Now"
+copy something else
+wait 1
+expect "Make your own Spotify app: Now"
+# Closed half finished, and opened again.
+press Later
+refuse You need Spotify Premium
+press Pair with Spotify…
+expect "Get a key for Spotify's player: Done"
+expect "Make your own Spotify app: Now"
+press Copy URI and open the page
+copy 0123456789abcdef0123456789abcdef
+expect Client ID taken from the clipboard
+expect "Sign in: Now"
+shot step-3
+press Open the sign-in
+expect opened http://127.0.0.1
+# No first, and then yes right after it.
+disagree
+expect Spotify sign-in was cancelled
+expect "Sign in: Now"
+press Open the sign-in
+refuse Port 8989 is in use
+agree
+expect "Sign in: Done"
+expect "Pick Systole once in Spotify: Now"
+shot step-4
+phone pair
+expect Spotify is connected
+shot connected
+press Close
+expect Spotify ready
+expect Night drive

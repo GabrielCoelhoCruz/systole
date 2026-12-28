@@ -1,0 +1,79 @@
+/// The steps to connect Spotify, and what of the clipboard is taken.
+namespace systole
+
+/// An app with a clipboard of its own, whose setup waits at this step.
+fn setup_app(step: i64) -> Obj needs { Rt } {
+    let me = page_app()
+    let _ = keep(me, c"refresh", nil())
+    let _ = keep(me, c"board", m(cls(c"NSPasteboard"), c"pasteboardWithUniqueName"))
+    keep_n(me, c"setupChose", step)
+    me
+}
+fn copy_text(me: Obj, text: std.ffi.CStr) needs { Rt } {
+    let _ = m(board(me), c"clearContents")
+    let _ = moo(board(me), c"setString:forType:", k(text), k(c"public.utf8-plain-text"))
+}
+
+test "a Client ID is 32 hex digits and nothing else" {
+    provide { Rt } {
+        assert is_client_id(k(c"0123456789abcdef0123456789abcdef")) && is_client_id(k(c"0123456789ABCDEF0123456789ABCDEF"))
+        for bad in [c"", c"0123456789abcdef0123456789abcde", c"0123456789abcdef0123456789abcdef0", c"g123456789abcdef0123456789abcdef", c"0123456789abcdef 0123456789abcdef"] { assert !is_client_id(k(bad)) }
+        assert !is_client_id(nil())
+        assert is_player_key(k(c"spak_invented-for-a-test"))
+        for bad in [c"spak_", c"hunter2hunter2hunter2", c"see spak_invented-for-a-test", c"http://127.0.0.1:8989/login"] { assert !is_player_key(k(bad)) }
+    }
+}
+
+fn take_what_was_copied() needs { Rt } {
+    save(c"spotifyClient", nil())
+    let me = setup_app(2)
+    copy_text(me, c"0123456789abcdef0123456789abcdef")
+    // No page was opened yet.
+    look_at_board(me)
+    assert !saved(c"spotifyClient").ok()
+    watch_board(me, 2)
+    look_at_board(me)
+    assert !saved(c"spotifyClient").ok()
+    for other in [c"a letter to a friend", c"http://127.0.0.1:8989/login", c"spak_invented-for-a-test"] {
+        copy_text(me, other)
+        look_at_board(me)
+        assert !saved(c"spotifyClient").ok() && !my(me, c"key").ok()
+    }
+    copy_text(me, c" 0123456789abcdef0123456789abcdef\n")
+    look_at_board(me)
+    assert same(saved(c"spotifyClient"), k(c"0123456789abcdef0123456789abcdef"))
+    // That was it: the next copy is nobody's business.
+    copy_text(me, c"ffffffffffffffffffffffffffffffff")
+    look_at_board(me)
+    assert same(saved(c"spotifyClient"), k(c"0123456789abcdef0123456789abcdef"))
+}
+fn go_on_at_the_first_step() needs { Rt } {
+    let me = setup_app(0)
+    assert setup_step(me) == 1
+    save(c"spotifyClient", k(c"0123456789abcdef0123456789abcdef"))
+    assert is_step_done(me, 2) && !is_step_done(me, 3)
+    let _ = keep(me, c"refresh", k(c"r"))
+    assert is_step_done(me, 3)
+    assert setup_step(me) == 1
+    // One that is done can be opened again.
+    keep_n(me, c"setupChose", 2)
+    assert setup_step(me) == 2
+}
+fn same_id_again() needs { Rt } {
+    save(c"spotifyClient", k(c"0123456789abcdef0123456789abcdef"))
+    let me = setup_app(2)
+    let _ = keep(me, c"refresh", k(c"r"))
+    take_client(me, k(c"0123456789abcdef0123456789abcdef"))
+    assert my(me, c"refresh").ok()
+}
+
+/// One test for all three, as tests run side by side and share the saved Client ID.
+test "only what was copied after the page was opened is taken, and a setup goes on at the first step that isn't done" {
+    provide { Rt } {
+        let before = saved(c"spotifyClient")
+        take_what_was_copied()
+        go_on_at_the_first_step()
+        same_id_again()
+        save(c"spotifyClient", before)
+    }
+}

@@ -65,21 +65,33 @@ fn menu_rows(me: Obj, text: Obj, keys: bool) -> Obj needs { Rt } {
     out
 }
 
+/// A card in the middle of what covers the window, this wide and this far from the top.
+fn card_in(me: Obj, shade: Obj, wide: f64, down: f64) -> Obj needs { Rt } {
+    let card = stack(true, 8.0)
+    paint(card, deep(), 12.0)
+    let _ = mf(m(card, c"layer"), c"setBorderWidth:", 1.0)
+    let _ = mo(m(card, c"layer"), c"setBorderColor:", m(rgb(60.0, 60.0, 60.0), c"CGColor"))
+    size(card, c"widthAnchor", wide)
+    let _ = mo(shade, c"addSubview:", card)
+    let _ = mb(card, c"setTranslatesAutoresizingMaskIntoConstraints:", false)
+    let _ = mb(mo(m(card, c"centerXAnchor"), c"constraintEqualToAnchor:", m(shade, c"centerXAnchor")), c"setActive:", true)
+    let _ = mb(Rt.send_of(m(card, c"topAnchor"), Rt.sel(c"constraintEqualToAnchor:constant:"), m(shade, c"topAnchor"), down), c"setActive:", true)
+    let _ = mb(card, c"setAccessibilityElement:", true)
+    let _ = mo(card, c"setAccessibilityRole:", k(c"AXGroup"))
+    // A click beside what the card has does nothing. Without this button AppKit would take the keyboard from the field for it.
+    let under = words(me, c"", 0)
+    let _ = mb(under, c"setAccessibilityElement:", false)
+    fill(under, card)
+    card
+}
 fn build_command_menu(me: Obj) needs { Rt } {
     let shade = keep(me, c"menuShade", spacer())
     let outside = words(me, c"", 152)
     paint(outside, mf(ink(), c"colorWithAlphaComponent:", 0.6), 0.0)
     let _ = mo(outside, c"setAccessibilityLabel:", k(c"Close the command menu"))
     fill(outside, shade)
-    let card = keep(me, c"menuCard", stack(true, 8.0))
+    let card = keep(me, c"menuCard", card_in(me, shade, 560.0, 88.0))
     pad(card, 12.0, 12.0)
-    paint(card, deep(), 12.0)
-    let _ = mf(m(card, c"layer"), c"setBorderWidth:", 1.0)
-    let _ = mo(m(card, c"layer"), c"setBorderColor:", m(rgb(60.0, 60.0, 60.0), c"CGColor"))
-    // A click beside what the card has does nothing. Without this button AppKit would take the keyboard from the field for it.
-    let under = words(me, c"", 0)
-    let _ = mb(under, c"setAccessibilityElement:", false)
-    fill(under, card)
     let find = field(me, c"menuField", 150)
     let _ = mb(find, c"setSendsSearchStringImmediately:", true)
     let rows = table(me, c"tableMenu")
@@ -94,13 +106,6 @@ fn build_command_menu(me: Obj) needs { Rt } {
     add(card, rows)
     for v in [find, rows] { track_width(v, card, 24.0) }
     let _ = keep(me, c"menuTall", sized(rows, c"heightAnchor", MENU_ROW))
-    size(card, c"widthAnchor", 560.0)
-    let _ = mo(shade, c"addSubview:", card)
-    let _ = mb(card, c"setTranslatesAutoresizingMaskIntoConstraints:", false)
-    let _ = mb(mo(m(card, c"centerXAnchor"), c"constraintEqualToAnchor:", m(shade, c"centerXAnchor")), c"setActive:", true)
-    let _ = mb(Rt.send_of(m(card, c"topAnchor"), Rt.sel(c"constraintEqualToAnchor:constant:"), m(shade, c"topAnchor"), 88.0), c"setActive:", true)
-    let _ = mb(card, c"setAccessibilityElement:", true)
-    let _ = mo(card, c"setAccessibilityRole:", k(c"AXGroup"))
 }
 
 fn is_menu_open(me: Obj) -> bool needs { Rt } { m(my(me, c"menuShade"), c"superview").ok() }

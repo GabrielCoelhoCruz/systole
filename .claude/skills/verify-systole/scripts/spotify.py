@@ -1,7 +1,8 @@
 """A stand-in for Spotify's web pages: the sign-in and as much of the Web API as Systole needs for playlists and likes.
 verify.py starts it on a port of this Mac with `--spotify`. It keeps three playlists and some likes in memory, and does what it is asked."""
-import json, re, threading
+import io, json, re, tarfile, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 
@@ -16,6 +17,17 @@ def number(u):
 def song(n):
     artist = dict(id=f"artist{n % 4}", name=f"Band {n % 4}")
     return dict(uri=uri(n), id=uri(n)[14:], name=f"Tune {n}", type="track", duration_ms=200000, artists=[artist], album=dict(id=f"album{n}", name=f"Album {n}", images=[]))
+
+
+
+def soloist():
+    """The player as Spotify packs it, with the stand-in in it."""
+    out, data = io.BytesIO(), Path(__file__).with_name("soloist.py").read_bytes()
+    with tarfile.open(fileobj=out, mode="w:gz") as t:
+        about = tarfile.TarInfo("soloist")
+        about.size, about.mode = len(data), 0o755
+        t.addfile(about, io.BytesIO(data))
+    return out.getvalue()
 
 
 class Spotify:
@@ -96,13 +108,17 @@ class Spotify:
             def serve(self):
                 body = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
                 asked = urlparse(self.path)
+                if asked.path == "/soloist.tgz":
+                    return self.give(200, "application/gzip", soloist())
                 with spotify.lock:
                     status, json_ = spotify.answer(self.command, asked.path, parse_qs(asked.query), body)
                     if self.command != "GET" and asked.path != "/api/token":
                         spotify.log.append(f"{self.command} {asked.path}{'?' + asked.query if asked.query else ''} {body}".strip())
-                data = json.dumps(json_).encode()
+                self.give(status, "application/json", json.dumps(json_).encode())
+
+            def give(self, status, kind, data):
                 self.send_response(status)
-                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Type", kind)
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)
