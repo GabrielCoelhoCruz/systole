@@ -1,0 +1,330 @@
+/// Radios: songs that Spotify picks to go with a song or an artist. Spotify's player plays spotify:station:track:ID and
+/// spotify:station:artist:ID. Its documentation doesn't have these addresses, so each step waits for word that it worked, and
+/// without one the song plays by itself.
+///
+/// A radio opens with another song than the one it is about. So that one is put in the player's queue and skipped to, in silence.
+namespace systole
+
+/// How long the player has for each step before it counts as silent, in seconds.
+const RADIO_WAITS: f64 = 5.0
+/// How long a radio that was given up can still come, and is stopped.
+const RADIO_LATE: f64 = 30.0
+
+/// Where a radio is on its way: `ASKED` to start, its queue is `READ`, songs are `ADDED` to that, and the player is `SKIPPING` to the first.
+const RADIO_ASKED: i64 = 1
+const RADIO_READ: i64 = 2
+const RADIO_ADDED: i64 = 3
+const RADIO_SKIPPING: i64 = 4
+
+/// The radio of a song or an artist, or nil: only Spotify's have one.
+fn radio_of(row: Obj) -> Obj needs { Rt } {
+    let song = id_in(at(row, c"id"), c"track")
+    let artist = at(row, c"singer")
+    if song.ok() { uri_of(c"station:track", song) } else if text_of(artist) { uri_of(c"station:artist", artist) } else { nil() }
+}
+fn radio_words() -> Obj needs { Rt } { k(c"Starting the radio…") }
+/// The songs still to come that somebody queued by hand.
+fn queued_by_hand(me: Obj) -> Obj needs { Rt } {
+    let out = list()
+    for i in my_n(me, c"index") + 1..count(my(me, c"queue")) {
+        let song = item(my(me, c"queue"), i)
+        if at(song, c"byHand").ok() { let _ = mo(out, c"addObject:", song) }
+    }
+    out
+}
+
+/// Somebody asked for the radio of this song or artist.
+fn start_radio(me: Obj, row: Obj) needs { Rt } {
+    let station = radio_of(row)
+    if !station.ok() || is_demo() { return }
+    if my_n(me, c"linked") == 0 || !my(me, c"wire").ok() {
+        say_briefly(me, k(c"Spotify's player isn't ready yet. Try again in a moment."))
+        return
+    }
+    drop_radio(me)
+    drop_early(me)
+    let song = !at(row, c"singer").ok()
+    let kept = queued_by_hand(me)
+    if my_n(me, c"follow") == 0 && count(kept) > 0 {
+        // Not all of them have to be Spotify's, so they play here first, and the radio starts when they end.
+        let now = if song { started_from(row, nil()) } else if is_playing(me) { current(me) } else { nil() }
+        let goes_on = !song && now.ok()
+        let queue = list()
+        if now.ok() { let _ = mo(queue, c"addObject:", now) }
+        let _ = mo(queue, c"addObjectsFromArray:", kept)
+        take_radio_queue(me, queue)
+        let _ = keep(me, c"radioAfter", station)
+        if goes_on {
+            save_list(me, c"queue")
+            recheck_line(me)
+            reload(me)
+        } else { start(me) }
+        say_briefly(me, k(c"The radio starts after your queue."))
+        return
+    }
+    ask_radio(me, station, if song { started_from(row, nil()) } else { nil() }, kept, false)
+}
+fn take_radio_queue(me: Obj, queue: Obj) needs { Rt } {
+    own_options(me)
+    keep_n(me, c"follow", 0)
+    swap_queue(me, queue)
+    let _ = keep(me, c"straight", if my_n(me, c"shuffle") == 1 { copy_list(queue) } else { nil() })
+    keep_n(me, c"index", 0)
+}
+/// The queue is at its end. True when a radio is on its way: the one that waited for this, or that of the last song.
+/// `radio_failed` goes on when it doesn't come.
+fn radio_at_end(me: Obj) -> bool needs { Rt } {
+    let waits = my(me, c"radioAfter")
+    if my_n(me, c"linked") == 0 || !my(me, c"wire").ok() || is_demo() { return false }
+    let station = if waits.ok() { waits } else if is_endless() && is_spotify(current(me)) { radio_of(current(me)) } else { nil() }
+    if !station.ok() { return false }
+    ask_radio(me, station, nil(), list(), true)
+    true
+}
+
+/// `song` is what has to play first, or nil when the radio may open as it likes. `kept` are songs in the player's own queue.
+fn ask_radio(me: Obj, station: Obj, song: Obj, kept: Obj, ended: bool) needs { Rt } {
+    let one = m(new(c"NSObject"), c"autorelease")
+    let _ = keep(one, c"station", station)
+    let _ = keep(one, c"song", song)
+    let _ = keep(one, c"kept", kept)
+    let _ = keep(one, c"context", my(me, c"spContext"))
+    // Ours, and no choice of the person's: the song that the player was handed to go on with.
+    let _ = keep(one, c"handed", if my_n(me, c"spQueued") == 1 && my_n(me, c"follow") == 0 { my(me, c"spNext") } else { nil() })
+    keep_n(one, c"ended", if ended { 1 } else { 0 })
+    for name in [c"radioAfter", c"radioGone", c"mixAsked", c"goOnAt"] { let _ = keep(me, name, nil()) }
+    if song.ok() {
+        let _ = m(my(me, c"player"), c"pause")
+        empty_player(me)
+        let queue = list()
+        let _ = mo(queue, c"addObject:", song)
+        take_radio_queue(me, queue)
+        let still = json_of(c"position_ms", num(0))
+        put(still, c"speed", num(0))
+        hold_position(me, still)
+        let _ = keep(me, c"spUri", nil())
+        keep_n(me, c"spPlaying", 1)
+        for name in [c"spAsked", c"spNear", c"spQueued"] { keep_n(me, name, 0) }
+        loud(me, 0.0)
+        show_track(me)
+        reload(me)
+    }
+    let _ = keep(me, c"radio", one)
+    status(me, radio_words())
+    tell(me, c"set_shuffle", c"enabled", flag(false))
+    for name in [c"set_repeat_track", c"set_repeat_context"] { tell(me, name, c"enabled", flag(false)) }
+    tell(me, c"play", c"uri", station)
+    radio_step(me, RADIO_ASKED)
+}
+fn radio_step(me: Obj, step: i64) needs { Rt } {
+    let one = my(me, c"radio")
+    keep_n(one, c"step", step)
+    let _ = keep(one, c"until", amount(Rt.media_time() + RADIO_WAITS))
+}
+
+/// Takes what the player tells while a radio is on its way. True when nobody else has to know: the rest of the app sees the
+/// radio only once it plays as it should.
+fn radio_hears(me: Obj, json: Obj) -> bool needs { Rt } {
+    let kind = at(json, c"type")
+    let one = my(me, c"radio")
+    if !one.ok() { return late_radio(me, json) }
+    if same(kind, k(c"auth_state")) {
+        if number(at(json, c"logged_in")) == 0.0 { drop_radio(me) }
+        return false
+    }
+    let step = my_n(one, c"step")
+    if same(kind, k(c"error")) {
+        radio_failed(me)
+        return true
+    }
+    if same(kind, k(c"command_result")) {
+        if !same(at(json, c"command"), k(c"add_to_queue")) || my_n(me, c"adding") > 0 { return false }
+        // The player's word that it took a song is no word that the song is there, so the queue is asked for.
+        if step == RADIO_ADDED { ask_queue(me) }
+        return true
+    }
+    let uri = at(at(json, c"item"), c"uri")
+    let named = text_of(uri) && gi(uri, c"length") > 0
+    let state = same(kind, k(c"playback_state"))
+    let context = at(at(json, c"context"), c"uri")
+    if step == RADIO_ASKED {
+        if same(kind, k(c"track_changed")) { say(me, c"get_state") }
+        if state && named && (same(at(json, c"status"), k(c"playing")) || same(at(json, c"status"), k(c"buffering"))) && text_of(context) && gi(context, c"length") > 0 && (same(context, my(one, c"station")) || !same(context, my(one, c"context"))) {
+            let _ = keep(me, c"spContext", context)
+            let _ = keep(one, c"opens", at(json, c"item"))
+            if my_n(one, c"ended") == 1 {
+                // The song that just ended isn't heard twice.
+                if is_release(at(json, c"item"), current(me)) == 1 || same(uri, at(current(me), c"id")) { say(me, c"skip_next") }
+                radio_plays(me)
+            } else {
+                radio_step(me, RADIO_READ)
+                ask_queue(me)
+            }
+        }
+    } else if step == RADIO_READ && same(kind, k(c"queue_changed")) {
+        arrange_radio(me, by_hand_there(at(json, c"upcoming")))
+    } else if step == RADIO_ADDED && same(kind, k(c"queue_changed")) {
+        if count(by_hand_there(at(json, c"upcoming"))) >= my_n(one, c"wanted") { skip_on(me, at(my(one, c"opens"), c"uri")) }
+    } else if step == RADIO_SKIPPING && named && (same(kind, k(c"track_changed")) || state && !same(uri, my(one, c"last"))) {
+        let left = my_n(one, c"skips") - 1
+        keep_n(one, c"skips", left)
+        if left <= 0 { radio_plays(me) } else { skip_on(me, uri) }
+    }
+    true
+}
+/// The addresses of the songs in the player that were put in its queue, which come before the radio's own.
+fn by_hand_there(upcoming: Obj) -> Obj needs { Rt } {
+    let out = list()
+    for i in 0..count(upcoming) { if same(at(item(upcoming, i), c"source"), k(c"queue")) && text_of(at(at(item(upcoming, i), c"item"), c"uri")) { let _ = mo(out, c"addObject:", at(at(item(upcoming, i), c"item"), c"uri")) } }
+    out
+}
+/// The radio plays, and `there` is in the player's queue. The song goes behind that, and then all of `there` again, as skipping to
+/// the song uses those up.
+fn arrange_radio(me: Obj, there: Obj) needs { Rt } {
+    let one = my(me, c"radio")
+    let song = my(one, c"song")
+    let stay = copy_list(there)
+    let ours = if my(one, c"handed").ok() { mo(stay, c"indexOfObject:", my(one, c"handed")).raw.to_i64() } else { -1 }
+    if ours >= 0 && ours < count(stay) { let _ = mi(stay, c"removeObjectAtIndex:", ours) }
+    // What the player dropped when the radio started comes back.
+    let missing = list()
+    let left = copy_list(stay)
+    for i in 0..count(my(one, c"kept")) {
+        let uri = at(item(my(one, c"kept"), i), c"id")
+        let where = mo(left, c"indexOfObject:", uri).raw.to_i64()
+        if where >= 0 && where < count(left) { let _ = mi(left, c"removeObjectAtIndex:", where) } else { let _ = mo(missing, c"addObject:", uri) }
+    }
+    let first = !song.ok() || same(at(my(one, c"opens"), c"uri"), at(song, c"id")) || is_release(my(one, c"opens"), song) == 1
+    let add_these = list()
+    if !first {
+        let _ = mo(add_these, c"addObject:", at(song, c"id"))
+        let _ = mo(add_these, c"addObjectsFromArray:", stay)
+    }
+    let _ = mo(add_these, c"addObjectsFromArray:", missing)
+    for i in 0..count(add_these) { tell(me, c"add_to_queue", c"uri", item(add_these, i)) }
+    if first {
+        radio_plays(me)
+        return
+    }
+    keep_n(one, c"skips", count(there) + 1)
+    keep_n(one, c"wanted", count(there) + count(add_these))
+    radio_step(me, RADIO_ADDED)
+}
+/// One at a time, each after word that the last one worked: together they can land a song too far.
+fn skip_on(me: Obj, from: Obj) needs { Rt } {
+    let _ = keep(my(me, c"radio"), c"last", from)
+    radio_step(me, RADIO_SKIPPING)
+    say(me, c"skip_next")
+}
+/// The radio plays as it should. From here on it is the player's own list, as one that was started on a phone.
+fn radio_plays(me: Obj) needs { Rt } {
+    let one = my(me, c"radio")
+    let _ = keep(me, c"radio", nil())
+    if my(one, c"song").ok() { loud(me, loudness()) }
+    follow_spotify(me)
+    for name in [c"spAsked", c"spNear", c"spQueued", c"queueAsked"] { keep_n(me, name, 0) }
+    keep_n(me, c"spPlaying", 1)
+    for name in [c"spUri", c"spFrom", c"unsure"] { let _ = keep(me, name, nil()) }
+    status(me, k(c""))
+    say(me, c"get_state")
+}
+/// It was refused, or nothing came. The song that was asked for plays, or what follows the end of the queue without a radio.
+fn radio_failed(me: Obj) needs { Rt } {
+    let one = my(me, c"radio")
+    let ended = my_n(one, c"ended") == 1
+    drop_radio(me)
+    if my(one, c"song").ok() { start(me) } else if ended {
+        if keep_going(me) {
+            keep_n(me, c"index", my_n(me, c"index") + 1)
+            start_or_wait(me)
+            return
+        }
+        // Unless the player says otherwise, as when Next was pressed in the last song.
+        keep_n(me, c"spPlaying", 0)
+        refresh(me)
+        say(me, c"get_state")
+    } else { say(me, c"get_state") }
+    say_briefly(me, if my(one, c"song").ok() { k(c"Spotify didn't start this radio, so the song plays by itself.") } else { k(c"Spotify didn't start this radio.") })
+}
+/// Something else was asked for, or the radio didn't come. If it still comes, `late_radio` stops it.
+fn drop_radio(me: Obj) needs { Rt } {
+    let one = my(me, c"radio")
+    if !one.ok() { return }
+    let _ = keep(me, c"radio", nil())
+    let _ = keep(me, c"radioGone", my(one, c"station"))
+    let _ = keep(me, c"goneAt", amount(Rt.media_time()))
+    if my(one, c"song").ok() { loud(me, loudness()) }
+    if same(m(my(me, c"status"), c"stringValue"), radio_words()) { status(me, k(c"")) }
+}
+/// Pause while a radio is on its way. True when that was all there is to pause: the player has no song yet to tell about.
+fn quiet_radio(me: Obj) -> bool needs { Rt } {
+    if !my(me, c"radio").ok() { return false }
+    drop_radio(me)
+    if !is_spotify(current(me)) || my_n(me, c"spPlaying") == 0 { return false }
+    pause_spotify(me)
+    keep_n(me, c"spPlaying", 0)
+    refresh(me)
+    true
+}
+/// The player stopped, and the radio with it. A song that was asked for with it starts when the player is back.
+fn stop_radio(me: Obj) needs { Rt } {
+    let ended = my_n(my(me, c"radio"), c"ended") == 1
+    drop_radio(me)
+    let _ = keep(me, c"radioGone", nil())
+    // The last song is over, so nothing goes on.
+    if ended { keep_n(me, c"spPlaying", 0) }
+}
+/// Word of a radio that nobody waits for any more. True when this was about it.
+fn late_radio(me: Obj, json: Obj) -> bool needs { Rt } {
+    let gone = my(me, c"radioGone")
+    if !gone.ok() { return false }
+    if Rt.media_time() - number(my(me, c"goneAt")) > RADIO_LATE {
+        let _ = keep(me, c"radioGone", nil())
+        return false
+    }
+    let uri = at(at(json, c"item"), c"uri")
+    if !text_of(uri) || gi(uri, c"length") == 0 { return false }
+    let context = at(at(json, c"context"), c"uri")
+    if same(context, gone) {
+        // One that comes now was started before what plays here, so that takes its place again.
+        let rests = !same(at(json, c"status"), k(c"playing")) && !same(at(json, c"status"), k(c"buffering"))
+        if rests { return true }
+        if is_spotify(current(me)) && my_n(me, c"spPlaying") == 1 && my_n(me, c"follow") == 0 {
+            if my_n(me, c"spAsked") == 1 && is_just_asked(me) {
+                // The song was asked for after it, and is still to come. `tick_early` looks whether it did.
+                keep_n(me, c"doubt", 1)
+                return true
+            }
+            let _ = keep(me, c"goOnAt", amount(spotify_position(me)))
+            let _ = keep(me, c"spUri", nil())
+            play_spotify(me, current(me))
+        } else { say(me, c"pause") }
+        return true
+    }
+    if text_of(context) || same(uri, my(me, c"spUri")) || same(uri, my(me, c"askedFor")) || same(uri, my(me, c"spNext")) || same(uri, at(current(me), c"id")) { return false }
+    // A song alone doesn't say what it is from; the whole state does.
+    say(me, c"get_state")
+    true
+}
+/// Twice a second: a step without an answer.
+fn tick_radio(me: Obj) needs { Rt } { if my(me, c"radio").ok() && Rt.media_time() > number(my(my(me, c"radio"), c"until")) { radio_failed(me) } }
+
+/// What repeats. A radio that waits for the end of the queue needs one.
+fn repeats(me: Obj) -> Repeat needs { Rt } {
+    let now = Repeat.from_i64(my_n(me, c"repeat"))
+    if now == Repeat.All && my(me, c"radioAfter").ok() { .Off } else { now }
+}
+/// A menu with one line for a card that has a radio.
+fn radio_menu(me: Obj, on: Obj, row: Obj) needs { Rt } {
+    if !radio_of(row).ok() { return }
+    let menu = m(new(c"NSMenu"), c"autorelease")
+    let line = menu_item(menu, c"Start radio", c"act:", c"")
+    wire(me, line, 104)
+    let _ = keep(line, c"row", row)
+    let _ = mo(on, c"setMenu:", menu)
+}
+/// From a row, a card, or as a command: 104 is about the song that plays, 105 about the artist whose page is open.
+fn radio_act(me: Obj, tag: i64, sender: Obj) needs { Rt } {
+    let row = if tag == 105 { if my_n(me, c"section") == 9 { json_of(c"singer", my(me, c"openList")) } else { nil() } } else if my(sender, c"table").ok() { clicked(me, sender) } else if my(sender, c"row").ok() { my(sender, c"row") } else { current(me) }
+    if radio_of(row).ok() { start_radio(me, row) } else { say_briefly(me, k(c"Only songs and artists on Spotify have a radio.")) }
+}

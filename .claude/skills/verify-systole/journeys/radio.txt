@@ -1,0 +1,55 @@
+# Run with --spotify --soloist. Songs 1 to 6 are in Night drive.
+expect Night drive
+expect Spotify ready
+key ⌘K
+keys night drive
+key Return
+expect Tune 6
+# Accepted: the song comes first, though the radio opens with another one.
+row Tune 3 > Start radio
+ordered play spotify:station:track:0000000000000000000003
+ordered add_to_queue spotify:track:0000000000000000000003
+ordered skip_next
+expect "Pause"
+told set_volume 80
+press Queue
+expect 0. Phone Song 3
+expect 1. Phone Song 5301
+expect 50 songs
+shot song-radio
+# Songs somebody put in the player's queue stay, right after the song.
+phone queue-song
+expect 1. Phone Song 777
+key ⌘K
+keys night drive
+key Return
+expect Tune 6
+row Tune 4 > Start radio
+ordered play spotify:station:track:0000000000000000000004
+wait 3
+press Queue
+expect 0. Phone Song 4
+expect 1. Phone Song 777
+expect 2. Phone Song 5401
+soloist
+# Refused: the song plays alone, and it is said.
+phone radio refused
+key ⌘K
+keys night drive
+key Return
+expect Tune 6
+row Tune 5 > Start radio
+expect Spotify didn't start this radio
+ordered play spotify:track:0000000000000000000005
+shot refused
+expect "Pause"
+# Songs queued here come after the song, and the radio after them.
+phone radio yes
+row Tune 1 > Add to queue
+row Tune 2 > Start radio
+expect The radio starts after your queue
+press Queue
+expect 0. Tune 2
+expect 1. Tune 1
+expect 2 songs
+shot queued

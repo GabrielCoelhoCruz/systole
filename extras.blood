@@ -228,7 +228,7 @@ fn wake(me: Obj) needs { Rt } {
 }
 fn hush(me: Obj) needs { Rt } {
     let _ = keep(me, c"goOnAt", nil())
-    if !is_playing(me) { return }
+    if quiet_radio(me) || !is_playing(me) { return }
     if is_spotify(current(me)) {
         pause_spotify(me)
     } else { set_going(me, false) }

@@ -198,7 +198,7 @@ fn list_act(me: Obj, tag: i64) needs { Rt } {
 }
 /// Whether a line of the menu bar has something to do now.
 fn list_fits(me: Obj, tag: i64) -> bool needs { Rt } {
-    if tag == 165 { can_sort(me) } else if tag == 37 { can_go_back(me) } else if tag == 167 { count(my(me, c"ahead")) > 0 } else if tag == 168 { my_n(me, c"textSize") < 3 } else if tag == 169 { my_n(me, c"textSize") > -1 } else if tag == 170 { my_n(me, c"textSize") != 0 } else { true }
+    if tag == 165 { can_sort(me) } else if tag == 104 { radio_of(current(me)).ok() } else if tag == 37 { can_go_back(me) } else if tag == 167 { count(my(me, c"ahead")) > 0 } else if tag == 168 { my_n(me, c"textSize") < 3 } else if tag == 169 { my_n(me, c"textSize") > -1 } else if tag == 170 { my_n(me, c"textSize") != 0 } else { true }
 }
 /// On most keyboards the plus is above this key, and nobody holds shift for it.
 fn plus_line(me: Obj, menu: Obj) needs { Rt } {

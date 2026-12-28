@@ -1430,7 +1430,7 @@ fn mark_section(me: Obj, section: i64) needs { Rt } {
     fill_shelf(me, my(me, c"strip"), list())
     let _ = keep(my(me, c"strip"), c"next", nil())
     // An answer for the page that was open is no use to this one.
-    for name in [c"wantMore", c"wantPage"] { let _ = keep(me, name, nil()) }
+    for name in [c"wantMore", c"wantPage", c"wantLink"] { let _ = keep(me, name, nil()) }
     if section != 11 { let _ = keep(me, c"openNext", nil()) }
     write(my(me, c"about"), k(c""))
     let _ = mo(my(me, c"tableLarge"), c"deselectAll:", nil())

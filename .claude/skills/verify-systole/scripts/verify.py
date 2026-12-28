@@ -13,6 +13,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import spotify as web_pages
 from spotify import Spotify
 
 ROOT = HERE.parents[3]
@@ -216,12 +217,13 @@ def drive(name, soloist, kept, web, tones, new):
         run("defaults", "write", ID, "soloistKey", "-int", "1")
     # Spotify's pages are a stand-in on this Mac, and the copy is signed in there. Its keychain is one in drive.m.
     spotify = Spotify() if web else None
-    for key in ("spotifyApi", "spotifyAccounts", "spotifyClient"):
+    for key in ("spotifyApi", "spotifyAccounts", "spotifyPages", "spotifyClient"):
         subprocess.run(["defaults", "delete", ID, key], capture_output=True)
     around = surroundings(home)
     if web:
         run("defaults", "write", ID, "spotifyApi", spotify.address + "/v1")
         run("defaults", "write", ID, "spotifyAccounts", spotify.address)
+        run("defaults", "write", ID, "spotifyPages", spotify.address)
         around.update(SYSTOLE_VERIFY_WEB=spotify.address)
         # With `--new` nothing of Spotify is set up yet.
         if not new:
@@ -229,6 +231,24 @@ def drive(name, soloist, kept, web, tones, new):
             around.update(SYSTOLE_VERIFY_SIGNED_IN="1")
     if (files / "phone.txt").exists():
         (files / "phone.txt").unlink()
+    # Lines before the first command that say what Spotify has when the app starts.
+    lines = sys.stdin.read().splitlines()
+
+    def at_spotify(verb, rest):
+        """What somebody did elsewhere, or how Spotify is today. False when the line is about something else."""
+        known = dict(weekly=web_pages.WEEKLY, daily=web_pages.DAILY, radar=web_pages.RADAR, chart=web_pages.CHART, editorial=web_pages.EDITORIAL, gone=web_pages.GONE)
+        if verb == "plays":
+            # "plays weekly daily": these were played lately, the newest first.
+            spotify.recent = [(50 + i, "spotify:playlist:" + known[x]) for i, x in enumerate(rest.split())]
+        elif verb == "oembed":
+            spotify.oembed = rest
+        elif verb == "account":
+            # "account other" has somebody else signed in, and "account" alone ends the sign-in.
+            spotify.who = rest
+        else:
+            return False
+        return True
+
     script = open(proof / "transcript.txt", "w", buffering=1)
 
     def note(text):
@@ -237,6 +257,10 @@ def drive(name, soloist, kept, web, tones, new):
 
     lyrics = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Lyrics)
     threading.Thread(target=lyrics.serve_forever, daemon=True).start()
+    while lines and (not lines[0].strip() or lines[0].startswith("#") or web and at_spotify(*lines[0].strip().partition(" ")[::2])):
+        if lines[0].strip() and not lines[0].startswith("#"):
+            note("> " + lines[0].strip())
+        lines.pop(0)
     app = subprocess.Popen([PROGRAM], env=dict(around, SYSTOLE_LYRICS=str(lyrics.server_port)), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=open(proof / "stderr.txt", "w"))
     failed = []
     left = b""
@@ -263,6 +287,11 @@ def drive(name, soloist, kept, web, tones, new):
         app.stdin.flush()
         return answer()
 
+    def told_soloist():
+        """What the app told the stand-in so far. It can still be on its way up."""
+        log = files / "soloist.log"
+        return log.read_text().splitlines() if log.exists() else []
+
     def see(out):
         for o in out:
             note("  " + o)
@@ -271,7 +300,7 @@ def drive(name, soloist, kept, web, tones, new):
 
     try:
         see(answer())
-        for line in sys.stdin.read().splitlines():
+        for line in lines:
             line = line.strip()
             if not line or line.startswith("#"):
                 continue
@@ -297,6 +326,22 @@ def drive(name, soloist, kept, web, tones, new):
                         break
                     time.sleep(0.2)
                 see([("ok " if good else "FAILED ") + line])
+            elif verb in ("plays", "oembed", "account"):
+                see([("ok " if web and at_spotify(verb, rest) else "FAILED ") + line])
+            elif verb == "named":
+                # What oEmbed was asked for, in order.
+                see(["  " + n for n in spotify.named])
+            elif verb == "ordered":
+                # "ordered play spotify:station:track:1" wants this among the orders to Spotify's player. "never" is the opposite.
+                end = time.time() + 5
+                while True:
+                    good = rest in [l.strip() for l in told_soloist()]
+                    if good or time.time() > end:
+                        break
+                    time.sleep(0.1)
+                see([("ok " if good else "FAILED ") + line])
+            elif verb == "never":
+                see([("FAILED " if any(l.startswith(rest) for l in told_soloist()) else "ok ") + line])
             elif verb in ("list", "likes"):
                 # "list drive 1 2 3" wants these songs in Spotify's playlist, in this order. "likes 2 40" does so for the likes.
                 which, _, wanted = rest.partition(" ") if verb == "list" else ("", "", rest)
@@ -329,12 +374,12 @@ def drive(name, soloist, kept, web, tones, new):
                 see(["  " + l for l in spotify.log])
             elif verb == "soloist":
                 # What the app has told the stand-in so far.
-                see(["  " + l for l in (files / "soloist.log").read_text().splitlines()])
+                see(["  " + l for l in told_soloist()])
             elif verb == "told":
                 # The last thing that the app told the stand-in, apart from questions.
                 end = time.time() + 5
                 while True:
-                    orders = [l.strip() for l in (files / "soloist.log").read_text().splitlines() if not l.startswith("get_")]
+                    orders = [l.strip() for l in told_soloist() if not l.startswith("get_")]
                     if orders[-1:] == [rest] or time.time() > end:
                         break
                     time.sleep(0.1)

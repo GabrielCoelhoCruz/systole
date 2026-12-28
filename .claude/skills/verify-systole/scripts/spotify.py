@@ -1,6 +1,6 @@
 """A stand-in for Spotify's web pages: the sign-in and as much of the Web API as Systole needs for playlists and likes.
 verify.py starts it on a port of this Mac with `--spotify`. It keeps three playlists and some likes in memory, and does what it is asked."""
-import io, json, re, tarfile, threading
+import io, json, re, struct, tarfile, threading, time, zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -30,6 +30,19 @@ def soloist():
     return out.getvalue()
 
 
+# Playlists that Spotify made, by the kind of ID they have. The names come from oEmbed, which needs no sign-in.
+WEEKLY, DAILY, RADAR = "37i9dQZEVXcVerify00001", "37i9dQZF1E3Verify00002", "37i9dQZEVXbVerify00003"
+CHART, EDITORIAL, GONE = "37i9dQZEVXbMDoHDwVN2tF", "37i9dQZF1DXcBWIGoYBM5M", "37i9dQZF1E9Verify00009"
+MIXES = {WEEKLY: "Discover Weekly", DAILY: "Daily Mix 1", RADAR: "Release Radar", CHART: "Top 50 - Global", EDITORIAL: "Today's Top Hits"}
+
+
+def cover(name):
+    """A square in a colour of its own."""
+    shade = bytes(60 + b % 160 for b in zlib.crc32(name.encode()).to_bytes(4, "big")[:3])
+    part = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    return b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", 64, 64, 8, 2, 0, 0, 0)) + part(b"IDAT", zlib.compress((b"\0" + shade * 64) * 64)) + part(b"IEND", b"")
+
+
 class Spotify:
     def __init__(self):
         self.lock = threading.RLock()
@@ -37,6 +50,12 @@ class Spotify:
         self.versions = dict.fromkeys(self.lists, 1)
         self.liked = [2, 40, 41]
         self.log = []
+        # What was played lately: a song and the address of what it was played from. "plays" in a script changes it.
+        self.recent = []
+        # How oEmbed answers: yes, slow, or failing. And what it was asked for.
+        self.oembed, self.named = "yes", []
+        # Who is signed in, or nobody once Spotify has ended the sign-in.
+        self.who = "me"
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), self.handler())
         self.server.daemon_threads = True
         self.address = f"http://127.0.0.1:{self.server.server_address[1]}"
@@ -57,6 +76,8 @@ class Spotify:
     def answer(self, how, path, query, body):
         """The status and the JSON for one request."""
         if path == "/api/token":
+            if not self.who:
+                return 400, dict(error="invalid_grant")
             if "grant_type=refresh_token" in body or "code=yes" in body:
                 scopes = "user-modify-playback-state ugc-image-upload"
                 return 200, dict(access_token="invented", refresh_token="invented-too", expires_in=3600, scope=scopes)
@@ -83,12 +104,17 @@ class Spotify:
                 run = songs[start:start + n]
                 songs[:] = songs[:before] + run + songs[before:start] + songs[start + n:] if before < start else songs[:start] + songs[start + n:before] + run + songs[before:]
             return 200, self.changed(name)
+        if path.startswith("/playlists/37i9"):
+            # Spotify keeps its own from personal apps.
+            return 404, dict(error=dict(status=404, message="Resource not found"))
         if path == "/me":
-            return 200, dict(id="me", display_name="me")
+            return 200, dict(id=self.who, display_name=self.who)
         if path == "/me/playlists":
             return 200, self.page([self.about(n) for n in self.lists], query)
         if path == "/me/tracks":
             return 200, self.page([dict(added_at="2026-12-01T10:00:00Z", track=song(n)) for n in self.liked], query)
+        if path == "/me/player/recently-played":
+            return 200, dict(items=[dict(track=song(n), context=dict(uri=where) if where else None) for n, where in self.recent])
         if path.startswith("/me/library"):
             asked = [number(u) for u in query["uris"][0].split(",") if u.startswith("spotify:track:")]
             if path.endswith("/contains"):
@@ -110,11 +136,27 @@ class Spotify:
                 asked = urlparse(self.path)
                 if asked.path == "/soloist.tgz":
                     return self.give(200, "application/gzip", soloist())
+                if asked.path.endswith(".png"):
+                    return self.give(200, "image/png", cover(asked.path))
+                if asked.path == "/oembed":
+                    return self.name(parse_qs(asked.query)["url"][0])
                 with spotify.lock:
                     status, json_ = spotify.answer(self.command, asked.path, parse_qs(asked.query), body)
                     if self.command != "GET" and asked.path != "/api/token":
                         spotify.log.append(f"{self.command} {asked.path}{'?' + asked.query if asked.query else ''} {body}".strip())
                 self.give(status, "application/json", json.dumps(json_).encode())
+
+            def name(self, page):
+                id = page.rsplit("/", 1)[1]
+                spotify.named.append(id + (" with a token" if self.headers.get("Authorization") else ""))
+                if spotify.oembed == "slow":
+                    time.sleep(6)
+                if spotify.oembed == "failing":
+                    return self.give(504, "text/plain", b"upstream request timeout")
+                if id not in MIXES:
+                    return self.give(404, "text/plain", b"")
+                kind = "charts-images" if id == CHART else "mix"
+                self.give(200, "application/json", json.dumps(dict(title=MIXES[id], type="rich", thumbnail_url=f"{spotify.address}/{kind}/{id}.png")).encode())
 
             def give(self, status, kind, data):
                 self.send_response(status)

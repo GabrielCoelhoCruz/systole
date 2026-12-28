@@ -218,6 +218,10 @@ pub fn on_done(this: Obj, cmd: Sel, session: Obj, task: Obj, problem: Obj) needs
         home_part(this, what, json, code)
         return
     }
+    if has_start(what, c"mix ") {
+        mix_named(this, what, json, code)
+        return
+    }
     if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"strip ")) {
         // Without an answer it is asked again, and the page stays as it is until then.
         if page_waits(this, what) && !lost { strip_arrived(this, json) }
@@ -459,7 +463,7 @@ fn is_broken(one: Obj) -> bool needs { Rt } { gi(one, c"status") == 2 || moo(m(o
 fn next_here(me: Obj) -> Obj needs { Rt } {
     if my_n(me, c"follow") == 1 || is_spotify(current(me)) || !m(my(me, c"player"), c"currentItem").ok() { return nil() }
     let queue = my(me, c"queue")
-    let next = item(queue, next_index(my_n(me, c"index"), count(queue), Repeat.from_i64(my_n(me, c"repeat")), true))
+    let next = item(queue, next_index(my_n(me, c"index"), count(queue), repeats(me), true))
     if is_spotify(next) { nil() } else { at(next, c"url") }
 }
 /// Lets go of the song that waits, and stops what is still loading of it.
@@ -508,6 +512,7 @@ fn start(me: Obj) needs { Rt } {
     let track = current(me)
     if !track.ok() { return }
     drop_early(me)
+    drop_radio(me)
     save_list(me, c"queue")
     // A song picked while Soloist is away starts at its beginning, not where the last one was.
     let held = my(me, c"goOnAt").ok()
@@ -533,6 +538,7 @@ fn start(me: Obj) needs { Rt } {
 
 fn toggle(me: Obj) needs { Rt } {
     let player = my(me, c"player")
+    if quiet_radio(me) { return }
     if my(me, c"pickBy").ok() { drop_early(me) } else if !current(me).ok() { choose(me, my(me, c"rowsLarge"), 0) } else if is_spotify(current(me)) {
         // With nothing loaded yet, as after a restart, the song has to be asked for by name.
         if my_n(me, c"spPlaying") == 1 {
@@ -550,12 +556,14 @@ fn toggle(me: Obj) needs { Rt } {
 }
 
 fn advance(me: Obj, ended: bool) needs { Rt } {
+    drop_radio(me)
     if my_n(me, c"follow") == 1 {
         drop_early(me)
         say(me, c"skip_next")
         return
     }
-    let next = next_index(my_n(me, c"index"), count(my(me, c"queue")), Repeat.from_i64(my_n(me, c"repeat")), ended)
+    let next = next_index(my_n(me, c"index"), count(my(me, c"queue")), repeats(me), ended)
+    if next < 0 && radio_at_end(me) { return }
     if next < 0 && keep_going(me) { next = my_n(me, c"index") + 1 }
     if next < 0 { return }
     keep_n(me, c"index", next)
@@ -563,6 +571,7 @@ fn advance(me: Obj, ended: bool) needs { Rt } {
 }
 
 fn back(me: Obj) needs { Rt } {
+    drop_radio(me)
     if my_n(me, c"follow") == 1 {
         drop_early(me)
         say(me, c"skip_prev")
@@ -632,10 +641,14 @@ fn enqueue(me: Obj, songs: Obj, next: bool) needs { Rt } {
         if count(straight) > 0 { let _ = Rt.send_oi(straight, Rt.sel(c"insertObject:atIndex:"), item(songs, i), back + i) }
     }
 }
-/// Copies of songs that no longer say where they were started.
+/// Copies of songs that somebody queues by hand. They no longer say where they were started.
 fn loose(songs: Obj) -> Obj needs { Rt } {
     let out = list()
-    for i in 0..count(songs) { let _ = mo(out, c"addObject:", started_from(item(songs, i), nil())) }
+    for i in 0..count(songs) {
+        let song = started_from(item(songs, i), nil())
+        put(song, c"byHand", num(1))
+        let _ = mo(out, c"addObject:", song)
+    }
     out
 }
 
@@ -677,6 +690,7 @@ fn choose(me: Obj, rows: Obj, row: i64) needs { Rt } {
     }
     own_options(me)
     keep_n(me, c"follow", 0)
+    let _ = keep(me, c"radioAfter", nil())
     // Episodes can sit among albums and artists, which don't play from a queue.
     let queue = list()
     // From the queue itself, each song keeps where it was started.
@@ -794,6 +808,8 @@ pub fn on_tick(this: Obj, cmd: Sel, timer: Obj) needs { Rt } {
     tick_stuck(this, Rt.media_time())
     tick_net(this, Rt.media_time())
     tick_spotify(this)
+    tick_radio(this)
+    tick_mixes(this)
     tick_again(this)
     tick_popover(this)
     tick_covers(this)

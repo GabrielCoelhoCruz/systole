@@ -1,0 +1,7 @@
+# Run with --spotify --soloist --home mixes. Spotify ended the sign-in.
+account
+expect Spotify signed Systole out
+refuse Made for you
+refuse Discover Weekly
+wait 3
+shot signed-out

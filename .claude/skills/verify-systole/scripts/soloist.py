@@ -9,6 +9,11 @@ and plays nothing, unless asked for `sound`. Systole starts it like the real one
   relink      it ends, and the next one starts as another release with the same name
   sound       with --tones: a program of its own plays the tones, so quietly that it can hardly be heard
   hush        that stops
+  mix ID      Spotify's playlist with this ID starts there
+  queue-song  somebody puts Phone Song 777 in the player's own queue
+  radio HOW   how the next radios go: yes, refused, silent, or late (it starts 7 seconds after it was asked for)
+The address of a radio, spotify:station:..., isn't in Spotify's documentation. What happens here is what others report of the real player:
+it opens with another song than the one it is about, and tells 49 more.
 """
 import base64, hashlib, json, os, re, signal, socket, struct, subprocess, sys, threading, time
 
@@ -48,6 +53,8 @@ os.rename(data + "/ws.tmp", data + "/ws.port")
 LENGTH = 200000
 now = dict(uri="", status="idle", pos=0, at=time.time())
 queued, ahead, lines = [], [], []
+radio = "yes"
+place = dict(uri="", name="")
 
 
 def song(n):
@@ -84,7 +91,7 @@ class Line:
 
     def state(self):
         idle = now["status"] == "idle"
-        self.send(dict(type="playback_state", status=now["status"], item=dict(uri="", decorations={}) if idle else entity(now["uri"]), position=position(), is_active=True, options=dict(shuffle=False, repeat="off")))
+        self.send(dict(type="playback_state", status=now["status"], item=dict(uri="", decorations={}) if idle else entity(now["uri"]), context=dict(uri=place["uri"], entity_type="", decorations=dict(identity=dict(name=place["name"])) if place["name"] else {}), position=position(), is_active=True, options=dict(shuffle=False, repeat="off")))
 
     def queue(self, most):
         every = [dict(source="queue", item=entity(u)) for u in queued] + [dict(source="context", item=entity(u)) for u in ahead]
@@ -101,6 +108,16 @@ class Line:
         if queued or ahead:
             uri = queued.pop(0) if queued else ahead.pop(0)
             self.start(song(int(uri[-6:]) + 900000) if release else uri)
+        else:
+            now.update(status="idle")
+            self.state()
+
+    def station(self, uri):
+        # What the person put in the player's queue stays. Each radio has songs of its own, by the last digits of what it is about.
+        first = 5000 + int(re.sub(r"\D", "", uri)[-3:] or 0) * 100
+        place.update(uri=uri, name="")
+        ahead[:] = [song(first + 1 + i) for i in range(49)]
+        self.start(song(first))
 
     def serve(self):
         key = re.search(r"Sec-WebSocket-Key: (\S+)", self.conn.recv(8192).decode(), re.I).group(1)
@@ -127,8 +144,23 @@ class Line:
             return self.state()
         if what == "get_queue":
             return self.queue(asked.get("limit", 0))
+        about = asked.get("uri", "")
+        if what == "play" and about.startswith("spotify:station:") and radio != "yes":
+            if radio == "refused":
+                return self.send(dict(type="error", message="invalid uri"))
+            self.send(dict(type="command_result", command=what))
+            if radio == "late":
+                threading.Timer(7, self.station, [about]).start()
+            return
         self.send(dict(type="command_result", command=what))
-        if what == "play" and asked.get("uri"):
+        if what == "play" and about.startswith("spotify:station:"):
+            self.station(about)
+        elif what == "play" and asked.get("uri"):
+            place.update(uri=about, name="")
+            if about.startswith("spotify:playlist:"):
+                queued.clear()
+                ahead[:] = [song(2001 + i) for i in range(29)]
+                return self.start(song(2000))
             queued.clear()
             ahead.clear()
             self.start(asked["uri"])
@@ -148,6 +180,7 @@ class Line:
 
 
 def phone():
+    global radio
     done = 0
     while True:
         time.sleep(0.02)
@@ -162,9 +195,20 @@ def phone():
                 time.sleep(0.02)
             line = lines[-1]
             if word == "follow":
+                place.update(uri="", name="")
                 queued.clear()
                 ahead[:] = [song(1001 + i) for i in range(int(n))]
                 line.start(song(1000))
+            elif word == "mix":
+                place.update(uri="spotify:playlist:" + n, name="")
+                queued.clear()
+                ahead[:] = [song(2001 + i) for i in range(29)]
+                line.start(song(2000))
+            elif word == "queue-song":
+                queued.append(song(777))
+                line.queue(10)
+            elif word == "radio":
+                radio = n
             elif word == "pair":
                 os.remove(unpaired)
                 line.sign_in()

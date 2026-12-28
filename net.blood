@@ -236,7 +236,7 @@ fn say_trying(me: Obj, now: f64) needs { Rt } {
     let all = my(me, c"flying")
     for i in 0..count(all) {
         let q = item(all, i)
-        if !has_start(my(q, c"what"), c"art ") && now - number(my(q, c"heard")) >= PATIENCE && (my_n(q, c"copies") > 1 || my_n(q, c"tried") == 1) && can_repeat(me, q, now) { trying = true }
+        if !has_start(my(q, c"what"), c"art ") && !has_start(my(q, c"what"), c"mix ") && now - number(my(q, c"heard")) >= PATIENCE && (my_n(q, c"copies") > 1 || my_n(q, c"tried") == 1) && can_repeat(me, q, now) { trying = true }
     }
     let shows = m(my(me, c"status"), c"stringValue")
     let ours = same(shows, trying_words())

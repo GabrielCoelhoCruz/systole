@@ -115,6 +115,7 @@ fn start_demo(me: Obj) needs { Rt } {
     let from = item(my(me, c"rowsLists"), 1)
     for i in 0..count(songs) { put(item(songs, i), c"from", source(7, at(from, c"list"), at(from, c"title"), at(from, c"art"))) }
     let home = keep(me, c"home", dict())
+    put(home, c"mixes", demo_rows(me, 140, c"mix", [(c"Monday finds", c"By Spotify"), (c"Your quiet hours", c"By Spotify"), (c"Fresh this Friday", c"By Spotify"), (c"Night drive mix", c"By Spotify"), (c"Slow and loud", c"By Spotify"), (c"One more coffee", c"By Spotify")]))
     put(home, c"recent", demo_rows(me, 60, c"album", [(c"Weather Systems", c"Vela Norte"), (c"Soft Machinery", c"Tin Cathedral"), (c"Coastline FM", c"Hollow Coast"), (c"Red Shift", c"Mira Quade"), (c"Small Hours", c"Oslo Parade"), (c"Lanterns", c"Ada Vermelho")]))
     put(home, c"fresh", demo_rows(me, 120, c"album", [(c"Aorta", c"Ada Vermelho"), (c"Night Bus", c"Oslo Parade"), (c"Pulse Theory", c"Mira Quade"), (c"Hums", c"Tin Cathedral"), (c"Low Tide", c"Hollow Coast"), (c"Orchards", c"The Quiet Engines")]))
     put(home, c"loved", demo_rows(me, 82, c"song", [(c"Old Friends, New Teeth", c"The Quiet Engines"), (c"Summer Static", c"Hollow Coast"), (c"Telephone Garden", c"Vela Norte"), (c"Ghost in the Gym", c"Oslo Parade"), (c"Velvet Alarm", c"Mira Quade"), (c"Kite Weather", c"Ada Vermelho")]))

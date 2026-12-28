@@ -1,0 +1,7 @@
+# Run with --spotify --soloist --home mixes-2. Somebody else is signed in now.
+account other
+expect Play Discover Weekly once in Spotify
+refuse Daily Mix 1
+refuse Release Radar
+wait 3
+shot other

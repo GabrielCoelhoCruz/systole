@@ -24,6 +24,7 @@ Six looks that move with the music, in the colours of the cover. One of them, Wo
 | Music without an account | Your files and Audius | Your files |
 | Visualizer | Six looks, one of them the lyrics | Five looks, and your own |
 | Ten-band equalizer | Yes | Yes |
+| Song and artist radio | Yes, through Soloist, by an address Spotify doesn't document | Song radio |
 | Lyrics in time | Yes, from LRCLIB, on a page of their own | Yes, from Spotify |
 | Sleep timer | Yes | No |
 | Sort a list and find in it | Yes | Yes |
@@ -83,6 +84,10 @@ check on your own Mac.
 - **[Audius](https://audius.co)**, an open catalogue, with no account, and the music in `~/Music`.
 - **A shuffle that remembers.** Songs you haven't heard in two weeks come first, and an artist's songs are kept apart.
 - **Forgotten music.** Home brings back songs you used to love and likes you forgot.
+- **Made for you.** The first row on Home keeps the mixes Spotify makes for you, such as Discover Weekly and Daily Mix, once you played them
+  or pasted their link. One click plays the whole mix.
+- **Song and artist radio.** Right-click a song or an artist and choose **Start radio**, or find it with Cmd-K. The song you chose plays first, and
+  songs you queued stay. When the queue ends, the radio of the last Spotify song follows. To turn that off, choose Playback, Keep playing when the queue ends.
 - **Your top music.** The songs and artists you played most in the last 4 weeks, 6 months or year.
 - **Where it plays from.** Under the song, the playlist, album or artist it was started from, one click away.
 - **A visualizer** (V) that fills the window: Flow, Heart, Groove, Veins and Ridges. Up and down change the look. With Reduce
@@ -106,7 +111,7 @@ check on your own Mac.
 
 This is a young app, first made in two days in December 2026. Playing Spotify songs, going on from one to the next and past the end of the
 queue, episodes, whole playlists, switching devices, choosing an output and changing your library were tried on a real account.
-Dragging songs into a new order and changing a cover were tried against a stand-in for Spotify.
+Dragging songs into a new order, changing a cover, Made for you and radios were tried against a stand-in for Spotify, not on a real account.
 Expect rough edges, and please open an issue when you find one.
 
 ## Connect Spotify
@@ -132,11 +137,16 @@ keychain. The Client ID isn't a secret.
 ## What it can't do
 
 Spotify's public tools for other apps leave these out: downloads for offline, crossfade,
-music videos, DJ, Blend, Jam, friends' activity, radio and podcast speed.
+music videos, DJ, Blend, Jam, friends' activity and podcast speed.
 They also can't make a playlist private, and a search stops at about 20 songs.
 
-Spotify also keeps Discover Weekly, Daily Mix, its recommendations and related artists from personal
-apps, so Home works its suggestions out from your recent plays, top songs and top artists.
+Spotify doesn't list Discover Weekly, Daily Mix and its other mixes for personal apps, nor their songs. Systole shows a mix only after you
+played it or pasted its link, and Spotify's player plays it. Recommendations and related artists are kept from personal apps too, so the
+other rows on Home are worked out from your recent plays, top songs and top artists.
+
+Radio isn't a promise. Soloist plays it from an address (`spotify:station:track:…`) that Spotify's documentation doesn't have, and Spotify can
+end that any day. Others report that it works. Here it was only tried against a stand-in, not on a real account. When a radio doesn't start, the
+song you chose plays by itself and Systole says so. When the queue ends, songs from Home follow instead.
 
 ## Letting Systole hear Spotify's songs
 
@@ -148,9 +158,11 @@ own files and Audius need no permission.
 ## What leaves this Mac
 
 With Lyrics on or the lyrics page open, the title and artist of each song go to [LRCLIB](https://lrclib.net), an open lyrics
-library. What you have heard is kept only on this Mac, for two months. So is the list of songs in your music
+library. Once a day, and when you find a new one, the link of each mix in Made for you goes to Spotify's public
+[oEmbed](https://developer.spotify.com/documentation/embeds/reference/oembed) page, which gives its name and cover. That request has no sign-in and no
+cookies, but the link itself is of your mix. What you have heard is kept only on this Mac, for two months. So is the list of songs in your music
 folders, in `~/Library/Application Support/Systole/local-songs.plist`, which lets them show at once. So is Home as you last saw it, which
-shows at launch while the new one loads, with the playlists in the sidebar; signing out deletes it. The queue, Favourites and the songs heard have files in the same folder.
+shows at launch while the new one loads, with the playlists in the sidebar and your mixes; signing out deletes it. The queue, Favourites and the songs heard have files in the same folder.
 
 ## Build
 
@@ -170,7 +182,7 @@ can't touch those of the Systole you use.
 `cocoa.blood` calls the Objective-C runtime directly, with no Swift. The only C is the names in `names.c`, and `ear.m`, which runs on macOS's sound threads. `player.blood` has the
 catalogue and playback, `net.blood` asks again when a server goes silent, `stuck.blood` does that for a song that plays, `scan.blood` the music on this Mac, `saves.blood` the files that keep the queue, Favourites, the songs heard and Liked songs, `spotify.blood` runs Soloist and talks to the Web API, `lists.blood`
 keeps the lists you opened in memory and checks them when you open them again, `home.blood`
-has Home and the album and artist pages, `extras.blood` the listening memory, lyrics and sleep timer, `library.blood`
+has Home and the album and artist pages, `mixes.blood` the mixes in Made for you, `radio.blood` radios, `extras.blood` the listening memory, lyrics and sleep timer, `library.blood`
 everything that changes your Spotify library, `edit.blood` picking songs and editing a playlist, `undo.blood` taking such changes back, `keys.blood` the table of all commands and
 their keys, `command.blood` the command menu, `setup.blood` the steps to connect Spotify, `sound.blood` this Mac's
 outputs and loudness, `ear.blood` what the music does, `shape.blood` the equalizer, `stage.blood` and `looks.blood` the visualizer, `lyrics.blood` the lyrics page, `view.blood` the window and the popover, and `queue.blood`
