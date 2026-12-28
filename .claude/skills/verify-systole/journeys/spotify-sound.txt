@@ -19,11 +19,14 @@ press Equalizer
 slide 1K hertz 6
 wait 2
 ear 3
-hears 1000 -64 -46
+# 1 kHz is as strong as before, and 125 Hz, which was as strong, 6 lower.
+speaks 1000 -57 -51
+speaks 125 -64 -57
 # The player stops making a sound: it is let go again.
 phone hush
 wait 5
 ear 1
+speaks 1000 -180 -180
 phone sound
 wait 2
 ear 3

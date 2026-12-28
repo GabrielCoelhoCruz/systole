@@ -56,7 +56,7 @@ E
 | `rows`, `text`, `controls` | list the songs, all words and all controls on screen. Start here when a name isn't found |
 | `remember X`, `same X`, `differs X` | keep the order of the songs on screen and compare it later, also after a relaunch |
 | `slide NAME VALUE` | moves a slider: `slide 1K hertz 6` |
-| `hears HZ LOW HIGH` | wants a tone in what the app hears between these, in dB. `-180` is nothing. Needs `--tones` |
+| `hears HZ LOW HIGH` | wants a tone in what the app hears between these, in dB. `-180` is nothing. Needs `--tones`. `speaks` is the same for what leaves through our speaker when Spotify's sound goes through the equalizer |
 | `ear N` | how far the app is with hearing Spotify's player: 0 off, 1 nothing yet, 2 it hears, 3 through the equalizer |
 | `shot X` | a picture of the window, or of the mini player while it is open |
 | `file F`, `file F KEY VALUE` | show a file the app saved, or want a value in it |

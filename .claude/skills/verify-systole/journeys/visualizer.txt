@@ -24,5 +24,5 @@ press Next
 wait 2
 hears 1000 -180 -180
 shot rest
-press Close the visualizer
+menu Search
 refuse "Close the visualizer"

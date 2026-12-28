@@ -148,24 +148,26 @@ fn made_up(at: f64) -> Vec<f32> {
 
 // ---- What the sound threads are asked for.
 
-/// Whether the equalizer or the visualizer needs to hear.
-fn hears(me: Obj) -> bool needs { Rt } { my_n(me, c"stageOn") == 1 || shapes() }
+/// Whether the equalizer or the visualizer needs to hear. A visualizer nobody can see doesn't.
+fn hears(me: Obj) -> bool needs { Rt } { my_n(me, c"stageSeen") == 1 || shapes() }
+/// Lets a song of our own player pass through us from its beginning.
+fn hear_song(me: Obj, one: Obj) needs { Rt } { if one.ok() && !is_demo() && hears(me) { Rt.ear_song(one) } }
 /// Tells the sound threads what is wanted now. Asked twice a second and after every change; the same again costs nothing.
 fn listen_in(me: Obj) needs { Rt } {
     if is_demo() { return }
     // Only our own player's songs pass through us. Soloist is heard from outside.
-    if hears(me) { for one in [my(me, c"playing"), my(me, c"upNext")] { if one.ok() { Rt.ear_song(one) } } }
+    for one in [my(me, c"playing"), my(me, c"upNext")] { hear_song(me, one) }
     let task = my(me, c"soloist")
     let pid = if task.ok() && gb(task, c"isRunning") { gi(task, c"processIdentifier") } else { 0 }
     let here = is_spotify(current(me)) && is_playing(me) && my_n(me, c"spHere") == 1
     // macOS can do that since 14.2, and Systole needs 15.
-    Rt.ear_want(pid.to_i32(), my_n(me, c"stageOn") == 1, shapes(), here, output())
+    Rt.ear_want(pid.to_i32(), my_n(me, c"stageSeen") == 1, shapes(), here, output())
 }
 /// Whether a Spotify song plays here and macOS lets nothing of it through to us.
 fn is_deaf(me: Obj) -> bool needs { Rt } {
     let quiet = is_spotify(current(me)) && is_playing(me) && my_n(me, c"spHere") == 1 && loudness() > 0.0 && Rt.ear_state() < 2
     // Once something came through, permission is there, and what is silent now is the song.
-    if Rt.ear_state() >= 2 { keep_n(me, c"earOnce", 1) }
+    if Rt.ear_state() >= 2 { keep_n(me, c"earOnce", 1) } else if Rt.ear_state() == 0 { keep_n(me, c"earOnce", 0) }
     keep_n(me, c"deaf", if my_n(me, c"earOnce") == 0 && quiet && hears(me) { my_n(me, c"deaf") + 1 } else { 0 })
     // Four seconds: a song can begin with silence, and macOS may be asking for permission still.
     my_n(me, c"deaf") > 8

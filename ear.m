@@ -21,7 +21,7 @@
 
 #define BANDS 10
 #define HEARD (1u << 13) // the last samples heard, for the pictures; a power of two
-#define PIPE (1u << 14)  // frames on their way from the tap to the speaker; a power of two
+#define PIPE (1u << 16)  // frames on their way from the tap to the speaker; a power of two
 #define MOST 16          // processes in one tap
 #define SECOND 1000000000ull
 
@@ -29,31 +29,43 @@ static uint64_t now_ns(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
 
 // ---- What was heard last, left and right in one.
 
-static _Atomic float heard[HEARD];
-static _Atomic uint64_t heard_n, heard_at;
-static _Atomic uint32_t heard_rate = 44100;
+// One for each sound thread, as two can run at once while one song gives way to another: our own player, the tap, and what
+// leaves through our speaker, which only the tests listen to.
+enum { SONG, TAP, SPOKEN };
+static struct heard {
+    _Atomic float all[HEARD];
+    _Atomic uint64_t n, at;
+    _Atomic uint32_t rate;
+} heard[3];
 
 // `step` is 2 when left and right lie in one buffer. A silent block isn't written: another player may be the one that plays.
-static bool hear(const float *left, const float *right, uint32_t step, uint32_t n, double rate) {
+static bool hear(int who, const float *left, const float *right, uint32_t step, uint32_t n, double rate) {
+    struct heard *h = &heard[who];
     bool sound = false;
     for (uint32_t i = 0; i < n && !sound; i++) sound = left[i * step] != 0 || right[i * step] != 0;
     if (!sound) return false;
-    uint64_t at = atomic_load_explicit(&heard_n, memory_order_relaxed);
+    uint64_t at = atomic_load_explicit(&h->n, memory_order_relaxed);
     for (uint32_t i = 0; i < n; i++)
-        atomic_store_explicit(&heard[(at + i) % HEARD], (left[i * step] + right[i * step]) / 2, memory_order_relaxed);
-    atomic_store_explicit(&heard_n, at + n, memory_order_release);
-    atomic_store_explicit(&heard_rate, (uint32_t)rate, memory_order_relaxed);
-    atomic_store_explicit(&heard_at, now_ns(), memory_order_relaxed);
+        atomic_store_explicit(&h->all[(at + i) % HEARD], (left[i * step] + right[i * step]) / 2, memory_order_relaxed);
+    atomic_store_explicit(&h->n, at + n, memory_order_release);
+    atomic_store_explicit(&h->rate, (uint32_t)rate, memory_order_relaxed);
+    atomic_store_explicit(&h->at, now_ns(), memory_order_relaxed);
     return true;
 }
 
 // The last `n` samples, oldest first, and their rate; 0 when nothing was heard for a tenth of a second.
-uint32_t systole_ear_heard(float *out, size_t n) {
-    uint64_t end = atomic_load_explicit(&heard_n, memory_order_acquire), at = atomic_load(&heard_at);
+static uint32_t last_heard(struct heard *h, float *out, size_t n) {
+    uint64_t end = atomic_load_explicit(&h->n, memory_order_acquire), at = atomic_load(&h->at);
     if (n > HEARD / 2 || end < n || !at || now_ns() > at + SECOND / 10) return 0;
-    for (size_t i = 0; i < n; i++) out[i] = atomic_load_explicit(&heard[(end - n + i) % HEARD], memory_order_relaxed);
-    return atomic_load(&heard_rate);
+    for (size_t i = 0; i < n; i++) out[i] = atomic_load_explicit(&h->all[(end - n + i) % HEARD], memory_order_relaxed);
+    return atomic_load(&h->rate);
 }
+// From whichever player made the last sound.
+uint32_t systole_ear_heard(float *out, size_t n) {
+    return last_heard(&heard[atomic_load(&heard[TAP].at) > atomic_load(&heard[SONG].at) ? TAP : SONG], out, n);
+}
+// Only the test driver asks for it, so the linker is told to keep it.
+__attribute__((used)) uint32_t systole_ear_spoken(float *out, size_t n) { return last_heard(&heard[SPOKEN], out, n); }
 
 // ---- The equalizer: ten bells an octave apart, and a limiter so that nothing clips.
 
@@ -123,6 +135,13 @@ static void shape(struct shape *s, float *left, float *right, uint32_t step, uin
     }
 }
 
+// The sound jumps to another place: what still rings from the old one goes, and the curve stays.
+static void forget_sound(struct shape *s) {
+    memset(s->z1, 0, sizeof s->z1);
+    memset(s->z2, 0, sizeof s->z2);
+    s->hold = 1;
+}
+
 void systole_ear_curve(const float *db, size_t n, bool on) {
     for (size_t i = 0; i < n && i < BANDS; i++) atomic_store(&wanted[i], fmaxf(-12, fminf(12, db[i])));
     atomic_store(&shaping, on);
@@ -148,9 +167,9 @@ static void song_ready(MTAudioProcessingTapRef tap, CMItemCount most, const Audi
     s->ours = f->mFormatID == kAudioFormatLinearPCM && (f->mFormatFlags & kAudioFormatFlagIsFloat) && f->mBitsPerChannel == 32 && f->mSampleRate >= 8000;
 }
 static void on_song(MTAudioProcessingTapRef tap, CMItemCount n, MTAudioProcessingTapFlags flags, AudioBufferList *list, CMItemCount *out, MTAudioProcessingTapFlags *said) {
-    (void)flags;
     struct song *s = MTAudioProcessingTapGetStorage(tap);
     if (MTAudioProcessingTapGetSourceAudio(tap, n, list, said, NULL, out) || !s->ours || !list->mNumberBuffers) return;
+    if ((*said | flags) & kMTAudioProcessingTapFlag_StartOfStream) forget_sound(&s->shape);
     uint32_t step = list->mBuffers[0].mNumberChannels, frames = (uint32_t)*out;
     float *left = list->mBuffers[0].mData, *right = step > 1 ? left + 1 : list->mNumberBuffers > 1 ? list->mBuffers[1].mData : left;
     if (!left || !right || !step || frames > list->mBuffers[0].mDataByteSize / 4 / step) return;
@@ -162,7 +181,7 @@ static void on_song(MTAudioProcessingTapRef tap, CMItemCount n, MTAudioProcessin
             shape(&s->shape, left + at, other, 1, some, s->rate);
         }
     } else shape(&s->shape, left, right, step, frames, s->rate);
-    hear(left, right, step, frames, s->rate);
+    hear(SONG, left, right, step, frames, s->rate);
 }
 
 static void pass(AVPlayerItem *one, AVAssetTrack *track) {
@@ -192,9 +211,12 @@ void systole_ear_song(void *item) {
     objc_setAssociatedObject(one, &asked, @YES, OBJC_ASSOCIATION_RETAIN);
     AVAsset *asset = one.asset;
     [asset loadTracksWithMediaType:AVMediaTypeAudio completionHandler:^(NSArray<AVAssetTrack *> *tracks, NSError *error) {
-        (void)error;
         AVAssetTrack *track = tracks.firstObject;
-        if (track) dispatch_async(dispatch_get_main_queue(), ^{ pass(one, track); });
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (track) pass(one, track);
+            // It couldn't be read this time: the next question tries again.
+            else if (error) objc_setAssociatedObject(one, &asked, nil, OBJC_ASSOCIATION_RETAIN);
+        });
     }];
 }
 
@@ -213,15 +235,15 @@ static uint32_t inside_n;
 static AudioDeviceIOProcID proc;
 static AudioUnit speaker;
 static double rate;
-static uint64_t opened;
+static uint64_t opened, plain_until;
 static bool through, proved;
 static _Atomic int32_t state;
-static _Atomic uint64_t tap_heard_at;
+static _Atomic uint64_t tap_heard_at, spoke_at; // when the tap last heard something, and when the speaker last took something
 
 static float pipe_[2 * PIPE];
 static _Alignas(128) _Atomic uint64_t pipe_in;
 static _Alignas(128) _Atomic uint64_t pipe_out;
-static _Atomic bool piping;
+static _Atomic bool piping, hushed;
 static bool filling;
 static struct shape tap_shape;
 
@@ -230,7 +252,7 @@ static OSStatus on_tap(AudioObjectID d, const AudioTimeStamp *now, const AudioBu
     if (!in->mNumberBuffers || in->mBuffers[0].mNumberChannels != 2 || !in->mBuffers[0].mData) return noErr;
     const float *from = in->mBuffers[0].mData;
     uint32_t n = in->mBuffers[0].mDataByteSize / 8;
-    if (hear(from, from + 1, 2, n, rate)) atomic_store_explicit(&tap_heard_at, now_ns(), memory_order_relaxed);
+    if (hear(TAP, from, from + 1, 2, n, rate)) atomic_store_explicit(&tap_heard_at, now_ns(), memory_order_relaxed);
     if (!atomic_load(&piping)) return noErr;
     uint64_t w = atomic_load_explicit(&pipe_in, memory_order_relaxed), room = PIPE - (w - atomic_load_explicit(&pipe_out, memory_order_acquire));
     if (n > room) n = (uint32_t)room;
@@ -245,20 +267,28 @@ static OSStatus on_tap(AudioObjectID d, const AudioTimeStamp *now, const AudioBu
 static OSStatus on_speaker(void *context, AudioUnitRenderActionFlags *flags, const AudioTimeStamp *at, UInt32 bus, UInt32 n, AudioBufferList *list) {
     (void)context; (void)flags; (void)at; (void)bus;
     float *to = list->mBuffers[0].mData;
+    if (atomic_load(&hushed)) { memset(to, 0, n * 8); return noErr; }
     uint64_t r = atomic_load_explicit(&pipe_out, memory_order_relaxed), ready = atomic_load_explicit(&pipe_in, memory_order_acquire) - r;
+    // Two rounds and a little lie ready, about 40 ms, and never more than the pipe can hold.
     uint64_t enough = (uint64_t)n * 2 + 1024;
+    if (enough > PIPE / 2) enough = PIPE / 2;
     if (filling && ready >= enough) filling = false;
-    // The two clocks drift apart: what has piled up is left out, once, instead of being heard later and later.
-    if (ready > enough * 4) { r += ready - enough; ready = enough; }
+    // After a stall far too much lies there: it is left out at once, or everything would be heard late from then on.
+    if (ready > enough * 4 || ready > PIPE - n) { r += ready - enough; ready = enough; }
+    // The clocks of the two devices drift apart by a hair. One frame more or less in a round makes up for it, and nobody hears that.
+    int hair = filling ? 0 : ready > enough * 2 ? 1 : ready < enough / 2 && ready >= n && n > 1 ? -1 : 0;
     uint32_t some = filling ? 0 : ready < n ? (uint32_t)ready : n;
     if (some < n) filling = true;
     for (uint32_t i = 0; i < some; i++) {
-        to[2 * i] = pipe_[2 * ((r + i) % PIPE)];
-        to[2 * i + 1] = pipe_[2 * ((r + i) % PIPE) + 1];
+        uint64_t from = r + (hair < 0 && i == n - 1 ? i - 1 : i);
+        to[2 * i] = pipe_[2 * (from % PIPE)];
+        to[2 * i + 1] = pipe_[2 * (from % PIPE) + 1];
     }
     memset(to + 2 * some, 0, (n - some) * 8);
-    atomic_store_explicit(&pipe_out, r + some, memory_order_release);
+    atomic_store_explicit(&pipe_out, r + some + (some == n ? hair : 0), memory_order_release);
+    if (some) atomic_store_explicit(&spoke_at, now_ns(), memory_order_relaxed);
     shape(&tap_shape, to, to + 1, 2, n, rate);
+    hear(SPOKEN, to, to + 1, 2, n, rate);
     return noErr;
 }
 
@@ -270,6 +300,7 @@ static OSStatus get(AudioObjectID o, AudioObjectPropertySelector what, UInt32 as
 // Core Audio's objects for this process and those it started. A process has one once it has touched sound.
 static uint32_t find(pid_t pid, AudioObjectID *out, uint32_t n, int depth) {
     AudioObjectID o = 0;
+    if (pid <= 1) return 0; // the children of these are every program there is
     if (n < MOST && !get(kAudioObjectSystemObject, kAudioHardwarePropertyTranslatePIDToProcessObject, sizeof pid, &pid, &o, sizeof o) && o) out[n++] = o;
     pid_t below[64];
     int many = depth < 3 ? proc_listchildpids(pid, below, sizeof below) : 0;
@@ -286,7 +317,8 @@ static AudioObjectID chosen_output(void) {
 }
 
 static void shut(void) {
-    // The tap goes first: from then on Soloist is heard by itself.
+    // Ours falls silent before the tap goes and Soloist is heard by itself: a gap of a moment, and no echo.
+    atomic_store(&hushed, true);
     if (proc) { AudioDeviceStop(device, proc); AudioDeviceDestroyIOProcID(device, proc); }
     if (device) AudioHardwareDestroyAggregateDevice(device);
     if (tap) AudioHardwareDestroyProcessTap(tap);
@@ -296,7 +328,7 @@ static void shut(void) {
     device = tap = speaker_id = 0;
     speaker = NULL;
     inside_n = 0;
-    through = false;
+    through = proved = false;
 }
 
 static OSStatus open_speaker(AudioObjectID to) {
@@ -310,6 +342,7 @@ static OSStatus open_speaker(AudioObjectID to) {
     if (!e) e = AudioUnitSetProperty(speaker, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0, &call, sizeof call);
     if (!e) e = AudioUnitInitialize(speaker);
     filling = true;
+    atomic_store(&hushed, false);
     memset(&tap_shape, 0, sizeof tap_shape);
     atomic_store(&pipe_out, atomic_load(&pipe_in));
     if (!e) e = AudioOutputUnitStart(speaker);
@@ -348,15 +381,17 @@ static OSStatus open_tap(const AudioObjectID *objects, uint32_t n, bool play) {
 
 // Looks at what is wanted and what is there, and does what is due. Answers in how many ms to look again; 0 ends it.
 static int look(void) {
+    // Read once: the app can change it at any moment.
     bool shapes = want_shape;
-    if (!want_pid || !(want_hear || shapes)) {
+    pid_t pid = want_pid;
+    if (pid <= 1 || !(want_hear || shapes)) {
         shut();
         atomic_store(&state, 0);
         return 0;
     }
-    uint64_t now = now_ns(), last = atomic_load(&tap_heard_at);
+    uint64_t now = now_ns(), last = atomic_load(&tap_heard_at), spoke = atomic_load(&spoke_at);
     AudioObjectID objects[MOST];
-    uint32_t n = find(want_pid, objects, 0, 0);
+    uint32_t n = find(pid, objects, 0, 0);
     if (!n) {
         shut();
         atomic_store(&state, 1);
@@ -365,18 +400,23 @@ static int look(void) {
     if (device && last > opened) proved = true;
     // It plays, and for seconds nothing came: permission is gone, or another program holds it. Better plain than silent.
     if (through && want_plays && now > opened + 3 * SECOND && now > last + 3 * SECOND) proved = false;
-    bool play = shapes && proved;
+    // Sound comes in, but the speaker takes none of it. Soloist plays by itself for a while before we try again.
+    if (through && last > opened && now > opened + SECOND && now < last + SECOND / 2 && now > spoke + SECOND) plain_until = now + 10 * SECOND;
+    bool play = shapes && proved && now > plain_until;
     AudioStreamBasicDescription f = {0};
-    bool good = device && play == through && n == inside_n && !memcmp(objects, inside, n * sizeof *objects)
-        && !get(tap, kAudioTapPropertyFormat, 0, NULL, &f, sizeof f) && f.mSampleRate == rate && (!play || speaker_id == chosen_output());
-    if (!good) {
+    bool same = device && n == inside_n && !memcmp(objects, inside, n * sizeof *objects) && !get(tap, kAudioTapPropertyFormat, 0, NULL, &f, sizeof f) && f.mSampleRate == rate;
+    if (!same || play != through || (through && speaker_id != chosen_output())) {
+        // Only a tap that is heard at this moment may give way to one that keeps Soloist back. Any other has to show first that it hears.
+        bool sure = play && same && !through;
         shut();
-        OSStatus e = open_tap(objects, n, play);
+        OSStatus e = open_tap(objects, n, sure);
         if (e) {
             shut();
+            if (sure) plain_until = now + 10 * SECOND;
             atomic_store(&state, e > 0 ? -e : e);
-            return 2000; // not over and over
+            return sure ? 20 : 2000; // not over and over
         }
+        proved = sure;
     }
     atomic_store(&state, through ? 3 : proved ? 2 : 1);
     return 250;
@@ -399,6 +439,7 @@ void systole_ear_want(int32_t pid, bool pictures, bool shapes, bool plays, void 
         atomic_store(&want_uid, uid ? CFStringCreateCopy(NULL, uid) : NULL);
         // The queue may be reading the old name: it goes after what is under way there.
         if (old && queue) dispatch_async(queue, ^{ CFRelease(old); });
+        else if (old) CFRelease(old);
     }
     if (!queue && !(pid && (pictures || shapes))) return;
     if (!queue) queue = dispatch_queue_create("systole.ear", DISPATCH_QUEUE_SERIAL);

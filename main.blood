@@ -64,6 +64,8 @@ pub fn on_act(this: Obj, cmd: Sel, sender: Obj) needs { Rt } {
     if tag == 27 { connect_dialog(this) }
     if tag == 28 {
         open_window(this)
+        // The field is behind the visualizer.
+        open_stage(this, false)
         let _ = mo(my(this, c"window"), c"makeFirstResponder:", my(this, c"searchLarge"))
     }
     // Only the big list can hold more than one pick.

@@ -17,7 +17,7 @@ swap() {
 # A copy of the package with the search in it, by name and bounds.
 copy() {
     mkdir "$work/$1"
-    cp "$root"/*.blood "$root"/*.c "$root"/package.lock "$work/$1/"
+    cp "$root"/*.blood "$root"/*.c "$root"/*.m "$root"/package.lock "$work/$1/"
     cp "$here/account_orders.blood" "$work/$1/account_orders_tests.blood"
     swap "$1" cocoa.blood '"SecItemAdd"' '"systole_vault_add"'
     swap "$1" cocoa.blood '"SecItemUpdate"' '"systole_vault_update"'

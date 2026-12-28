@@ -108,7 +108,7 @@ fn tint_stage(me: Obj, dt: f32) -> Vec<f32> needs { Rt } {
 /// The graphics chip, its queue and the program that draws. False when this Mac can't.
 fn ready_to_draw(me: Obj) -> bool needs { Rt } {
     if my(me, c"stagePipe").ok() { return true }
-    let chip = Rt.graphics()
+    let chip = m(Rt.graphics(), c"autorelease")
     if !chip.ok() { return false }
     let code = m(Rt.send_ooo(chip, Rt.sel(c"newLibraryWithSource:options:error:"), ns(LOOKS), nil(), nil()), c"autorelease")
     if !code.ok() { return false }
@@ -119,7 +119,7 @@ fn ready_to_draw(me: Obj) -> bool needs { Rt } {
     let _ = mi(mi(m(about, c"colorAttachments"), c"objectAtIndexedSubscript:", 0), c"setPixelFormat:", 80)
     let pipe = m(moo(chip, c"newRenderPipelineStateWithDescriptor:error:", about, nil()), c"autorelease")
     if !pipe.ok() { return false }
-    let _ = keep(me, c"stageChip", m(chip, c"autorelease"))
+    let _ = keep(me, c"stageChip", chip)
     let _ = keep(me, c"stageLine", m(m(chip, c"newCommandQueue"), c"autorelease"))
     let _ = keep(me, c"stagePipe", pipe)
     true
@@ -377,6 +377,7 @@ fn tick_stage(me: Obj) needs { Rt } {
     let seen = gi(my(me, c"window"), c"occlusionState") & 2 != 0
     let view = my(me, c"stageView")
     if view.ok() && gb(view, c"isPaused") != !(on && seen) { let _ = mb(view, c"setPaused:", !(on && seen)) }
+    keep_n(me, c"stageSeen", if on && seen { 1 } else { 0 })
     let deaf = is_deaf(me)
     keep_n(me, c"isDeaf", if deaf { 1 } else { 0 })
     let _ = mb(my(me, c"stageWord"), c"setHidden:", !(on && deaf))

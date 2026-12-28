@@ -122,9 +122,10 @@ static void run(NSString *line) {
         s.doubleValue = last.length ? [rest substringFromIndex:last.location].doubleValue : 0;
         if (s) [s sendAction:s.action to:s.target];
         say([s ? @"ok slide " : @"FAILED slide: no slider for " stringByAppendingString:rest]);
-    } else if ([verb isEqual:@"hears"]) {
+    } else if ([verb isEqual:@"hears"] || [verb isEqual:@"speaks"]) {
         // "hears 1000 -40 -20": how strong a tone is in what the app hears, in dB, between these. No speaker plays it here.
-        uint32_t (*heard)(float *, size_t) = dlsym(RTLD_DEFAULT, "systole_ear_heard");
+        // "speaks" is the same for what leaves through our own speaker, when Spotify's sound goes through the equalizer.
+        uint32_t (*heard)(float *, size_t) = dlsym(RTLD_DEFAULT, [verb isEqual:@"hears"] ? "systole_ear_heard" : "systole_ear_spoken");
         float all[2048];
         uint32_t rate = heard ? heard(all, 2048) : 0;
         double c = 0, s = 0, hz = rest.doubleValue;
@@ -132,7 +133,7 @@ static void run(NSString *line) {
         for (int i = 0; rate && i < 2048; i++) { double a = 2 * M_PI * hz * i / rate, w = 0.5 - 0.5 * cos(2 * M_PI * i / 2048); c += all[i] * w * cos(a); s += all[i] * w * sin(a); }
         double db = rate ? 20 * log10(hypot(c, s) * 4 / 2048 + 1e-9) : -180;
         BOOL good = heard && ends.count == 3 && db >= [ends[1] doubleValue] && db <= [ends[2] doubleValue];
-        say([NSString stringWithFormat:@"%@ hears %@: %.1f dB", good ? @"ok" : @"FAILED", rest, db]);
+        say([NSString stringWithFormat:@"%@ %@ %@: %.1f dB", good ? @"ok" : @"FAILED", verb, rest, db]);
     } else if ([verb isEqual:@"ear"]) {
         // "ear 3": how far it is with Spotify's player. 0 off, 1 nothing heard yet, 2 it hears, 3 it plays through the equalizer.
         int32_t (*state)(void) = dlsym(RTLD_DEFAULT, "systole_ear_state");
