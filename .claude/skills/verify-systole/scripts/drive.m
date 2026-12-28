@@ -187,11 +187,6 @@ static void run(NSString *line) {
         s.doubleValue = last.length ? [rest substringFromIndex:last.location].doubleValue : 0;
         if (s) [s sendAction:s.action to:s.target];
         say([s ? @"ok slide " : @"FAILED slide: no slider for " stringByAppendingString:rest]);
-    } else if ([verb isEqual:@"key"]) {
-        // "key 53" is a key going down, by its number, as the window gets it.
-        NSWindow *w = roots().firstObject.window;
-        [NSApp sendEvent:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:w.windowNumber context:nil characters:@"" charactersIgnoringModifiers:@"" isARepeat:NO keyCode:rest.intValue]];
-        say([@"ok key " stringByAppendingString:rest]);
     } else if ([verb isEqual:@"scroll"]) {
         // "scroll -300" turns the wheel this many points over the middle of the window, -300 being further down, on what is in front there.
         NSView *v = roots().firstObject, *under = [v hitTest:[v.superview convertPoint:NSMakePoint(NSMidX(v.bounds), NSMidY(v.bounds)) fromView:v]];

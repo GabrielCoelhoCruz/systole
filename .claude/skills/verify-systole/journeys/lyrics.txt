@@ -31,10 +31,10 @@ expect 0:05
 wait 0.6
 shot over-visualizer
 # Escape closes the lyrics first, then the visualizer.
-key 53
+key Escape
 refuse "Close the lyrics"
 expect "Close the visualizer"
-key 53
+key Escape
 refuse "Close the visualizer"
 # The menu opens it too. A song without lyrics says so.
 menu Lyrics
