@@ -1,0 +1,150 @@
+/// The equalizer: ten sliders and some ready-made curves, for every song that plays on this Mac. `ear.m` does the work on the sound.
+namespace systole
+
+const HZ: [std.ffi.CStr; 10] = [c"32", c"64", c"125", c"250", c"500", c"1K", c"2K", c"4K", c"8K", c"16K"]
+fn curve_names() -> Vec<std.ffi.CStr> { [c"Flat", c"More bass", c"Less bass", c"Voices", c"Bright", c"Soft", c"Rock", c"Electronic", c"Small speakers", c"Quiet listening"] }
+fn curve(n: u64) -> Vec<f64> {
+    if n == 1 { return [6.0, 5.0, 4.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] }
+    if n == 2 { return [-6.0, -5.0, -4.0, -2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] }
+    if n == 3 { return [-4.0, -3.0, -1.0, 1.0, 3.0, 4.0, 4.0, 3.0, 1.0, 0.0] }
+    if n == 4 { return [0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 4.0, 5.0, 6.0] }
+    if n == 5 { return [1.0, 1.0, 1.0, 0.0, 0.0, -1.0, -2.0, -3.0, -4.0, -5.0] }
+    if n == 6 { return [4.0, 3.0, 2.0, 0.0, -1.0, 0.0, 1.0, 3.0, 4.0, 4.0] }
+    if n == 7 { return [5.0, 5.0, 3.0, 0.0, -2.0, 0.0, 1.0, 2.0, 4.0, 4.0] }
+    if n == 8 { return [-8.0, -4.0, 4.0, 5.0, 2.0, 0.0, 1.0, 2.0, 1.0, 0.0] }
+    if n == 9 { return [6.0, 5.0, 3.0, 1.0, 0.0, 0.0, 0.0, 1.0, 3.0, 5.0] }
+    Vec.filled(10, 0.0)
+}
+/// The number of the ready-made curve these values are, or -1.
+fn curve_of(values: Vec<f64>) -> i64 {
+    for n in 0..curve_names().len() {
+        let one = curve(n)
+        let alike = true
+        for i in 0..10u64 { if one[i] - values[i] > 0.05 || values[i] - one[i] > 0.05 { alike = false } }
+        if alike { return n.to_i64() }
+    }
+    -1
+}
+
+fn shape_values() -> Vec<f64> needs { Rt } {
+    let kept = saved(c"shape")
+    let out: Vec<f64> = []
+    for i in 0..10i64 { out.push(if item(kept, i).ok() { std.num.clamp(number(item(kept, i)), -12.0, 12.0) } else { 0.0 }) }
+    out
+}
+fn is_shaping() -> bool needs { Rt } { saved(c"shaping").ok() && gi(saved(c"shaping"), c"integerValue") == 1 }
+/// Whether it changes anything: turned on, and not flat.
+fn shapes() -> bool needs { Rt } { is_shaping() && curve_of(shape_values()) != 0 }
+fn use_shape(me: Obj) needs { Rt } {
+    let db: Vec<f32> = []
+    for x in shape_values() { db.push(x.to_f32()) }
+    Rt.ear_curve(db, is_shaping())
+    listen_in(me)
+}
+fn save_shape(me: Obj, values: Vec<f64>) needs { Rt } {
+    let all = list()
+    for x in values { let _ = mo(all, c"addObject:", mf(cls(c"NSNumber"), c"numberWithDouble:", x)) }
+    save(c"shape", all)
+    // Whoever moves a slider wants to hear it.
+    save(c"shaping", num(1))
+    use_shape(me)
+}
+
+fn build_shape(me: Obj) needs { Rt } {
+    let all = stack(true, 12.0)
+    pad(all, 16.0, 18.0)
+    paint(all, deep(), 0.0)
+    let top = stack(false, 10.0)
+    let title = label(15.0, 0.4, foam())
+    write(title, k(c"Equalizer"))
+    add(top, title)
+    add(top, spacer())
+    let ready = keep(me, c"curves", m(new(c"NSPopUpButton"), c"autorelease"))
+    for name in curve_names() { let _ = mo(ready, c"addItemWithTitle:", k(name)) }
+    let _ = mo(ready, c"addItemWithTitle:", k(c"Your own"))
+    let _ = mo(ready, c"setAccessibilityLabel:", k(c"Curve"))
+    wire(me, ready, 205)
+    add(top, ready)
+    let on = keep(me, c"shapeOn", m(new(c"NSSwitch"), c"autorelease"))
+    let _ = mo(on, c"setAccessibilityLabel:", k(c"Equalizer on"))
+    wire(me, on, 204)
+    add(top, on)
+    add(all, top)
+    let row = stack(false, 6.0)
+    for i in 0..10u64 {
+        let one = stack(true, 6.0)
+        let _ = mi(one, c"setAlignment:", 9)
+        let s = m(new(c"NSSlider"), c"autorelease")
+        let _ = mb(s, c"setVertical:", true)
+        let _ = mf(s, c"setMinValue:", -12.0)
+        let _ = mf(s, c"setMaxValue:", 12.0)
+        let _ = mo(s, c"setAccessibilityLabel:", join(k(HZ[i]), k(c" hertz")))
+        size(s, c"heightAnchor", 132.0)
+        size(s, c"widthAnchor", 28.0)
+        wire(me, s, 206)
+        add(one, twin(me, c"bends", s))
+        let hz = digits(label(11.0, 0.0, mist()))
+        write(hz, k(HZ[i]))
+        add(one, hz)
+        add(row, one)
+    }
+    add(all, row)
+    track_width(top, all, 36.0)
+    let note = keep(me, c"shapeNote", words(me, c"", 208))
+    let _ = mb(note, c"setHidden:", true)
+    add(all, note)
+    let host = m(new(c"NSViewController"), c"autorelease")
+    let _ = mo(host, c"setView:", all)
+    let pop = keep(me, c"eqPop", m(new(c"NSPopover"), c"autorelease"))
+    let _ = mo(pop, c"setContentViewController:", host)
+    let _ = mi(pop, c"setBehavior:", 1)
+    let _ = mo(pop, c"setAppearance:", mo(cls(c"NSAppearance"), c"appearanceNamed:", k(c"NSAppearanceNameDarkAqua")))
+}
+fn show_shape(me: Obj) needs { Rt } {
+    let values = shape_values()
+    let which = curve_of(values)
+    let _ = mi(my(me, c"curves"), c"selectItemAtIndex:", if which < 0 { curve_names().len().to_i64() } else { which })
+    let _ = mi(my(me, c"shapeOn"), c"setState:", if is_shaping() { 1 } else { 0 })
+    let bends = my(me, c"bends")
+    for i in 0..count(bends) { let _ = mf(item(bends, i), c"setDoubleValue:", values[i.to_u64()]) }
+    let _ = mo(my(me, c"shapeKey"), c"setContentTintColor:", if shapes() { red() } else { mist() })
+}
+/// Says under the sliders why a Spotify song isn't changed by them.
+fn say_deaf(me: Obj, deaf: bool) needs { Rt } {
+    let note = my(me, c"shapeNote")
+    if !note.ok() { return }
+    let _ = mb(note, c"setHidden:", !(deaf && shapes()))
+    let _ = mo(note, c"setTitle:", k(c"Allow System Audio Recording for Spotify's songs…"))
+}
+fn shape_act(me: Obj, tag: i64, sender: Obj) needs { Rt } {
+    if tag == 203 {
+        if !my(me, c"eqPop").ok() { build_shape(me) }
+        let pop = my(me, c"eqPop")
+        if gb(pop, c"isShown") {
+            let _ = m(pop, c"close")
+            return
+        }
+        // While the visualizer covers the button, the popover hangs on the visualizer's own.
+        let from = if my_n(me, c"stageOn") == 1 { my(me, c"lookName") } else { my(me, c"shapeKey") }
+        let _ = Rt.send_popover(pop, Rt.sel(c"showRelativeToRect:ofView:preferredEdge:"), 0.0, 0.0, 0.0, 0.0, from, 3)
+    }
+    if tag == 204 {
+        save(c"shaping", num(gi(sender, c"state")))
+        use_shape(me)
+    }
+    if tag == 205 {
+        let n = gi(sender, c"indexOfSelectedItem")
+        if n >= 0 && n < curve_names().len().to_i64() { save_shape(me, curve(n.to_u64())) }
+    }
+    if tag == 206 {
+        let values: Vec<f64> = []
+        let bends = my(me, c"bends")
+        // Near the middle it snaps to nothing at all, which leaves the sound as it is.
+        for i in 0..count(bends) {
+            let v = gf(item(bends, i), c"doubleValue")
+            values.push(if v < 0.6 && v > -0.6 { 0.0 } else { v })
+        }
+        save_shape(me, values)
+    }
+    show_shape(me)
+}

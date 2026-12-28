@@ -4,6 +4,7 @@
 #import <AppKit/AppKit.h>
 #import <AVFoundation/AVFoundation.h>
 #import <MediaPlayer/MediaPlayer.h>
+#import <dlfcn.h>
 #import <objc/runtime.h>
 
 static NSInteger clickedRow = -1;
@@ -59,9 +60,19 @@ static void shoot(NSString *path) {
     // The main window, or the popover while it is open, drawn by the app itself. No screen recording and no permission.
     NSView *v = roots().firstObject;
     if (!v) { say(@"FAILED shot: no window"); return; }
+    // What the graphics chip draws isn't in such a picture, so the app is asked for a still one of the visualizer.
+    __block NSView *moving = nil;
+    walk(v, ^(NSView *sub) { if ([sub.className isEqual:@"MTKView"]) moving = sub; });
+    if (moving) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wundeclared-selector"
+        [(NSObject *)NSApp.delegate performSelector:@selector(still:) withObject:@"still"];
+#pragma clang diagnostic pop
+    }
     NSBitmapImageRep *rep = [v bitmapImageRepForCachingDisplayInRect:v.bounds];
     [v cacheDisplayInRect:v.bounds toBitmapImageRep:rep];
     BOOL ok = [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:path atomically:YES];
+    if (moving) { moving.hidden = NO; [moving.superview.subviews enumerateObjectsUsingBlock:^(NSView *sub, NSUInteger i, BOOL *stop) { if (i == 1) sub.hidden = YES; }]; }
     say([NSString stringWithFormat:@"%@ shot %@", ok ? @"ok" : @"FAILED", path]);
 }
 static void run(NSString *line) {
@@ -104,6 +115,30 @@ static void run(NSString *line) {
         say([@"text " stringByAppendingString:words(roots().firstObject)]);
     } else if ([verb isEqual:@"controls"]) {
         walk(roots().firstObject, ^(NSView *v) { if (nameOf(v)) say([NSString stringWithFormat:@"  %@ \"%@\"", v.className, nameOf(v)]); });
+    } else if ([verb isEqual:@"slide"]) {
+        // "slide 125 hertz 6" moves a slider to a value.
+        NSRange last = [rest rangeOfString:@" " options:NSBackwardsSearch];
+        NSSlider *s = last.length ? find([rest substringToIndex:last.location], NSSlider.class) : nil;
+        s.doubleValue = last.length ? [rest substringFromIndex:last.location].doubleValue : 0;
+        if (s) [s sendAction:s.action to:s.target];
+        say([s ? @"ok slide " : @"FAILED slide: no slider for " stringByAppendingString:rest]);
+    } else if ([verb isEqual:@"hears"] || [verb isEqual:@"speaks"]) {
+        // "hears 1000 -40 -20": how strong a tone is in what the app hears, in dB, between these. No speaker plays it here.
+        // "speaks" is the same for what leaves through our own speaker, when Spotify's sound goes through the equalizer.
+        uint32_t (*heard)(float *, size_t) = dlsym(RTLD_DEFAULT, [verb isEqual:@"hears"] ? "systole_ear_heard" : "systole_ear_spoken");
+        float all[2048];
+        uint32_t rate = heard ? heard(all, 2048) : 0;
+        double c = 0, s = 0, hz = rest.doubleValue;
+        NSArray *ends = [rest componentsSeparatedByString:@" "];
+        for (int i = 0; rate && i < 2048; i++) { double a = 2 * M_PI * hz * i / rate, w = 0.5 - 0.5 * cos(2 * M_PI * i / 2048); c += all[i] * w * cos(a); s += all[i] * w * sin(a); }
+        double db = rate ? 20 * log10(hypot(c, s) * 4 / 2048 + 1e-9) : -180;
+        BOOL good = heard && ends.count == 3 && db >= [ends[1] doubleValue] && db <= [ends[2] doubleValue];
+        say([NSString stringWithFormat:@"%@ %@ %@: %.1f dB", good ? @"ok" : @"FAILED", verb, rest, db]);
+    } else if ([verb isEqual:@"ear"]) {
+        // "ear 3": how far it is with Spotify's player. 0 off, 1 nothing heard yet, 2 it hears, 3 it plays through the equalizer.
+        int32_t (*state)(void) = dlsym(RTLD_DEFAULT, "systole_ear_state");
+        int is = state ? state() : -1;
+        say([NSString stringWithFormat:@"%@ ear %@: it is %d", state && is == rest.intValue ? @"ok" : @"FAILED", rest, is]);
     } else if ([verb isEqual:@"shot"]) shoot(rest);
     else if ([verb isEqual:@"quit"]) [NSApp terminate:nil];
     else say([@"FAILED unknown command " stringByAppendingString:line]);

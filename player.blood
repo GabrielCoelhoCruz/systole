@@ -420,6 +420,7 @@ fn put_on(me: Obj, address: Obj) needs { Rt } {
     let ready = my(me, c"upNext")
     let early = ready.ok() && same(my(ready, c"from"), address) && !is_broken(ready)
     let one = if early { ready } else { player_item(address) }
+    hear_song(me, one)
     // It plays now, so it doesn't wait any more.
     if early { let _ = keep(me, c"upNext", nil()) } else { drop_next(me) }
     // After a song in line the player is there already.
@@ -482,6 +483,7 @@ fn line_up(me: Obj, left: f64) needs { Rt } {
     if step == Line.Drop { drop_next(me) }
     if wanted.ok() && near != Near.Far && (step == Line.Load || step == Line.Drop) {
         load_ahead(keep(me, c"upNext", player_item(wanted)))
+        hear_song(me, my(me, c"upNext"))
     }
 }
 fn load_ahead(one: Obj) needs { Rt } {
@@ -793,6 +795,7 @@ pub fn on_tick(this: Obj, cmd: Sel, timer: Obj) needs { Rt } {
     tick_likes(this)
     tick_missed(this)
     tick_sleep(this)
+    tick_stage(this)
     tick_finder(this)
     ask_clock(this)
     note_heard(this)

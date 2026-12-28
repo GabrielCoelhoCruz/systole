@@ -26,5 +26,6 @@ One paragraph, then `Sub-features`, `How to get to it (user POV)`, `Driving it w
 - [Search](search.md): songs on this Mac, clearing, no network.
 - [Spotify's player](spotify-player.md): following a phone, what comes next, the button that connects.
 - [Mini player](mini-player.md): the player in the menu bar.
+- [Visualizer and equalizer](visualizer-and-equalizer.md): what is heard, what is changed, and Spotify's player.
 
 Not mapped yet: Home, artist and album pages, playlists, likes, lyrics, the sleep timer and outputs. `$v demo home` takes a picture of Home with invented music, and `likes`, `artist`, `podcasts`, `top` and `forgotten` of others. A picture shows the looks, not that anything works.

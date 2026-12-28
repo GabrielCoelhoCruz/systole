@@ -1,19 +1,34 @@
 #!/usr/bin/python3 -I
 """A stand-in for Soloist, Spotify's player. It speaks the messages of https://developer.spotify.com/documentation/soloist
-and plays nothing. Systole starts it like the real one. Lines in <data folder>/../phone.txt are what somebody does on a phone:
+and plays nothing, unless asked for `sound`. Systole starts it like the real one. Lines in <data folder>/../phone.txt are what somebody does on a phone:
   follow N    a playlist of N songs starts there
   queue       the player tells its next ten songs, as it does by itself
   near        the song that plays has 3 seconds left
   finish      it ends, and the next one starts
   relink      it ends, and the next one starts as another release with the same name
+  sound       with --tones: a program of its own plays the tones, so quietly that it can hardly be heard
+  hush        that stops
 """
-import base64, hashlib, json, os, re, signal, socket, struct, sys, threading, time
+import base64, hashlib, json, os, re, signal, socket, struct, subprocess, sys, threading, time
 
 data = sys.argv[sys.argv.index("--data-dir") + 1]
 home = os.path.dirname(data)
 log = open(home + "/soloist.log", "a", buffering=1)
 os.makedirs(data, exist_ok=True)
-signal.signal(signal.SIGTERM, lambda *a: os._exit(0))
+sounding = []
+
+
+def hush():
+    while sounding:
+        sounding.pop().kill()
+
+
+def leave(*_):
+    hush()
+    os._exit(0)
+
+
+signal.signal(signal.SIGTERM, leave)
 door = socket.socket()
 door.bind(("127.0.0.1", 0))
 door.listen(4)
@@ -143,6 +158,10 @@ def phone():
                 line.state()
             elif word in ("finish", "relink"):
                 line.next(word == "relink")
+            elif word == "sound":
+                sounding.append(subprocess.Popen(["/usr/bin/afplay", "-v", "0.02", home + "/tones.wav"]))
+            elif word == "hush":
+                hush()
         done = len(told)
 
 

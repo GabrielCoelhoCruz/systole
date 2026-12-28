@@ -1,0 +1,405 @@
+/// The visualizer: the whole window filled with a picture that moves with the music, in the colours of the cover. `looks.blood` has the
+/// pictures, `ear.blood` hears the music.
+namespace systole
+
+@repr(C) @derive(Copy) pub struct Spot { pub x: f64, pub y: f64 }
+
+fn look_names() -> Vec<std.ffi.CStr> { [c"Flow", c"Heart", c"Groove", c"Veins", c"Ridges"] }
+const LOOKS_N: i64 = 5
+
+/// How many numbers a look is given: size and time, the beat, which look, three colours and the parts of the spectrum.
+const NUMBERS: u64 = 88
+
+fn number_memory(me: Obj, name: std.ffi.CStr, n: u64) -> u64 needs { Rt } {
+    if !my(me, name).ok() { keep_n(me, name, Rt.calloc(n, 4).to_i64()) }
+    my_n(me, name).to_u64()
+}
+
+// ---- The colours of a cover.
+
+/// Three colours of a picture, from its pixels (red, green, blue, and one more): the ones there is most of, vivid ones first.
+fn main_colours(pixels: Vec<u8>) -> Vec<f32> {
+    // For each of 24 hues: how much of it, and the sum of its colours.
+    let much: Vec<f32> = Vec.filled(24, 0.0)
+    let sums: Vec<f32> = Vec.filled(72, 0.0)
+    let all: f32 = 0.0
+    let i: u64 = 0
+    while i + 3 < pixels.len() {
+        let r = pixels[i].to_u64().to_f32() / 255.0
+        let g = pixels[i + 1].to_u64().to_f32() / 255.0
+        let b = pixels[i + 2].to_u64().to_f32() / 255.0
+        i += 4
+        let top = std.num.max(r, std.num.max(g, b))
+        let span = top - std.num.min(r, std.num.min(g, b))
+        if top < 0.12 || span < 0.10 { continue }
+        let sixth = if top == r { (g - b) / span + 6.0 } else if top == g { (b - r) / span + 2.0 } else { (r - g) / span + 4.0 }
+        let hue = (sixth * 4.0).to_u64() % 24
+        let weight = span * span * top
+        much[hue] = much[hue] + weight
+        for c in 0..3u64 { sums[hue * 3 + c] = sums[hue * 3 + c] + weight * (if c == 0 { r } else if c == 1 { g } else { b }) }
+        all += weight
+    }
+    let out: Vec<f32> = []
+    let taken: Vec<u64> = []
+    for _turn in 0..3 {
+        let best: u64 = 24
+        for h in 0..24u64 {
+            let free = true
+            for t in taken {
+                let apart = if h > t { h - t } else { t - h }
+                if apart < 3 || apart > 21 { free = false }
+            }
+            if free && much[h] > all * 0.04 && much[h] > 0.5 && (best == 24 || much[h] > much[best]) { best = h }
+        }
+        if best == 24 { break }
+        taken.push(best)
+        // As bright as it can be with the same hue, and never pale: it lights a dark picture.
+        let r = sums[best * 3]
+        let g = sums[best * 3 + 1]
+        let b = sums[best * 3 + 2]
+        let top = std.num.max(r, std.num.max(g, b))
+        for x in [r, g, b] { out.push(std.num.max(x / top, 0.05) * 0.95) }
+    }
+    // A cover without colour gets the app's own red. One with a single colour gets two shades of it.
+    if out.is_empty() { for x in [0.95f32, 0.20, 0.28] { out.push(x) } }
+    let r = out[0]
+    let g = out[1]
+    let b = out[2]
+    if out.len() < 6 { for x in [r * 0.75 + b * 0.2, g * 0.55 + 0.02, b * 0.75 + r * 0.3] { out.push(x) } }
+    if out.len() < 9 { for x in [r * 0.4 + 0.6, g * 0.4 + 0.45, b * 0.4 + 0.4] { out.push(x) } }
+    out
+}
+fn cover_colours(image: Obj) -> Vec<f32> needs { Rt } {
+    let rep = item(m(little(image), c"representations"), 0)
+    let pixels: Vec<u8> = []
+    if is_a(rep, c"NSBitmapImageRep") && gi(rep, c"bitsPerPixel") == 32 && gi(rep, c"pixelsHigh") == 72 {
+        pixels = Vec.filled((gi(rep, c"bytesPerRow") * 72).to_u64(), 0)
+        let n = pixels.len()
+        Rt.copy_in(m(rep, c"bitmapData").raw, mut pixels.items.slice_mut(0, n))
+    }
+    main_colours(pixels)
+}
+/// The colours go over into those of a new song's cover in about a second.
+fn tint_stage(me: Obj, dt: f32) -> Vec<f32> needs { Rt } {
+    let address = at(current(me), c"art")
+    if !my(me, c"stageArt").ok() || !same(address, my(me, c"stageArt")) {
+        let image = if text_of(address) { mo(my(me, c"covers"), c"objectForKey:", address) } else { nil() }
+        // Until the cover is there, the last colours stay.
+        if image.ok() || !text_of(address) {
+            let _ = keep(me, c"stageArt", if text_of(address) { address } else { nil() })
+            let _ = Rt.floats_out(number_memory(me, c"stageInk", 18), if image.ok() { cover_colours(image) } else { main_colours([]) }, 36)
+        }
+    }
+    let kept: Vec<f32> = Vec.filled(18, 0.0)
+    let spot = number_memory(me, c"stageInk", 18)
+    let _ = Rt.floats_in(mut kept, spot, 72)
+    if kept[0] == 0.0 {
+        let first = main_colours([])
+        for i in 0..9 { kept[i] = first[i] }
+    }
+    let part = if kept[9] == 0.0 { 1.0 } else { share(dt, 0.5) }
+    for i in 0..9u64 { kept[i + 9] = kept[i + 9] + (kept[i] - kept[i + 9]) * part }
+    let _ = Rt.floats_out(spot, kept, 72)
+    kept.slice(9, 18)
+}
+
+// ---- Drawing.
+
+/// The graphics chip, its queue and the program that draws. False when this Mac can't.
+fn ready_to_draw(me: Obj) -> bool needs { Rt } {
+    if my(me, c"stagePipe").ok() { return true }
+    let chip = m(Rt.graphics(), c"autorelease")
+    if !chip.ok() { return false }
+    let code = m(Rt.send_ooo(chip, Rt.sel(c"newLibraryWithSource:options:error:"), ns(LOOKS), nil(), nil()), c"autorelease")
+    if !code.ok() { return false }
+    let about = m(new(c"MTLRenderPipelineDescriptor"), c"autorelease")
+    let _ = mo(about, c"setVertexFunction:", m(mo(code, c"newFunctionWithName:", k(c"whole")), c"autorelease"))
+    let _ = mo(about, c"setFragmentFunction:", m(mo(code, c"newFunctionWithName:", k(c"colour")), c"autorelease"))
+    // 80 is blue, green, red and alpha, a byte each.
+    let _ = mi(mi(m(about, c"colorAttachments"), c"objectAtIndexedSubscript:", 0), c"setPixelFormat:", 80)
+    let pipe = m(moo(chip, c"newRenderPipelineStateWithDescriptor:error:", about, nil()), c"autorelease")
+    if !pipe.ok() { return false }
+    let _ = keep(me, c"stageChip", chip)
+    let _ = keep(me, c"stageLine", m(m(chip, c"newCommandQueue"), c"autorelease"))
+    let _ = keep(me, c"stagePipe", pipe)
+    true
+}
+
+/// The numbers for the next picture: it hears the music and moves everything on by the time since the last.
+fn next_numbers(me: Obj, w: f64, h: f64) -> Vec<f32> needs { Rt } {
+    let now = Rt.media_time()
+    let last = if my(me, c"stageAt").ok() { number(my(me, c"stageAt")) } else { now - 0.016 }
+    let _ = keep(me, c"stageAt", mf(cls(c"NSNumber"), c"numberWithDouble:", now))
+    let dt = std.num.clamp(now - last, 0.001, 0.1).to_f32()
+    let spot = number_memory(me, c"stageSense", SENSED)
+    let kept: Vec<f32> = Vec.filled(SENSED, 0.0)
+    let _ = Rt.floats_in(mut kept, spot, SENSED * 4)
+    let s = sense_of(kept)
+    if is_demo() {
+        // Two seconds of the invented music, so that a single picture shows it in full swing.
+        if s.flow == 0.0 {
+            let begin = position(me)
+            for i in 0..60 { s.take(made_up(begin + i.to_f64() / 30.0), 44100, 0.033) }
+        } else { s.take(made_up(position(me)), 44100, dt) }
+    } else {
+        let samples: Vec<f32> = Vec.filled(LOOK, 0.0)
+        let rate = Rt.ear_heard(mut samples)
+        s.take(samples, rate.to_u64(), dt)
+    }
+    // Someone who asked macOS for less motion gets slow pictures without flashes.
+    let calm = gb(m(cls(c"NSWorkspace"), c"sharedWorkspace"), c"accessibilityDisplayShouldReduceMotion")
+    let kick = if calm { 0.0 } else { s.kick }
+    let _ = Rt.floats_out(spot, s.numbers(), SENSED * 4)
+    let since = (now - number(my(me, c"lookAt"))).to_f32()
+    let fade = if my(me, c"lookAt").ok() { std.num.clamp(since / 0.5, 0.0, 1.0) } else { 1.0 }
+    let slow: f32 = if calm { 0.3 } else { 1.0 }
+    // The time starts over each hour: a graphics chip counts in few digits.
+    let out: Vec<f32> = [w.to_f32(), h.to_f32(), (now % 3600.0).to_f32() * slow, s.flow * slow, s.bass, s.mid, s.high, kick, s.level, my_n(me, c"look").to_f64().to_f32(), fade, 0.0]
+    let ink = tint_stage(me, dt)
+    for i in 0..3u64 {
+        for c in 0..3u64 { out.push(ink[i * 3 + c]) }
+        out.push(1.0)
+    }
+    for x in s.parts { out.push(x) }
+    out
+}
+fn draw_look(me: Obj, orders: Obj, pass: Obj, told: Vec<f32>) needs { Rt } {
+    let pen = mo(orders, c"renderCommandEncoderWithDescriptor:", pass)
+    let _ = mo(pen, c"setRenderPipelineState:", my(me, c"stagePipe"))
+    let _ = Rt.send_floats(pen, Rt.sel(c"setFragmentBytes:length:atIndex:"), told, NUMBERS * 4, 0)
+    // One triangle, larger than the picture.
+    let _ = Rt.send_uuu(pen, Rt.sel(c"drawPrimitives:vertexStart:vertexCount:"), 3, 0, 3)
+    let _ = m(pen, c"endEncoding")
+}
+
+/// Asked for by the view before each picture on screen.
+@c_fn("systole_draw")
+pub fn on_draw(this: Obj, cmd: Sel, view: Obj) needs { Rt } {
+    if my_n(this, c"stageOn") == 0 { return }
+    let box = mo(view, c"valueForKey:", k(c"bounds"))
+    // The pictures are soft, so a point needs one pixel, not the four of a sharp screen, and a huge window needs no more than this.
+    let fit = std.num.min(1.0, 1600.0 / std.num.max(part(box, 2), 1.0))
+    let w = std.num.max((part(box, 2) * fit).floor(), 1.0)
+    let h = std.num.max((part(box, 3) * fit).floor(), 1.0)
+    let have = mo(view, c"valueForKey:", k(c"drawableSize"))
+    if part(have, 0) != w || part(have, 1) != h { let _ = Rt.send_ff(view, Rt.sel(c"setDrawableSize:"), w, h) }
+    let pass = m(view, c"currentRenderPassDescriptor")
+    let page = m(view, c"currentDrawable")
+    if pass.ok() && page.ok() {
+        let orders = m(my(this, c"stageLine"), c"commandBuffer")
+        draw_look(this, orders, pass, next_numbers(this, w, h))
+        let _ = mo(orders, c"presentDrawable:", page)
+        let _ = m(orders, c"commit")
+    }
+    rest_controls(this)
+}
+/// The view tells of a new size as well, which `on_draw` sees by itself.
+@c_fn("systole_still")
+pub fn on_still(this: Obj, cmd: Sel, view: Obj) needs { Rt } { if is_a(view, c"NSString") { hang_still(this) } }
+
+/// One picture of the look, drawn into an image: `cacheDisplayInRect:` can't see what the graphics chip put on screen.
+fn still(me: Obj, w: i64, h: i64) -> Obj needs { Rt } {
+    let kind = Rt.send_uuub(cls(c"MTLTextureDescriptor"), Rt.sel(c"texture2DDescriptorWithPixelFormat:width:height:mipmapped:"), 80, w.to_u64(), h.to_u64(), false)
+    // Drawn on and read back.
+    let _ = mi(kind, c"setUsage:", 5)
+    let _ = mi(kind, c"setStorageMode:", 0)
+    let page = m(mo(my(me, c"stageChip"), c"newTextureWithDescriptor:", kind), c"autorelease")
+    let pass = m(cls(c"MTLRenderPassDescriptor"), c"renderPassDescriptor")
+    let to = mi(m(pass, c"colorAttachments"), c"objectAtIndexedSubscript:", 0)
+    let _ = mo(to, c"setTexture:", page)
+    let _ = mi(to, c"setStoreAction:", 1)
+    let told = next_numbers(me, w.to_f64(), h.to_f64())
+    told[11] = 1.0
+    let orders = m(my(me, c"stageLine"), c"commandBuffer")
+    draw_look(me, orders, pass, told)
+    let _ = m(orders, c"commit")
+    let _ = m(orders, c"waitUntilCompleted")
+    let rep = m(Rt.send_rep(m(cls(c"NSBitmapImageRep"), c"alloc"), Rt.sel(c"initWithBitmapDataPlanes:pixelsWide:pixelsHigh:bitsPerSample:samplesPerPixel:hasAlpha:isPlanar:colorSpaceName:bytesPerRow:bitsPerPixel:"), 0, w, h, 8, 4, true, false, k(c"NSDeviceRGBColorSpace"), w * 4, 32), c"autorelease")
+    // Where it starts and how large it is, six numbers, handed over by their address.
+    let area = Rt.calloc(6, 8)
+    defer Rt.free(area)
+    for pair in [(3u64, w.to_u64()), (4u64, h.to_u64()), (5u64, 1u64)] { poke(area + pair.0 * 8, pair.1, 8) }
+    let _ = Rt.send_uuuu(page, Rt.sel(c"getBytes:bytesPerRow:fromRegion:mipmapLevel:"), m(rep, c"bitmapData").raw, w.to_u64() * 4, area, 0)
+    let image = m(Rt.send_ff(m(cls(c"NSImage"), c"alloc"), Rt.sel(c"initWithSize:"), w.to_f64(), h.to_f64()), c"autorelease")
+    let _ = mo(image, c"addRepresentation:", rep)
+    image
+}
+/// Puts such a picture where the moving one is, for the demo and for the tests that take pictures.
+fn hang_still(me: Obj) needs { Rt } {
+    if my_n(me, c"stageOn") == 0 || !my(me, c"stagePipe").ok() { return }
+    let view = my(me, c"stageView")
+    let _ = m(m(my(me, c"window"), c"contentView"), c"layoutSubtreeIfNeeded")
+    let box = mo(my(me, c"stage"), c"valueForKey:", k(c"bounds"))
+    let image = still(me, std.num.max(part(box, 2).to_i64(), 1) * 2, std.num.max(part(box, 3).to_i64(), 1) * 2)
+    let sheet = my(me, c"stageStill")
+    let _ = mo(m(sheet, c"layer"), c"setContents:", image)
+    let _ = mb(sheet, c"setHidden:", false)
+    let _ = mb(view, c"setHidden:", true)
+}
+
+// ---- The stage itself.
+
+/// Everything on it but the picture: it goes away while the pointer rests.
+fn stage_controls(me: Obj) -> Obj needs { Rt } {
+    let all = stack(true, 14.0)
+    pad(all, 28.0, 32.0)
+    let top = stack(false, 16.0)
+    let _ = mi(top, c"setAlignment:", 4)
+    add(top, twin(me, c"arts", picture(92.0, 8.0)))
+    let names = stack(true, 4.0)
+    add(names, twin(me, c"titles", label(28.0, 0.4, foam())))
+    add(names, twin(me, c"artists", label(14.0, 0.0, rgb(214.0, 214.0, 214.0))))
+    add(top, names)
+    add(all, top)
+    let row = stack(false, 14.0)
+    add(row, transport(me))
+    add(row, timeline(me, 420.0))
+    add(row, twin(me, c"hearts", button(me, c"heart", c"Like", 15.0, 6)))
+    add(row, spacer())
+    add(row, stage_button(me, c"chevron.left", c"Look before", 202))
+    let name = keep(me, c"lookName", label(12.0, 0.23, foam()))
+    let _ = mi(name, c"setAlignment:", 1)
+    size(name, c"widthAnchor", 58.0)
+    add(row, name)
+    add(row, stage_button(me, c"chevron.right", c"Next look", 201))
+    add(row, stage_button(me, c"arrow.up.left.and.arrow.down.right", c"Full screen", 207))
+    add(row, stage_button(me, c"xmark", c"Close the visualizer", 200))
+    add(all, row)
+    track_width(row, all, 64.0)
+    all
+}
+fn stage_button(me: Obj, icon: std.ffi.CStr, name: std.ffi.CStr, tag: i64) -> Obj needs { Rt } {
+    let b = button(me, icon, name, 13.0, tag, 28.0)
+    let _ = mo(b, c"setContentTintColor:", foam())
+    b
+}
+/// Built with the window, so that its names and controls are kept up to date with the others. The picture comes when it is opened.
+fn build_stage(me: Obj, whole: Obj) needs { Rt } {
+    let stage = keep(me, c"stage", m(new(c"NSView"), c"autorelease"))
+    paint(stage, ink(), 0.0)
+    let sheet = keep(me, c"stageStill", m(new(c"NSView"), c"autorelease"))
+    paint(sheet, ink(), 0.0)
+    let _ = mo(m(sheet, c"layer"), c"setContentsGravity:", k(c"resizeAspectFill"))
+    let _ = mb(sheet, c"setHidden:", true)
+    fill(sheet, stage)
+    let over = keep(me, c"stageOver", m(new(c"NSView"), c"autorelease"))
+    // Dark at the bottom, so that the words can be read over any picture.
+    let shade = m(cls(c"CAGradientLayer"), c"layer")
+    let dark = list()
+    for a in [0.0f64, 0.78] { let _ = mo(dark, c"addObject:", m(Rt.send_4f(cls(c"NSColor"), Rt.sel(c"colorWithSRGBRed:green:blue:alpha:"), 0.0, 0.0, 0.0, a), c"CGColor")) }
+    let _ = mo(shade, c"setColors:", dark)
+    // A layer's y goes up in this view.
+    for pair in [(c"setStartPoint:", 0.42f64), (c"setEndPoint:", 0.0)] { let _ = Rt.send_ff(shade, Rt.sel(pair.0), 0.5, pair.1) }
+    let _ = mb(over, c"setWantsLayer:", true)
+    let _ = mo(over, c"setLayer:", shade)
+    fill(over, stage)
+    let controls = stage_controls(me)
+    let _ = mo(over, c"addSubview:", controls)
+    let _ = mb(controls, c"setTranslatesAutoresizingMaskIntoConstraints:", false)
+    for edge in [c"leadingAnchor", c"trailingAnchor", c"bottomAnchor"] { let _ = mb(mo(m(controls, edge), c"constraintEqualToAnchor:", m(over, edge)), c"setActive:", true) }
+    let word = keep(me, c"stageWord", words(me, c"", 208))
+    let _ = mb(word, c"setHidden:", true)
+    let _ = mo(stage, c"addSubview:", word)
+    let _ = mb(word, c"setTranslatesAutoresizingMaskIntoConstraints:", false)
+    let _ = mb(mo(m(word, c"centerXAnchor"), c"constraintEqualToAnchor:", m(stage, c"centerXAnchor")), c"setActive:", true)
+    let _ = mb(Rt.send_of(m(word, c"topAnchor"), Rt.sel(c"constraintEqualToAnchor:constant:"), m(stage, c"topAnchor"), 44.0), c"setActive:", true)
+    let _ = mb(stage, c"setHidden:", true)
+    fill(stage, whole)
+}
+
+fn show_look(me: Obj, n: i64) needs { Rt } {
+    let which = (n + LOOKS_N) % LOOKS_N
+    keep_n(me, c"look", which)
+    let _ = keep(me, c"lookAt", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.media_time()))
+    write(my(me, c"lookName"), k(look_names()[which.to_u64()]))
+    if !is_demo() { save(c"look", num(which)) }
+}
+
+fn open_stage(me: Obj, on: bool) needs { Rt } {
+    if (my_n(me, c"stageOn") == 1) == on { return }
+    if on && !ready_to_draw(me) {
+        say_briefly(me, k(c"This Mac can't draw the visualizer."))
+        return
+    }
+    if on && !my(me, c"stageView").ok() {
+        let view = keep(me, c"stageView", m(new(c"MTKView"), c"autorelease"))
+        let _ = mo(view, c"setDevice:", my(me, c"stageChip"))
+        let _ = mb(view, c"setAutoResizeDrawable:", false)
+        let _ = mi(view, c"setPreferredFramesPerSecond:", 60)
+        let _ = mo(view, c"setDelegate:", me)
+        // Behind the controls and the still picture.
+        let _ = Rt.send_oio(my(me, c"stage"), Rt.sel(c"addSubview:positioned:relativeTo:"), view, -1, nil())
+        let _ = mb(view, c"setTranslatesAutoresizingMaskIntoConstraints:", false)
+        for edge in [c"leadingAnchor", c"trailingAnchor", c"topAnchor", c"bottomAnchor"] { let _ = mb(mo(m(view, edge), c"constraintEqualToAnchor:", m(my(me, c"stage"), edge)), c"setActive:", true) }
+    }
+    keep_n(me, c"stageOn", if on { 1 } else { 0 })
+    if on {
+        show_look(me, if saved(c"look").ok() { gi(saved(c"look"), c"integerValue") } else { my_n(me, c"look") })
+        let _ = keep(me, c"stageArt", nil())
+        let _ = keep(me, c"stageAt", nil())
+        wake_controls(me)
+        // A field that was being typed in would keep the keys.
+        let _ = mo(my(me, c"window"), c"makeFirstResponder:", nil())
+    }
+    // The last pictures aren't kept in memory for a visualizer that is closed.
+    if !on { let _ = m(my(me, c"stageView"), c"releaseDrawables") }
+    let _ = mb(my(me, c"stageView"), c"setHidden:", false)
+    let _ = mb(my(me, c"stageStill"), c"setHidden:", true)
+    let _ = mb(my(me, c"stage"), c"setHidden:", !on)
+    tick_stage(me)
+}
+fn wake_controls(me: Obj) needs { Rt } {
+    let _ = keep(me, c"stageMoved", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.media_time()))
+    let _ = mf(my(me, c"stageOver"), c"setAlphaValue:", 1.0)
+}
+/// The controls go three seconds after the pointer last moved, and come back when it moves. A Mac that VoiceOver reads keeps them.
+fn rest_controls(me: Obj) needs { Rt } {
+    let at_now = Rt.get_spot(cls(c"NSEvent"), Rt.sel(c"mouseLocation"))
+    let place = (at_now.x + at_now.y * 10000.0).to_i64()
+    if place != my_n(me, c"stagePoint") {
+        keep_n(me, c"stagePoint", place)
+        wake_controls(me)
+        return
+    }
+    let rested = Rt.media_time() - number(my(me, c"stageMoved"))
+    if rested < 3.0 || gb(m(cls(c"NSWorkspace"), c"sharedWorkspace"), c"isVoiceOverEnabled") || gb(my(me, c"eqPop"), c"isShown") { return }
+    let over = my(me, c"stageOver")
+    if gf(over, c"alphaValue") == 0.0 { return }
+    let left = std.num.max(1.0 - (rested - 3.0) * 2.0, 0.0)
+    let _ = mf(over, c"setAlphaValue:", left)
+    if left == 0.0 && gb(my(me, c"window"), c"isKeyWindow") { let _ = mb(cls(c"NSCursor"), c"setHiddenUntilMouseMoves:", true) }
+}
+
+/// Twice a second: draws only while somebody can see it, and says so when macOS keeps the sound from us.
+fn tick_stage(me: Obj) needs { Rt } {
+    let on = my_n(me, c"stageOn") == 1
+    // The second bit of its state says that some of the window is in sight.
+    let seen = gi(my(me, c"window"), c"occlusionState") & 2 != 0
+    let view = my(me, c"stageView")
+    if view.ok() && gb(view, c"isPaused") != !(on && seen) { let _ = mb(view, c"setPaused:", !(on && seen)) }
+    keep_n(me, c"stageSeen", if on && seen { 1 } else { 0 })
+    let deaf = is_deaf(me)
+    keep_n(me, c"isDeaf", if deaf { 1 } else { 0 })
+    let _ = mb(my(me, c"stageWord"), c"setHidden:", !(on && deaf))
+    if on && deaf { let _ = mo(my(me, c"stageWord"), c"setTitle:", k(c"macOS keeps this song's sound from Systole. Allow it under System Audio Recording…")) }
+    say_deaf(me, deaf)
+    listen_in(me)
+}
+
+/// What the visualizer's and the equalizer's controls ask for, by their tag.
+fn stage_act(me: Obj, tag: i64, sender: Obj) needs { Rt } {
+    if tag == 200 { open_stage(me, my_n(me, c"stageOn") == 0) }
+    if tag == 201 || tag == 202 { show_look(me, my_n(me, c"look") + (if tag == 201 { 1 } else { -1 })) }
+    if tag == 207 { let _ = mo(my(me, c"window"), c"toggleFullScreen:", nil()) }
+    if tag == 208 { let _ = mo(m(cls(c"NSWorkspace"), c"sharedWorkspace"), c"openURL:", mo(cls(c"NSURL"), c"URLWithString:", k(c"x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"))) }
+    if tag >= 203 && tag < 207 { shape_act(me, tag, sender) }
+}
+/// The keys of the visualizer and the equalizer, while nobody types. True when the key was one of theirs.
+fn stage_key(me: Obj, code: i64) -> bool needs { Rt } {
+    let on = my_n(me, c"stageOn") == 1
+    // V, E, and with the visualizer open: escape, up and down.
+    let tag = if code == 9 { 200i64 } else if code == 14 { 203i64 } else if on && code == 53 { 200i64 } else if on && code == 126 { 202i64 } else if on && code == 125 { 201i64 } else { 0i64 }
+    if tag > 0 { stage_act(me, tag, nil()) }
+    if tag > 0 && on { wake_controls(me) }
+    tag > 0
+}

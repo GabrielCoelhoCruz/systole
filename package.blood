@@ -4,11 +4,11 @@ Package {
     toolchain: "0.0.25"
     entry: "systole.main"
     ffi: Ffi {
-        symbols: ["objc_*", "sel_*", "class_*", "CMTime*", "arc4random_uniform", "AudioObject*", "systole_*", "CFAbsoluteTimeGetCurrent", "CACurrentMediaTime", "SecItem*",
+        symbols: ["objc_*", "sel_*", "class_*", "CMTime*", "arc4random_uniform", "AudioObject*", "systole_*", "CFAbsoluteTimeGetCurrent", "CACurrentMediaTime", "MTLCreateSystemDefaultDevice", "SecItem*",
             "calloc", "free", "dlsym", "memcpy", "bcopy", "socket", "bind", "listen", "accept", "poll", "recv", "send", "close"]
         macos: Link {
-            frameworks: ["Cocoa", "AVFoundation", "CoreMedia", "MediaPlayer", "QuartzCore", "CoreAudio", "Security"]
-            c_sources: ["names.c"]
+            frameworks: ["Cocoa", "AVFoundation", "CoreMedia", "MediaPlayer", "QuartzCore", "CoreAudio", "Security", "AudioToolbox", "MediaToolbox", "Metal", "MetalKit"]
+            c_sources: ["names.c", "ear.m"]
         }
     }
 }

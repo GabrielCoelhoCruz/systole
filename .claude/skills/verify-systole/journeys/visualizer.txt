@@ -1,0 +1,28 @@
+# Needs --tones: Copper Sky has 125 Hz and 1 kHz, equally strong, and a drum.
+press On this Mac
+play Copper Sky
+expect "Pause"
+# Nothing passes through us until somebody wants it.
+hears 1000 -180 -180
+press Visualizer
+expect "Close the visualizer"
+expect Flow
+wait 1
+hears 1000 -26 -14
+hears 125 -26 -14
+hears 3000 -180 -50
+shot flow
+press Next look
+expect Heart
+shot heart
+press Look before
+press Look before
+expect Ridges
+shot ridges
+# Another song: silent, so the picture comes to rest.
+press Next
+wait 2
+hears 1000 -180 -180
+shot rest
+menu Search
+refuse "Close the visualizer"

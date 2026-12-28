@@ -3,11 +3,11 @@
 
   verify.py build                     builds the copy from this checkout (again only when a source file changed)
   verify.py doctor                    says whether the copy is worth driving, and changes nothing
-  verify.py drive NAME [--soloist] [--home EARLIER_NAME]   reads commands from stdin; proof goes to .verify/evidence/NAME
+  verify.py drive NAME [--soloist] [--tones] [--home EARLIER_NAME]   reads commands from stdin; proof goes to .verify/evidence/NAME
   verify.py demo SCENE                a picture of the demo: home, forgotten, likes, artist, podcasts, top or tiny
   verify.py clean                     removes the copy and what it left on this Mac, and keeps the proof
 """
-import hashlib, json, os, plistlib, re, select, shutil, struct, subprocess, sys, time, wave
+import hashlib, json, math, os, plistlib, re, select, shutil, struct, subprocess, sys, time, wave
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -25,7 +25,7 @@ def run(*args, **more):
 
 def stamp():
     seen = hashlib.sha256()
-    for f in sorted([*ROOT.glob("*.blood"), *ROOT.glob("*.c"), ROOT / "package.lock", HERE / "drive.m"]):
+    for f in sorted([*ROOT.glob("*.blood"), *ROOT.glob("*.c"), *ROOT.glob("*.m"), ROOT / "package.lock", HERE / "drive.m"]):
         if f.is_file() and not f.name.endswith("_tests.blood"):
             seen.update(f.name.encode() + f.read_bytes())
     return seen.hexdigest()
@@ -91,7 +91,7 @@ def doctor():
 SONGS = [("Harbour Lights", "Vela Norte", 30), ("Paper Boats", "Oslo Parade", 30), ("Copper Sky", "Mira Quade", 30), ("Night Bus", "Ada Vermelho", 30), ("Low Tide", "Hollow Coast", 30), ("Short One", "Tin Cathedral", 3), (None, None, 30)]
 
 
-def make_songs(folder):
+def make_songs(folder, tones, files):
     """Silent FLAC files with tags, and one without any, named 1.flac to 7.flac."""
     ready = WORK / "songs"
     if not ready.exists():
@@ -115,6 +115,23 @@ def make_songs(folder):
         fresh.rename(ready)
     for f in ready.iterdir():
         shutil.copy(f, folder)
+    if tones:
+        # Copper Sky gets something to hear: 125 Hz and 1 kHz, equally strong, and a drum twice a second. The copy itself stays silent.
+        rate, wave_file = 44100, folder / "tones.wav"
+        both = [0.1 * math.sin(2 * math.pi * 125 * t / rate) + 0.1 * math.sin(2 * math.pi * 1000 * t / rate) + 0.5 * math.exp(-(t % (rate // 2)) / 2500) * math.sin(2 * math.pi * 50 * t / rate) for t in range(rate)]
+        with wave.open(str(wave_file), "wb") as w:
+            w.setparams((1, 2, rate, 0, "NONE", ""))
+            w.writeframes(b"".join(struct.pack("<h", int(x * 32767)) for x in both) * 30)
+        run("afconvert", "-f", "flac", "-d", "flac", wave_file, folder / "fresh.flac")
+        old, new = (folder / "3.flac").read_bytes(), (folder / "fresh.flac").read_bytes()
+        # The tags of the silent one, put in as in the loop above.
+        size = int.from_bytes(old[43:46], "big")
+        fresh = bytearray(new)
+        last = fresh[4] & 128
+        fresh[4] &= 127
+        (folder / "3.flac").write_bytes(bytes(fresh[:42]) + bytes([last | 4]) + old[43:46 + size] + bytes(fresh[42:]))
+        (folder / "fresh.flac").unlink()
+        wave_file.rename(files / "tones.wav")
 
 
 def is_name(name):
@@ -143,7 +160,7 @@ def demo(scene):
     return 0 if picture.exists() else 1
 
 
-def drive(name, soloist, kept):
+def drive(name, soloist, kept, tones=False):
     if not is_name(name) or kept is not None and not is_name(kept):
         print("a name has only letters, digits, - and _")
         return 2
@@ -170,7 +187,7 @@ def drive(name, soloist, kept):
     for d in (files, home / "Music", home / "Library/Preferences", home / "Library/Caches"):
         d.mkdir(parents=True, exist_ok=True)
     if not kept:
-        make_songs(home / "Music")
+        make_songs(home / "Music", tones, files)
     subprocess.run(["defaults", "delete", ID, "soloistKey"], capture_output=True)
     if soloist:
         shutil.copy(HERE / "soloist.py", files / "soloist")
@@ -322,7 +339,7 @@ def main(args):
         return demo(args[1])
     elif args[:1] == ["drive"] and len(args) > 1 and args[-1] != "--home":
         kept = args[args.index("--home") + 1] if "--home" in args else None
-        return drive(args[1], "--soloist" in args, kept)
+        return drive(args[1], "--soloist" in args, kept, "--tones" in args)
     else:
         print(__doc__)
         return 2

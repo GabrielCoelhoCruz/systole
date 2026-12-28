@@ -1,0 +1,36 @@
+# Needs --soloist --tones, and that macOS lets the program you start this from hear others (System Audio Recording).
+phone follow 5
+expect "Pause"
+phone sound
+wait 1
+# Nobody wants it yet, so nobody listens.
+ear 0
+press Visualizer
+wait 2
+ear 2
+hears 1000 -64 -46
+refuse macOS keeps
+shot visual
+press Close the visualizer
+wait 1
+ear 0
+# With the equalizer on, Spotify's player is kept back and its sound comes through ours.
+press Equalizer
+slide 1K hertz 6
+wait 2
+ear 3
+# 1 kHz is as strong as before, and 125 Hz, which was as strong, 6 lower.
+speaks 1000 -57 -51
+speaks 125 -64 -57
+# The player stops making a sound: it is let go again.
+phone hush
+wait 5
+ear 1
+speaks 1000 -180 -180
+phone sound
+wait 2
+ear 3
+slide 1K hertz 0
+wait 1
+ear 0
+phone hush

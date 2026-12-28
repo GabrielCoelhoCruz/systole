@@ -1,0 +1,174 @@
+/// Hears what plays, for the visualizer and the equalizer. The part that runs on macOS's sound threads is in `ear.m`; here is what
+/// is asked of it, and what the pictures make of the sound: the parts of the spectrum, the beat, and how lively it is.
+namespace systole
+
+/// The parts of the spectrum the pictures move by, from 40 Hz to 14 kHz.
+const PARTS: u64 = 64
+/// How many samples one look at the sound takes. A power of two.
+const LOOK: u64 = 2048
+
+/// What the music does now. All but `flow` and `loudest` go from 0 to 1.
+struct Sense {
+    parts: Vec<f32>
+    bass: f32 = 0.0
+    mid: f32 = 0.0
+    high: f32 = 0.0
+    level: f32 = 0.0
+    /// 1 when the bass strikes, then falling.
+    kick: f32 = 0.0
+    /// The bass as it was over the last half second, and how long ago it struck.
+    calm: f32 = 0.0
+    since: f32 = 1.0
+    /// Seconds that run faster while the music is lively.
+    flow: f32 = 0.0
+    /// The loudest part lately: a quiet song moves as much as a loud one.
+    loudest: f32 = 0.0
+}
+
+/// The strength of each frequency in the samples, by a Fourier transform with a soft window.
+fn spectrum(samples: Vec<f32>) -> Vec<f32> {
+    let n = samples.len()
+    let re: Vec<f32> = Vec.filled(n, 0.0)
+    let im: Vec<f32> = Vec.filled(n, 0.0)
+    let bits: u64 = 0
+    while (1u64 << bits) < n { bits += 1 }
+    let turn = 6.283185307179586 / n.to_f64()
+    for i in 0..n {
+        let to: u64 = 0
+        for b in 0..bits { if (i >> b) & 1 == 1 { to = to | (1u64 << (bits - 1 - b)) } }
+        re[to] = samples[i] * (0.5 - 0.5 * (turn * i.to_f64()).cos()).to_f32()
+    }
+    // The turns are worked out once for all rounds.
+    let cs: Vec<f32> = []
+    let sn: Vec<f32> = []
+    for i in 0..n / 2 {
+        cs.push((turn * i.to_f64()).cos().to_f32())
+        sn.push(-(turn * i.to_f64()).sin().to_f32())
+    }
+    let half: u64 = 1
+    while half < n {
+        let stride = n / (half * 2)
+        let start: u64 = 0
+        while start < n {
+            for i in 0..half {
+                let a = start + i
+                let b = a + half
+                let c = cs[i * stride]
+                let s = sn[i * stride]
+                let x = re[b] * c - im[b] * s
+                let y = re[b] * s + im[b] * c
+                re[b] = re[a] - x
+                im[b] = im[a] - y
+                re[a] = re[a] + x
+                im[a] = im[a] + y
+            }
+            start += half * 2
+        }
+        half = half * 2
+    }
+    let out: Vec<f32> = []
+    for i in 0..n / 2 { out.push((re[i] * re[i] + im[i] * im[i]).sqrt() * 4.0 / n.to_f32()) }
+    out
+}
+
+fn part_hz(i: u64) -> f64 { 40.0 * (i.to_f64() / PARTS.to_f64() * 5.857933154483459).exp() }
+fn middle_of(v: Vec<f32>, from: u64, to: u64) -> f32 {
+    let sum: f32 = 0.0
+    for i in from..to { sum += v[i] }
+    sum / (to - from).to_f32()
+}
+/// How far a value goes in `dt` seconds when it takes `time` to go most of the way.
+fn share(dt: f32, time: f32) -> f32 { 1.0 - (-dt / time).exp() }
+
+/// Takes in the newest samples, or silence when there are none (`rate` 0), `dt` seconds after the last.
+fn Sense.take(mut s: Sense, samples: Vec<f32>, rate: u64, dt: f32) {
+    s.since += dt
+    s.kick = s.kick * (-dt / 0.2).exp()
+    s.loudest = std.num.max(s.loudest * (-dt / 12.0).exp(), 0.002)
+    let now: Vec<f32> = Vec.filled(PARTS, 0.0)
+    if rate > 0 {
+        let all = spectrum(samples)
+        let wide = rate.to_f64() / samples.len().to_f64()
+        for i in 0..PARTS {
+            let from = std.num.min((part_hz(i) / wide).to_u64(), all.len() - 2)
+            let to = std.num.clamp((part_hz(i + 1) / wide).to_u64(), from + 1, all.len() - 1)
+            let most: f32 = 0.0
+            for j in from..to { most = std.num.max(most, all[j]) }
+            // High sounds carry less, but are heard as well.
+            now[i] = most * (part_hz(i) / 200.0).sqrt().to_f32()
+            s.loudest = std.num.max(s.loudest, now[i])
+        }
+        for i in 0..PARTS { now[i] = std.num.clamp(1.0 + (now[i] / s.loudest + 0.00001).ln() * 0.19, 0.0, 1.0) }
+    }
+    for i in 0..PARTS { s.parts[i] = s.parts[i] + (now[i] - s.parts[i]) * share(dt, if now[i] > s.parts[i] { 0.02 } else { 0.16 }) }
+    // Up to 150 Hz, up to 2 kHz, and the rest.
+    let strike = middle_of(now, 0, 14)
+    if strike > s.calm * 1.2 + 0.08 && s.since > 0.22 {
+        s.kick = 1.0
+        s.since = 0.0
+    }
+    s.calm = s.calm + (strike - s.calm) * share(dt, 0.3)
+    s.bass = middle_of(s.parts, 0, 14)
+    s.mid = middle_of(s.parts, 14, 43)
+    s.high = middle_of(s.parts, 43, PARTS)
+    s.level = middle_of(s.parts, 0, PARTS)
+    s.flow += dt * (0.25 + 1.6 * s.level)
+}
+
+/// Kept as plain numbers between two pictures: the parts, then the rest.
+const SENSED: u64 = 73
+fn Sense.numbers(s: Sense) -> Vec<f32> {
+    let out = s.parts.clone()
+    for x in [s.bass, s.mid, s.high, s.level, s.kick, s.calm, s.since, s.flow, s.loudest] { out.push(x) }
+    out
+}
+fn sense_of(v: Vec<f32>) -> Sense {
+    Sense { parts: v.slice(0, PARTS), bass: v[64], mid: v[65], high: v[66], level: v[67], kick: v[68], calm: v[69], since: v[70], flow: v[71], loudest: v[72] }
+}
+
+/// Invented music for the demo, 120 beats a minute: a drum, a bass and a few notes, as it sounds `at` seconds into it.
+fn made_up(at: f64) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for i in 0..LOOK {
+        let t = at + i.to_f64() / 44100.0
+        let beat = t * 2.0 - (t * 2.0).floor()
+        let drum = (-beat * 9.0).exp() * (6.2831853 * 52.0 * t).sin()
+        let bass = 0.35 * (6.2831853 * 82.4 * t).sin()
+        let notes = 0.0
+        for j in 0..6 {
+            let hz = 220.0 * (1.0 + j.to_f64() * 0.5) * (1.0 + (t * 2.0).floor() % 4.0 * 0.125)
+            notes += (0.16 / (1.0 + j.to_f64() * 0.6)) * (6.2831853 * hz * t).sin() * (0.6 + 0.4 * (t * (1.3 + j.to_f64())).sin())
+        }
+        // Its phase runs so fast that it is as good as noise.
+        let hat = (-(beat * 2.0 - (beat * 2.0).floor()) * 22.0).exp() * 0.12 * (t * t * 90000.0 + (6.2831853 * 7300.0 * t).sin() * 9.0).sin()
+        out.push((0.8 * drum + bass + notes + hat).to_f32())
+    }
+    out
+}
+
+// ---- What the sound threads are asked for.
+
+/// Whether the equalizer or the visualizer needs to hear. A visualizer nobody can see doesn't.
+fn hears(me: Obj) -> bool needs { Rt } { my_n(me, c"stageSeen") == 1 || shapes() }
+/// Lets a song of our own player pass through us from its beginning.
+fn hear_song(me: Obj, one: Obj) needs { Rt } { if one.ok() && !is_demo() && hears(me) { Rt.ear_song(one) } }
+/// Tells the sound threads what is wanted now. Asked twice a second and after every change; the same again costs nothing.
+fn listen_in(me: Obj) needs { Rt } {
+    if is_demo() { return }
+    // Only our own player's songs pass through us. Soloist is heard from outside.
+    for one in [my(me, c"playing"), my(me, c"upNext")] { hear_song(me, one) }
+    let task = my(me, c"soloist")
+    let pid = if task.ok() && gb(task, c"isRunning") { gi(task, c"processIdentifier") } else { 0 }
+    let here = is_spotify(current(me)) && is_playing(me) && my_n(me, c"spHere") == 1
+    // macOS can do that since 14.2, and Systole needs 15.
+    Rt.ear_want(pid.to_i32(), my_n(me, c"stageSeen") == 1, shapes(), here, output())
+}
+/// Whether a Spotify song plays here and macOS lets nothing of it through to us.
+fn is_deaf(me: Obj) -> bool needs { Rt } {
+    let quiet = is_spotify(current(me)) && is_playing(me) && my_n(me, c"spHere") == 1 && loudness() > 0.0 && Rt.ear_state() < 2
+    // Once something came through, permission is there, and what is silent now is the song.
+    if Rt.ear_state() >= 2 { keep_n(me, c"earOnce", 1) } else if Rt.ear_state() == 0 { keep_n(me, c"earOnce", 0) }
+    keep_n(me, c"deaf", if my_n(me, c"earOnce") == 0 && quiet && hears(me) { my_n(me, c"deaf") + 1 } else { 0 })
+    // Four seconds: a song can begin with silence, and macOS may be asking for permission still.
+    my_n(me, c"deaf") > 8
+}
