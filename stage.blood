@@ -115,6 +115,30 @@ fn build_wash(me: Obj, middle: Obj) needs { Rt } {
     for edge in [c"topAnchor", c"leadingAnchor", c"trailingAnchor"] { let _ = mb(mo(m(v, edge), c"constraintEqualToAnchor:", m(middle, edge)), c"setActive:", true) }
     size(v, c"heightAnchor", 380.0)
 }
+/// How bright a colour looks, from 0 for black to 1 for white, as the rules for readable text count it.
+fn lightness(c: Vec<f64>) -> f64 {
+    let out: Vec<f64> = []
+    for x in c { out.push(if x <= 0.04045 { x / 12.92 } else { (2.4 * ((x + 0.055) / 1.055).ln()).exp() }) }
+    0.2126 * out[0] + 0.7152 * out[1] + 0.0722 * out[2]
+}
+/// How far apart two colours are for the eye: 1 for the same, 21 for white on black. Text wants 4.5.
+fn contrast(a: Vec<f64>, b: Vec<f64>) -> f64 {
+    let x = lightness(a)
+    let y = lightness(b)
+    (std.num.max(x, y) + 0.05) / (std.num.min(x, y) + 0.05)
+}
+/// How much of the cover's first colour goes over the dark: as much as the red of the song that plays can stand.
+fn wash_strength(ink: Vec<f32>) -> f64 {
+    let red: Vec<f64> = [242.0 / 255.0, 62.0 / 255.0, 84.0 / 255.0]
+    let a: f64 = 0.15
+    while a > 0.0 {
+        let page: Vec<f64> = []
+        for c in 0..3u64 { page.push(10.0 / 255.0 * (1.0 - a) + ink[c].to_f64() * a) }
+        if contrast(red, page) >= 4.6 { return a }
+        a -= 0.005
+    }
+    0.0
+}
 fn show_wash(me: Obj) needs { Rt } {
     let address = at(current(me), c"art")
     let wanted = if text_of(address) { address } else { k(c"") }
@@ -125,8 +149,8 @@ fn show_wash(me: Obj) needs { Rt } {
     let _ = keep(me, c"washArt", wanted)
     let two = list()
     let ink = cover_colours(image)
-    // Without a cover the page is as dark as ever.
-    let strong: f64 = if image.ok() { 0.15 } else { 0.0 }
+    // Without a cover the page is as dark as ever. A pale one gives less, so that the text over it stays easy to read.
+    let strong: f64 = if image.ok() { wash_strength(ink) } else { 0.0 }
     for a in [strong, 0.0] { let _ = mo(two, c"addObject:", m(Rt.send_4f(cls(c"NSColor"), Rt.sel(c"colorWithSRGBRed:green:blue:alpha:"), ink[0].to_f64(), ink[1].to_f64(), ink[2].to_f64(), a), c"CGColor")) }
     let _ = mo(my(me, c"wash"), c"setColors:", two)
 }
