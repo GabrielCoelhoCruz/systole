@@ -10,58 +10,38 @@ fn hue(h: f64, s: f64, b: f64) -> Obj needs { Rt } { Rt.send_4f(cls(c"NSColor"),
 fn oval(x: f64, y: f64, w: f64, h: f64) needs { Rt } { let _ = m(Rt.send_4f(cls(c"NSBezierPath"), Rt.sel(c"bezierPathWithOvalInRect:"), x, y, w, h), c"fill") }
 fn bar(x: f64, y: f64, w: f64, h: f64) needs { Rt } { let _ = m(Rt.send_4f(cls(c"NSBezierPath"), Rt.sel(c"bezierPathWithRect:"), x, y, w, h), c"fill") }
 
-/// A cover for number `n`: one of the film's, when run from the repo; otherwise one of six simple drawings, in colours of its own.
-fn drawn_cover(n: i64) -> Obj needs { Rt } {
-    let ready = m(mo(m(cls(c"NSImage"), c"alloc"), c"initWithContentsOfFile:", join(join(k(c"film/covers/"), m(num(n % 14), c"stringValue")), k(c".jpg"))), c"autorelease")
-    if ready.ok() { return ready }
-    let side = 480.0
-    let image = m(Rt.send_ff(m(cls(c"NSImage"), c"alloc"), Rt.sel(c"initWithSize:"), side, side), c"autorelease")
-    let _ = m(image, c"lockFocus")
-    let base = 0.74 + (n * 37 % 100).to_f64() * 0.0029
-    let from = hue(base, 0.72, 0.30)
-    let to = hue(base + 0.10, 0.62, 0.88)
-    let wash = m(moo(m(cls(c"NSGradient"), c"alloc"), c"initWithStartingColor:endingColor:", from, to), c"autorelease")
-    let _ = Rt.send_wash(wash, Rt.sel(c"drawInRect:angle:"), 0.0, 0.0, side, side, 40.0 + (n * 53 % 180).to_f64())
-    let kind = n % 6
-    let _ = m(hue(base + 0.02, 0.35, 0.98), c"setFill")
-    if kind == 0 {
-        oval(130.0, 170.0, 220.0, 220.0)
-        let _ = m(hue(base, 0.8, 0.16), c"setFill")
-        bar(0.0, 0.0, side, 190.0)
-    } else if kind == 1 {
-        for i in 0..7 {
-            let h = 60.0 + ((n * 31 + i.to_i64() * 67) % 230).to_f64()
-            bar(54.0 + i.to_f64() * 54.0, 240.0 - h / 2.0, 30.0, h)
-        }
-    } else if kind == 2 {
-        for i in 0..5 {
-            let r = 200.0 - i.to_f64() * 40.0
-            let _ = m(hue(base + i.to_f64() * 0.03, 0.75, 0.25 + i.to_f64() * 0.17), c"setFill")
-            oval(240.0 - r, 240.0 - r, r * 2.0, r * 2.0)
-        }
-    } else if kind == 3 {
-        oval(70.0, 90.0, 210.0, 300.0)
-        let _ = m(hue(base + 0.12, 0.35, 0.95), c"setFill")
-        oval(205.0, 90.0, 210.0, 300.0)
-    } else if kind == 4 {
-        for i in 0..6 { for j in 0..6 {
-            let r = 8.0 + ((n + i.to_i64() * 5 + j.to_i64() * 3) % 7).to_f64() * 4.0
-            oval(65.0 + i.to_f64() * 70.0 - r, 65.0 + j.to_f64() * 70.0 - r, r * 2.0, r * 2.0)
-        } }
-    } else {
-        let _ = m(hue(base, 0.85, 0.14), c"setFill")
-        bar(0.0, 0.0, 240.0, side)
-        let _ = m(hue(base + 0.04, 0.2, 1.0), c"setFill")
-        oval(150.0, 150.0, 180.0, 180.0)
+/// A cover for number `n`: every third is one of the film's, when run from the repo. The others are pictures of the visualizer's looks,
+/// each at a moment and in colours of its own.
+fn drawn_cover(me: Obj, n: i64) -> Obj needs { Rt } {
+    if n % 3 == 0 || !ready_to_draw(me) {
+        let ready = m(mo(m(cls(c"NSImage"), c"alloc"), c"initWithContentsOfFile:", join(join(k(c"film/covers/"), m(num(n % 14), c"stringValue")), k(c".jpg"))), c"autorelease")
+        if ready.ok() { return ready }
     }
-    let _ = m(image, c"unlockFocus")
-    image
+    if !my(me, c"stagePipe").ok() { return m(new(c"NSImage"), c"autorelease") }
+    let seed = n.to_f64()
+    let s = Sense { parts: Vec.filled(PARTS, 0.0) }
+    for i in 0..12 { s.take(made_up(seed * 1.37 + i.to_f64() / 30.0), 44100, 0.033) }
+    let told: Vec<f32> = [480.0, 480.0, (seed * 7.0).to_f32(), (seed * 11.3).to_f32(), s.bass, s.mid, s.high, s.kick, s.level, ([0i64, 3, 4, 0, 2, 3, 1, 0, 4, 2][(n % 10).to_u64()]).to_f64().to_f32(), 1.0, 1.0]
+    for x in palette(n % 7) { told.push(x) }
+    for x in s.parts { told.push(x) }
+    still(me, told)
+}
+
+/// Three colours that go together, each with the 1 that the graphics chip wants behind it.
+fn palette(n: i64) -> Vec<f32> {
+    if n == 0 { return [0.98, 0.62, 0.12, 1.0, 0.86, 0.16, 0.20, 1.0, 1.0, 0.86, 0.55, 1.0] }
+    if n == 1 { return [0.95, 0.16, 0.30, 1.0, 0.62, 0.16, 0.86, 1.0, 1.0, 0.70, 0.55, 1.0] }
+    if n == 2 { return [0.20, 0.42, 0.98, 1.0, 0.14, 0.82, 0.90, 1.0, 0.78, 0.84, 1.0, 1.0] }
+    if n == 3 { return [0.55, 0.28, 0.98, 1.0, 0.98, 0.36, 0.66, 1.0, 0.36, 0.62, 1.0, 1.0] }
+    if n == 4 { return [0.10, 0.72, 0.66, 1.0, 0.98, 0.74, 0.34, 1.0, 0.12, 0.38, 0.62, 1.0] }
+    if n == 5 { return [0.96, 0.92, 0.86, 1.0, 0.92, 0.26, 0.24, 1.0, 0.44, 0.42, 0.46, 1.0] }
+    [0.98, 0.34, 0.52, 1.0, 1.0, 0.62, 0.30, 1.0, 0.46, 0.20, 0.72, 1.0]
 }
 
 fn demo_row(me: Obj, n: i64, title: std.ffi.CStr, who: std.ffi.CStr, kind: std.ffi.CStr) -> Obj needs { Rt } {
     let number = m(num(n), c"stringValue")
     let art = join(k(c"demo:"), number)
-    if !mo(my(me, c"covers"), c"objectForKey:", art).ok() { let _ = moo(my(me, c"covers"), c"setObject:forKey:", drawn_cover(n), art) }
+    if !mo(my(me, c"covers"), c"objectForKey:", art).ok() { let _ = moo(my(me, c"covers"), c"setObject:forKey:", drawn_cover(me, n), art) }
     let t = dict()
     let song = same(k(kind), k(c"song"))
     put(t, c"id", join(if song { k(c"spotify:track:demo") } else { k(c"demo-") }, number))
