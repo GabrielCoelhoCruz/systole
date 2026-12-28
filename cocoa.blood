@@ -79,6 +79,7 @@ pub extern service Rt {
     fn method_fits(c: Obj, s: Sel, f: std.ffi.CFn<fn(Obj, Sel, Obj) -> bool>, types: std.ffi.CStr) -> bool = "class_addMethod"
     @c_symbol("systole_fits") fn fits_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> bool>
     @c_symbol("systole_press") fn press_cb() -> std.ffi.CFn<fn(Obj, Obj) -> Obj>
+    @c_symbol("systole_side") fn side_cb() -> std.ffi.CFn<fn(Obj, Obj) -> Obj>
     fn send_ob(o: Obj, s: Sel, a: Obj, b: bool) -> Obj = "objc_msgSend"
     fn send_vis(o: Obj, s: Sel, p: f32, view: Obj) -> Obj = "objc_msgSend"
     fn send_u(o: Obj, s: Sel, a: u64) -> Obj = "objc_msgSend"
@@ -99,6 +100,7 @@ pub extern service Rt {
     fn floats_out(to: u64, @ptr from: [f32], bytes: u64) -> u64 = "memcpy"
     fn floats_in(@ptr mut to: [f32], from: u64, bytes: u64) -> u64 = "memcpy"
     @c_symbol("systole_draw") fn draw_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>
+    @c_symbol("systole_words") fn words_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>
     @c_symbol("systole_still") fn still_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>
     fn calloc(n: u64, size: u64) -> u64 = "calloc"
     fn free(p: u64) = "free"
@@ -143,6 +145,7 @@ pub extern service Rt {
     fn method_ooo(c: Obj, s: Sel, f: std.ffi.CFn<fn(Obj, Sel, Obj, Obj, Obj) -> ()>, types: std.ffi.CStr) -> bool = "class_addMethod"
     fn method_reopen(c: Obj, s: Sel, f: std.ffi.CFn<fn(Obj, Sel, Obj, bool) -> bool>, types: std.ffi.CStr) -> bool = "class_addMethod"
     @c_symbol("systole_ready") fn ready_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>
+    @c_symbol("systole_finish") fn finish_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>
     @c_symbol("systole_act") fn act_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>
     @c_symbol("systole_look") fn look_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>
     @c_symbol("systole_tick") fn tick_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>

@@ -56,6 +56,55 @@ static NSMenuItem *menuItem(NSMenu *menu, NSString *title) {
     for (NSMenuItem *i in menu.itemArray) { if ([i.title isEqual:title]) return i; NSMenuItem *in = i.submenu ? menuItem(i.submenu, title) : nil; if (in) return in; }
     return nil;
 }
+// A key as the keyboard sends it, through the app's own queue: "S", "⌘K", "⇧⌘Z", "Return", "Escape", "↓". The copy is never in front, so
+// its window is said to have the keyboard meanwhile. Without that AppKit asks the menu bar and nobody else.
+static BOOL keyboard = NO;
+// AppKit turns all lines of the menu bar off for an app that is never in front, so whether one works is asked here as AppKit would.
+static BOOL works(NSMenuItem *i) {
+    if (!i.action) return NO;
+    id to = i.target ?: [NSApp targetForAction:i.action to:nil from:i];
+    if (!to && [NSApp.keyWindow.firstResponder respondsToSelector:i.action]) to = NSApp.keyWindow.firstResponder;
+    if (![to respondsToSelector:i.action]) return NO;
+    return ![to respondsToSelector:@selector(validateMenuItem:)] || [to validateMenuItem:i];
+}
+static BOOL menuTakes(NSMenu *menu, NSEvent *e) {
+    NSUInteger all = NSEventModifierFlagControl | NSEventModifierFlagOption | NSEventModifierFlagShift | NSEventModifierFlagCommand;
+    for (NSMenuItem *i in menu.itemArray) {
+        if (i.submenu && menuTakes(i.submenu, e)) return YES;
+        if (!i.keyEquivalent.length || ![i.keyEquivalent isEqual:e.charactersIgnoringModifiers.lowercaseString] || (i.keyEquivalentModifierMask & all) != (e.modifierFlags & all)) continue;
+        if (works(i)) [NSApp sendAction:i.action to:i.target from:i];
+        return YES;
+    }
+    return NO;
+}
+static void pressKey(NSString *word) {
+    NSDictionary *odd = @{@"↑": @"\uF700", @"↓": @"\uF701", @"←": @"\uF702", @"→": @"\uF703", @"Space": @" ", @"Return": @"\r", @"Escape": @"\x1b", @"Backspace": @"\x7f"};
+    NSDictionary *codes = @{@"↑": @126, @"↓": @125, @"←": @123, @"→": @124, @"Space": @49, @"Return": @36, @"Escape": @53, @"Backspace": @51};
+    NSUInteger held = 0;
+    NSArray *signs = @[@"⌃", @"⌥", @"⇧", @"⌘"];
+    NSUInteger flags[] = {NSEventModifierFlagControl, NSEventModifierFlagOption, NSEventModifierFlagShift, NSEventModifierFlagCommand};
+    for (NSUInteger i = 0; i < 4; i++) if ([word hasPrefix:signs[i]] && word.length > 1) { held |= flags[i]; word = [word substringFromIndex:1]; }
+    NSString *text = odd[word] ?: (held & NSEventModifierFlagShift) ? word : word.lowercaseString;
+    if ([@"↑↓←→" containsString:word]) held |= NSEventModifierFlagFunction | NSEventModifierFlagNumericPad;
+    NSWindow *w = nil;
+    for (NSWindow *one in NSApp.windows) if (one.contentView == roots().firstObject) w = one;
+    keyboard = YES;
+    // Codes of letters depend on the keyboard, and the app doesn't read them.
+    [NSApp postEvent:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:held timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:w.windowNumber context:nil characters:text charactersIgnoringModifiers:text isARepeat:NO keyCode:[codes[word] ?: @0 unsignedShortValue]] atStart:NO];
+    NSEvent *next;
+    while ((next = [NSApp nextEventMatchingMask:NSEventMaskKeyDown untilDate:NSDate.distantPast inMode:NSDefaultRunLoopMode dequeue:YES])) [NSApp sendEvent:next];
+    keyboard = NO;
+}
+// A press of a button at the side of a mouse: 3 is back, 4 is forward.
+static void pressSide(int64_t which) {
+    NSWindow *w = roots().firstObject.window;
+    CGEventRef raw = CGEventCreateCopy([NSEvent mouseEventWithType:NSEventTypeOtherMouseDown location:NSMakePoint(300, 300) modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:w.windowNumber context:nil eventNumber:0 clickCount:1 pressure:1].CGEvent);
+    CGEventSetIntegerValueField(raw, kCGMouseEventButtonNumber, which);
+    [NSApp postEvent:[NSEvent eventWithCGEvent:raw] atStart:NO];
+    CFRelease(raw);
+    NSEvent *next;
+    while ((next = [NSApp nextEventMatchingMask:NSEventMaskOtherMouseDown untilDate:NSDate.distantPast inMode:NSDefaultRunLoopMode dequeue:YES])) [NSApp sendEvent:next];
+}
 static void shoot(NSString *path) {
     // The main window, or the popover while it is open, drawn by the app itself. No screen recording and no permission.
     NSView *v = roots().firstObject;
@@ -105,6 +154,22 @@ static void run(NSString *line) {
             return;
         }
         say([@"FAILED play: no row with " stringByAppendingString:rest]);
+    } else if ([verb isEqual:@"key"]) {
+        pressKey(rest);
+        say([@"ok key " stringByAppendingString:rest]);
+    } else if ([verb isEqual:@"keys"]) {
+        // Letter by letter, to whatever has the focus.
+        [rest enumerateSubstringsInRange:NSMakeRange(0, rest.length) options:NSStringEnumerationByComposedCharacterSequences usingBlock:^(NSString *c, NSRange a, NSRange b, BOOL *stop) { pressKey([c isEqual:@" "] ? @"Space" : c); }];
+        say([@"ok keys " stringByAppendingString:rest]);
+    } else if ([verb isEqual:@"focus"]) {
+        // What has the keyboard, by the name VoiceOver has for it, and what is typed in it.
+        id first = [roots().firstObject window].firstResponder;
+        NSView *v = [first isKindOfClass:NSText.class] ? (id)[(NSText *)first delegate] : first;
+        BOOL named = [v isKindOfClass:NSView.class];
+        say([NSString stringWithFormat:@"focus %@ \"%@\" has \"%@\"", v.className, named ? v.accessibilityLabel ?: @"" : @"", [v isKindOfClass:NSTextField.class] ? [(NSTextField *)v stringValue] : @""]);
+    } else if ([verb isEqual:@"side"]) {
+        pressSide(rest.integerValue);
+        say([@"ok side " stringByAppendingString:rest]);
     } else if ([verb isEqual:@"rows"]) {
         NSTableView *t = songs();
         NSInteger most = rest.length ? rest.integerValue : 60;
@@ -122,6 +187,15 @@ static void run(NSString *line) {
         s.doubleValue = last.length ? [rest substringFromIndex:last.location].doubleValue : 0;
         if (s) [s sendAction:s.action to:s.target];
         say([s ? @"ok slide " : @"FAILED slide: no slider for " stringByAppendingString:rest]);
+    } else if ([verb isEqual:@"scroll"]) {
+        // "scroll -300" turns the wheel this many points over the middle of the window, -300 being further down, on what is in front there.
+        NSView *v = roots().firstObject, *under = [v hitTest:[v.superview convertPoint:NSMakePoint(NSMidX(v.bounds), NSMidY(v.bounds)) fromView:v]];
+        NSScrollView *s = under.enclosingScrollView;
+        CGEventRef turn = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitPixel, 1, rest.intValue);
+        CGFloat before = s.contentView.bounds.origin.y;
+        [s scrollWheel:[NSEvent eventWithCGEvent:turn]];
+        CFRelease(turn);
+        say([NSString stringWithFormat:@"%@ scroll %@: from %.0f to %.0f", s ? @"ok" : @"FAILED", rest, before, s.contentView.bounds.origin.y]);
     } else if ([verb isEqual:@"hears"] || [verb isEqual:@"speaks"]) {
         // "hears 1000 -40 -20": how strong a tone is in what the app hears, in dB, between these. No speaker plays it here.
         // "speaks" is the same for what leaves through our own speaker, when Spotify's sound goes through the equalizer.
@@ -190,13 +264,22 @@ __attribute__((constructor)) static void start(void) {
     Method clicked = class_getInstanceMethod(NSTableView.class, @selector(clickedRow));
     NSInteger (*row)(id, SEL) = (void *)method_getImplementation(clicked);
     method_setImplementation(clicked, imp_implementationWithBlock(^NSInteger(id s) { return clickedRow >= 0 ? clickedRow : row(s, @selector(clickedRow)); }));
+    Method front = class_getInstanceMethod(NSApplication.class, @selector(keyWindow));
+    id (*keyWindow)(id, SEL) = (void *)method_getImplementation(front);
+    method_setImplementation(front, imp_implementationWithBlock(^id(id s) { return keyboard ? [roots().firstObject window] : keyWindow(s, @selector(keyWindow)); }));
+    SWAP(NSMenu.class, @selector(performKeyEquivalent:), ^BOOL(NSMenu *menu, NSEvent *e) { return menu == NSApp.mainMenu && menuTakes(menu, e); });
+    Method active = class_getInstanceMethod(NSApplication.class, @selector(isActive));
+    BOOL (*isActive)(id, SEL) = (void *)method_getImplementation(active);
+    method_setImplementation(active, imp_implementationWithBlock(^BOOL(id s) { return keyboard || isActive(s, @selector(isActive)); }));
     // Requests go to a port of this Mac where nobody answers. Soloist's socket is another kind of task and isn't touched.
     Class net = [[NSURLSession sessionWithConfiguration:NSURLSessionConfiguration.ephemeralSessionConfiguration] class];
     Method ask = class_getInstanceMethod(net, @selector(dataTaskWithRequest:));
     id (*asks)(id, SEL, id) = (void *)method_getImplementation(ask);
     method_setImplementation(ask, imp_implementationWithBlock(^id(id s, NSURLRequest *r) {
         NSMutableURLRequest *c = r.mutableCopy;
-        c.URL = [NSURL URLWithString:@"http://127.0.0.1:9/"];
+        // Except for lyrics, which verify.py answers itself, with songs of its own.
+        NSString *lyrics = [r.URL.host isEqual:@"lrclib.net"] ? NSProcessInfo.processInfo.environment[@"SYSTOLE_LYRICS"] : nil;
+        c.URL = [NSURL URLWithString:lyrics ? [NSString stringWithFormat:@"http://127.0.0.1:%@/?%@", lyrics, r.URL.query] : @"http://127.0.0.1:9/"];
         return asks(s, @selector(dataTaskWithRequest:), c);
     }));
     // While the app starts, it waits for a tool it runs, and the main queue goes on meanwhile. A press then would be undone by the first page,
@@ -204,9 +287,9 @@ __attribute__((constructor)) static void start(void) {
     Method delegate = class_getInstanceMethod(NSApplication.class, @selector(setDelegate:));
     void (*setDelegate)(id, SEL, id) = (void *)method_getImplementation(delegate);
     method_setImplementation(delegate, imp_implementationWithBlock(^(id s, id d) {
-        Method began = class_getInstanceMethod([d class], @selector(applicationDidFinishLaunching:));
+        Method began = class_getInstanceMethod([d class], NSSelectorFromString(@"finish:"));
         void (*begin)(id, SEL, id) = (void *)method_getImplementation(began);
-        method_setImplementation(began, imp_implementationWithBlock(^(id me, id note) { begin(me, @selector(applicationDidFinishLaunching:), note); listen_for_commands(); }));
+        method_setImplementation(began, imp_implementationWithBlock(^(id me, id note) { begin(me, NSSelectorFromString(@"finish:"), note); listen_for_commands(); }));
         setDelegate(s, @selector(setDelegate:), d);
     }));
 }

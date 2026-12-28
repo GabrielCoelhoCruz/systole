@@ -1,31 +1,57 @@
-[![Systole, a native music player for the Mac, written in Blood](docs/banner.png)](docs/systole.mp4)
-
 # Systole
 
 **A native Mac music player for Spotify, Audius and your own files, written in [Blood](https://blood-lang.org).**
 
-A full window, a small player in the menu bar, and no web page inside.
+It plays Spotify through Spotify's own engine, so it doesn't need librespot, which [has stopped playing on some accounts](https://github.com/librespot-org/librespot/issues/1649). It has a small player in the menu bar, and it can play on your other devices.
 
-**[Watch the 49-second film](docs/systole.mp4)**. It is written in Blood too: [every frame and every sound](film).
+![The visualizer, in the colours of the cover, with invented music](docs/visualizer.jpg)
 
-[![Four moments of the film: memory falling from 951 MB to 114 MB, the window, the menu bar player, and "written in Blood"](docs/film.gif)](docs/systole.mp4)
+Six looks that move with the music, in the colours of the cover. One of them, Words, draws the line being sung. Press V.
 
 ![Systole's Home, with invented music](docs/home.png)
+
+## Systole and Bloodify
+
+[Bloodify](https://github.com/awesamarth/bloodify) is another Mac player for Spotify written in Blood. This is Systole next to Bloodify 0.2.1.
+
+| | Systole | Bloodify |
+|---|---|---|
+| How Spotify's songs play | [Soloist](https://developer.spotify.com/documentation/soloist), Spotify's own player | Its own librespot, or Soloist if you choose it |
+| Setup for Spotify | A Soloist key and a Client ID | Sign in. With Soloist, a key too |
+| Get the app | Build it yourself | Download, not notarized by Apple |
+| Play on other devices | Yes | No |
+| Player in the menu bar | Yes | No |
+| Music without an account | Your files and Audius | Your files |
+| Visualizer | Six looks, one of them the lyrics | Five looks, and your own |
+| Ten-band equalizer | Yes | Yes |
+| Lyrics in time | Yes, from LRCLIB, on a page of their own | Yes, from Spotify |
+| Sleep timer | Yes | No |
+| Sort a list and find in it | Yes | Yes |
+| Undo, command menu | No | Yes |
+| Memory, no account, window open | 42 MB | 51 MB |
+| App on disk | 1.2 MB, and 25 MB for Soloist | 7.2 MB, and 25 MB if you use Soloist |
+| Start to first window | 957 ms beside Bloodify, 727 ms after a faster start, [see bench](bench/2026-12-28.md#start) | 600 ms |
+
+Both were built from source and measured on the same busy Mac on 28 December 2026. [The runs, and the source of every row](bench/2026-12-28.md).
+
+## The menu bar player and the film
 
 <img src="docs/tiny.png" width="340" alt="The little player that opens from the menu bar, with invented music">
 
 The whole player again, one click away in the menu bar.
 
-![The visualizer, in the colours of the cover, with invented music](docs/visualizer.jpg)
+[![Systole, a native music player for the Mac, written in Blood](docs/banner.png)](docs/systole.mp4)
 
-Five looks that move with the music, in the colours of the cover. Press V.
+**[Watch the 49-second film](docs/systole.mp4)**. It is written in Blood too: [every frame and every sound](film).
 
-## The numbers
+[![Four moments of the film: memory falling from 951 MB to 114 MB, the window, the menu bar player, and "written in Blood"](docs/film.gif)](docs/systole.mp4)
+
+## Systole and Spotify
 
 | | Systole | Spotify 1.3.14 |
 |---|---|---|
 | Memory, signed in, Home just opened | **101 MB** | 951 MB |
-| On disk | **26 MB** (0.8 MB app + 25 MB Soloist) | 449 MB |
+| On disk | **26 MB** (1.2 MB app + 25 MB Soloist) | 449 MB |
 | Launch to first window, signed out | **524 ms** | 717 ms |
 | CPU of the app's own processes, Home open, another device playing | **about 2%** | 35 to 45% |
 | CPU macOS spends drawing the screen meanwhile, window in sight | **about 10%** | not measured |
@@ -62,7 +88,8 @@ check on your own Mac.
 - **A visualizer** (V) that fills the window: Flow, Heart, Groove, Veins and Ridges. Up and down change the look. With Reduce
   Motion on, it moves slowly and without flashes.
 - **An equalizer** (E) with ten bands and ready-made curves, for Spotify's songs too.
-- **Lyrics in time** (Cmd-L), with the line being sung in the menu bar.
+- **Lyrics in time** (Cmd-L) on a page of their own, large, over the colours of the cover or over the visualizer. Click a line to go
+  there in the song. They show small under the record too, and the line being sung in the menu bar.
 - **A sleep timer**: 15, 30 or 60 minutes with a fade, or after this song.
 - **Your playlists, all of them yours to change.** Drag songs into a new order, or onto a playlist in the sidebar. The pencil
   changes the name, description and cover, and lets friends add songs.
@@ -112,7 +139,7 @@ own files and Audius need no permission.
 
 ## What leaves this Mac
 
-With Lyrics on, the title and artist of each song go to [LRCLIB](https://lrclib.net), an open lyrics
+With Lyrics on or the lyrics page open, the title and artist of each song go to [LRCLIB](https://lrclib.net), an open lyrics
 library. What you have heard is kept only on this Mac, for two months. So is the list of songs in your music
 folders, in `~/Library/Application Support/Systole/local-songs.plist`, which lets them show at once. So is Home as you last saw it, which
 shows at launch while the new one loads, with the playlists in the sidebar; signing out deletes it. The queue, Favourites and the songs heard have files in the same folder.
@@ -137,7 +164,7 @@ catalogue and playback, `net.blood` asks again when a server goes silent, `stuck
 keeps the lists you opened in memory and checks them when you open them again, `home.blood`
 has Home and the album and artist pages, `extras.blood` the listening memory, lyrics and sleep timer, `library.blood`
 everything that changes your Spotify library, `edit.blood` picking songs and editing a playlist, `sound.blood` this Mac's
-outputs and loudness, `ear.blood` what the music does, `shape.blood` the equalizer, `stage.blood` and `looks.blood` the visualizer, `view.blood` the window and the popover, and `queue.blood`
+outputs and loudness, `ear.blood` what the music does, `shape.blood` the equalizer, `stage.blood` and `looks.blood` the visualizer, `lyrics.blood` the lyrics page, `view.blood` the window and the popover, and `queue.blood`
 the queue rules, which `blood test` checks.
 
 The idea of a tiny native player in the menu bar comes from [busic](https://github.com/maria-rcks/busic).

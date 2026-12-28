@@ -207,7 +207,8 @@ test "switching to Your top music offline does not retain extra image views afte
             let _ = m(pool,c"drain")
             if i == 0 || i == 9 || i == 39 { dbg(waiting_art_count(me)) }
         }
-        assert count(my(me,c"trail")) == 0 && count(my(me,c"flying")) == 0
+        // The way back has the places, and none of their views.
+        assert count(my(me,c"trail")) <= WAY && count(my(me,c"flying")) == 0
         signed_out(me)
         assert count(my(me,c"lists")) == 0
         tick_covers(me)

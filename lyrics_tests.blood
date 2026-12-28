@@ -1,0 +1,80 @@
+/// The lyrics page: which line is lit, where the page scrolls to, what a click on a line does, and when lyrics are asked for.
+namespace systole
+
+test "the lit line is the last one that has begun" {
+    let starts: Vec<f64> = [2.0, 5.0, 5.0, 9.5]
+    assert line_at(starts, 0.0) == -1
+    assert line_at(starts, 2.0) == 0
+    assert line_at(starts, 4.9) == 0
+    assert line_at(starts, 5.0) == 2
+    assert line_at(starts, 100.0) == 3
+    assert line_at([], 3.0) == -1
+}
+
+test "a line comes to one place on the page, and the page never scrolls past its ends" {
+    assert scroll_for(1000.0, 500.0, 3000.0) == 790.0
+    assert scroll_for(100.0, 500.0, 3000.0) == 0.0
+    assert scroll_for(2990.0, 500.0, 3000.0) == 2500.0
+    assert scroll_for(100.0, 500.0, 300.0) == 0.0
+}
+
+test "cover and lines fit beside each other in the smallest window" {
+    for wide in [1080.0f64, 1240.0, 1728.0, 3440.0] {
+        let (points, lines, side) = words_sizes(wide)
+        assert points >= 28.0
+        assert lines + 72.0 + side + 40.0 <= wide
+    }
+}
+
+fn words_app() -> Obj needs { Rt } {
+    let me = quiet_app()
+    let words = list()
+    for i in 0..4i64 {
+        let line = json_of(c"at", num(i * 10))
+        put(line, c"text", number_word(i))
+        let _ = mo(words, c"addObject:", line)
+    }
+    let _ = keep(me, c"words", words)
+    let _ = keep(me, c"wordsFor", at(current(me), c"id"))
+    me
+}
+
+test "a click on a line goes there in the song, and scrolling no longer holds the page" {
+    provide { Rt } {
+        let me = words_app()
+        let _ = keep(me, c"wordsLeftAt", decimal(Rt.media_time()))
+        go_to_line(me, 2)
+        assert position(me) == 20.0
+        assert !my(me, c"wordsLeftAt").ok()
+        // A line that isn't there changes nothing.
+        go_to_line(me, 9)
+        assert position(me) == 20.0
+        let_go(me)
+    }
+}
+
+test "the lines of another song aren't shown or clicked" {
+    provide { Rt } {
+        let me = words_app()
+        let _ = keep(me, c"wordsFor", k(c"another"))
+        assert !page_words(me).ok()
+        go_to_line(me, 2)
+        assert position(me) == 0.0
+        let_go(me)
+    }
+}
+
+test "lyrics are wanted while the panel or the page shows them, and not otherwise" {
+    provide { Rt } {
+        let me = quiet_app()
+        assert !wants_words(me)
+        keep_n(me, c"wordsOn", 1)
+        assert wants_words(me)
+        // The page doesn't turn the panel's own setting on.
+        assert !lyrics_on(me)
+        keep_n(me, c"wordsOn", 0)
+        keep_n(me, c"lyrics", 1)
+        assert wants_words(me)
+        let_go(me)
+    }
+}

@@ -1,0 +1,58 @@
+# The stand-in for lrclib.net has timed lyrics for Harbour Lights: ten lines, one every 3 seconds from 0:02.
+press On this Mac
+play Harbour Lights
+expect "Pause"
+press Open the lyrics page
+expect "The harbour lights are coming on"
+shot follows
+# A click on a line goes there in the song.
+press Harbour lights, harbour lights
+expect 0:20
+wait 0.6
+shot clicked
+# Paused, so that the time stands still while the page is scrolled.
+press Pause
+press The harbour lights are coming on
+expect 0:02
+wait 0.6
+scroll -400
+wait 0.6
+shot scrolled
+wait 3.5
+shot back
+# Over the visualizer, with its controls below.
+# The first Play is that of the list behind the page.
+press Play #2
+press Visualizer
+expect "Close the visualizer"
+expect "The harbour lights are coming on"
+press One for every boat still gone
+expect 0:05
+wait 0.6
+shot over-visualizer
+# Escape closes the lyrics first, then the visualizer.
+key Escape
+refuse "Close the lyrics"
+expect "Close the visualizer"
+key Escape
+refuse "Close the visualizer"
+# The menu opens it too. A song without lyrics says so.
+menu Lyrics
+expect "Close the lyrics"
+press Next
+expect No timed lyrics for this song.
+shot none
+# Search is behind the page, so it closes it.
+menu Search
+refuse "Close the lyrics"
+# Find in this list and Back close the page first: what they change is under it.
+press On this Mac
+menu Lyrics
+expect "Close the lyrics"
+key ⌥⌘F
+refuse "Close the lyrics"
+key Escape
+menu Lyrics
+expect "Close the lyrics"
+key ⌥⌘←
+refuse "Close the lyrics"

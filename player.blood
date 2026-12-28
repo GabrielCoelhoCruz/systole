@@ -55,7 +55,8 @@ fn trending(me: Obj) needs { Rt } {
     let genre = item(genres(), my_n(me, c"genre"))
     let address = if my_n(me, c"genre") > 0 { join(join(base, k(c"&genre=")), escaped(genre)) } else { base }
     status(me, k(c"Loading…"))
-    let _ = ask(me, address, false)
+    // `on_finish` asks once the window shows.
+    if my_n(me, c"starting") == 0 { let _ = ask(me, address, false) }
 }
 
 fn genres() -> Obj needs { Rt } { mo(k(c"All,Electronic,Lo-Fi,Hip-Hop/Rap,House,Ambient,Jazz"), c"componentsSeparatedByString:", k(c",")) }
@@ -274,6 +275,9 @@ fn seek_there(me: Obj, seconds: f64) needs { Rt } { tell(me, c"seek", c"position
 fn seek(me: Obj, seconds: f64) needs { Rt } {
     if is_spotify(current(me)) {
         seek_there(me, seconds)
+        // Spotify's player says where it is a moment later. Until then the clock and the lyrics are where it was sent.
+        let _ = keep(me, c"spPos", mf(cls(c"NSNumber"), c"numberWithDouble:", seconds))
+        let _ = keep(me, c"spAt", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.now()))
         by_hand(me)
     } else {
         let player = my(me, c"player")
@@ -403,6 +407,9 @@ fn volume_after_sign_in(me: Obj) needs { Rt } {
 fn set_volume(me: Obj, v: f64) needs { Rt } {
     loud(me, v)
     save(c"volume", mf(cls(c"NSNumber"), c"numberWithDouble:", v))
+    show_volume(me, v)
+}
+fn show_volume(me: Obj, v: f64) needs { Rt } {
     let sliders = my(me, c"volumes")
     for i in 0..count(sliders) { let _ = mf(item(sliders, i), c"setDoubleValue:", v) }
 }

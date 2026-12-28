@@ -50,11 +50,12 @@ fn settle(me: Obj, queue: Obj, first: i64) needs { Rt } {
     }
 }
 
-// ---- Lyrics, from the open library at lrclib.net. It gets the song's title and artist, and only while Lyrics is on.
+// ---- Lyrics, from the open library at lrclib.net. It gets the song's title and artist, and only while Lyrics is on or the lyrics page open.
 
 const LINES: i64 = 7
 
 fn lyrics_on(me: Obj) -> bool needs { Rt } { my_n(me, c"lyrics") == 1 }
+fn wants_words(me: Obj) -> bool needs { Rt } { lyrics_on(me) || words_open(me) }
 
 fn before_text(text: Obj, mark: std.ffi.CStr) -> Obj needs { Rt } { item(mo(text, c"componentsSeparatedByString:", k(mark)), 0) }
 
@@ -63,7 +64,7 @@ fn want_lyrics(me: Obj) needs { Rt } {
     let id = at(track, c"id")
     // A song without lyrics isn't asked about again; one whose answer never came is, after a while.
     let again = same(id, my(me, c"wordsFor"))
-    if !lyrics_on(me) || !id.ok() || (again && !due(my(me, c"wordsFor"))) { return }
+    if !wants_words(me) || !id.ok() || (again && !due(my(me, c"wordsFor"))) { return }
     let title = at(track, c"title")
     // The song's name can still be on its way.
     if same(title, k(c"Spotify")) { return }
@@ -128,16 +129,17 @@ fn lyrics_arrived(me: Obj, id: Obj, json: Obj, code: i64) needs { Rt } {
 fn say_words(me: Obj, text: Obj) needs { Rt } {
     let labels = my(me, c"wordLines")
     for i in 0..count(labels) { write(item(labels, i), if i == 1 { text } else { k(c"") }) }
+    write(my(me, c"wordsSaid"), text)
 }
 
-/// The line being sung, one before it and the ones that follow. Runs on every tick.
+/// The line being sung, one before it and the ones that follow. Runs on every tick, and more often while the lyrics page is open.
 fn show_words(me: Obj) needs { Rt } {
     let words = my(me, c"words")
-    if !lyrics_on(me) || count(words) == 0 { return }
-    // Half the time between two ticks, so lines are neither early nor late on average.
-    let now = position(me) + 0.25
-    let line: i64 = -1
-    for i in 0..count(words) { if number(at(item(words, i), c"at")) <= now { line = i } }
+    if !wants_words(me) || count(words) == 0 { return }
+    let starts: Vec<f64> = []
+    for i in 0..count(words) { starts.push(number(at(item(words, i), c"at"))) }
+    // Half the time between two ticks, so lines are neither early nor late on average. The page looks more often.
+    let line = line_at(starts, position(me) + (if words_open(me) { 0.1 } else { 0.25 }))
     if line == my_n(me, c"line") { return }
     keep_n(me, c"line", line)
     let labels = my(me, c"wordLines")
@@ -149,7 +151,7 @@ fn show_words(me: Obj) needs { Rt } {
 }
 /// The line being sung now, for the menu bar.
 fn sung(me: Obj) -> Obj needs { Rt } {
-    if !lyrics_on(me) || !same(at(current(me), c"id"), my(me, c"wordsFor")) { return nil() }
+    if !wants_words(me) || !same(at(current(me), c"id"), my(me, c"wordsFor")) { return nil() }
     let text = at(item(my(me, c"words"), my_n(me, c"line")), c"text")
     if text.ok() && gi(text, c"length") > 0 { text } else { nil() }
 }

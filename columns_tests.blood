@@ -1,0 +1,205 @@
+/// The titles that sort a list, the way back and forward through pages, and the size of the text.
+namespace systole
+
+fn dated(n: i64, title: std.ffi.CStr, artist: std.ffi.CStr, album: std.ffi.CStr, secs: i64, added: std.ffi.CStr) -> Obj needs { Rt } {
+    let t = song(n)
+    put(t, c"title", k(title))
+    put(t, c"artist", k(artist))
+    if gi(k(album), c"length") > 0 { put(t, c"albumName", k(album)) }
+    put(t, c"secs", num(secs))
+    if gi(k(added), c"length") > 0 { put(t, c"added", k(added)) }
+    t
+}
+/// Liked songs with four in it, and the titles above them.
+fn titled_app() -> Obj needs { Rt } {
+    let me = page_app()
+    let _ = keep(me, c"filter", m(new(c"NSSearchField"), c"autorelease"))
+    let _ = column_titles(me)
+    show_section(me, 5)
+    let rows = my(me, c"rowsAll")
+    for one in [dated(0, c"beta", c"Zoe", c"Track 10", 200, c"2026-03-01T10:00:00Z"), dated(1, c"Alpha", c"Yan", c"", 100, c""), dated(2, c"Song 10", c"\u{c1}da", c"Track 9", 300, c"2025-12-31T10:00:00Z"), dated(3, c"Song 9", c"Bo", c"Aorta", 50, c"2026-02-01T10:00:00Z")] { let _ = mo(rows, c"addObject:", one) }
+    tidy(me)
+    me
+}
+/// Which of the four songs the page shows, in order.
+fn shown_songs(me: Obj) -> Vec<i64> needs { Rt } {
+    let out: Vec<i64> = []
+    let rows = my(me, c"rowsLarge")
+    for i in 0..count(rows) { for n in 0..4i64 { if same(at(item(rows, i), c"id"), song_uri(n)) { out.push(n) } } }
+    out
+}
+fn click_title(me: Obj, i: i64) needs { Rt } { on_act(me, Rt.sel(c"act:"), item(my(my(me, c"columns"), c"titles"), i)) }
+
+test "a title sorts, turns round, and gives the list's own order back" {
+    provide { Rt } {
+        let me = titled_app()
+        let wanted: [(i64, Vec<i64>, Vec<i64>); 5] = [
+            (0, [1, 0, 3, 2], [2, 3, 0, 1]),
+            (1, [2, 3, 1, 0], [0, 1, 3, 2]),
+            // A song without an album or a day is before any other going up.
+            (2, [1, 3, 2, 0], [0, 2, 3, 1]),
+            (3, [0, 3, 2, 1], [1, 2, 3, 0]),
+            (4, [3, 1, 0, 2], [2, 0, 1, 3]),
+        ]
+        for one in wanted {
+            click_title(me, one.0)
+            assert shown_songs(me) == one.1
+            click_title(me, one.0)
+            assert shown_songs(me) == one.2
+            click_title(me, one.0)
+            assert my_n(me, c"order") == 0 && shown_songs(me) == [0, 1, 2, 3]
+        }
+        // From one title to another, each starts from its first end.
+        click_title(me, 0)
+        click_title(me, 0)
+        click_title(me, 4)
+        assert my_n(me, c"order") == 3
+    }
+}
+
+test "only the title that sorts is marked, and only dated lists have an album and a day" {
+    provide { Rt } {
+        let me = titled_app()
+        let titles = my(my(me, c"columns"), c"titles")
+        click_title(me, 3)
+        for i in 0..5i64 {
+            assert (my_n(item(titles, i), c"on") == 1) == (i == 3)
+            assert m(item(titles, i), c"image").ok() == (i == 3)
+            assert !gb(item(titles, i), c"isHidden")
+        }
+        let _ = keep(me, c"local", copy_list(my(me, c"rowsAll")))
+        show_section(me, 1)
+        for i in 0..5i64 { assert my_n(item(titles, i), c"on") == 0 && gb(item(titles, i), c"isHidden") == (i == 2 || i == 3) }
+        assert !gb(my(me, c"columns"), c"isHidden")
+        show_section(me, 3)
+        assert gb(my(me, c"columns"), c"isHidden")
+    }
+}
+
+test "every order has another end, and that leads back" {
+    for order in 1..11i64 { assert turned(order) != order && turned(turned(order)) == order && goes_up(order) != goes_up(turned(order)) }
+    assert turned(0) == 0 && turned(11) == 0
+}
+
+test "a day is written short, and anything else is left out" {
+    provide { Rt } {
+        let me = m(new(c"NSObject"), c"autorelease")
+        assert same(day_of(me, k(c"2026-12-08T12:00:00Z")), k(c"8 Dec 2026"))
+        for odd in [k(c""), k(c"yesterday"), nil(), num(5)] { assert !day_of(me, odd).ok() }
+    }
+}
+
+test "places in the sidebar are on the way back and forward, with their order" {
+    provide { Rt } {
+        let me = titled_app()
+        for name in [c"local", c"liked"] { let _ = keep(me, name, copy_list(my(me, c"rowsAll"))) }
+        show_section(me, 1)
+        click_title(me, 0)
+        open_place(me, 2)
+        open_place(me, 2)
+        open_place(me, 3)
+        go_back(me)
+        assert my_n(me, c"section") == 2
+        go_back(me)
+        assert my_n(me, c"section") == 1 && shown_songs(me) == [1, 0, 3, 2]
+        assert !can_go_back(me)
+        go_back(me)
+        assert my_n(me, c"section") == 1
+        go_forward(me)
+        go_forward(me)
+        assert my_n(me, c"section") == 3 && !my(me, c"ahead").ok() || count(my(me, c"ahead")) == 0
+        go_forward(me)
+        assert my_n(me, c"section") == 3
+        go_back(me)
+        // Another way from here, so there is nothing ahead any more.
+        open_place(me, 1)
+        assert count(my(me, c"ahead")) == 0
+        go_back(me)
+        assert my_n(me, c"section") == 2
+    }
+}
+
+test "Back leaves a search for the page under it, and forward finds the search again" {
+    provide { Rt } {
+        let me = page_app()
+        let _ = mo(my(me, c"liked"), c"addObject:", tune(1))
+        show_section(me, 2)
+        look_for(me, c"moon")
+        open_page(me, 8, k(c"album"), k(c"Album"), nil())
+        go_back(me)
+        assert is_searching(me, c"moon")
+        go_back(me)
+        assert my_n(me, c"section") == 2 && gi(m(my(me, c"searchLarge"), c"stringValue"), c"length") == 0
+        assert !can_go_back(me)
+        go_forward(me)
+        assert is_searching(me, c"moon")
+        go_forward(me)
+        assert my_n(me, c"section") == 8 && same(my(me, c"openList"), k(c"album"))
+        go_back(me)
+        go_back(me)
+        assert my_n(me, c"section") == 2 && !can_go_back(me)
+    }
+}
+
+test "the way back has an end, and a sign-out forgets it both ways" {
+    provide { Rt } {
+        let me = page_app()
+        for i in 0..80i64 { open_page(me, 8, number_word(i), k(c"A"), nil()) }
+        assert count(my(me, c"trail")) == WAY
+        go_back(me)
+        assert count(my(me, c"ahead")) == 1
+        signed_out(me)
+        assert count(my(me, c"trail")) == 0 && count(my(me, c"ahead")) == 0
+    }
+}
+
+fn digits_wide(t: Obj, text: std.ffi.CStr) -> f64 needs { Rt } {
+    write(t, k(text))
+    part(mo(t, c"valueForKey:", k(c"intrinsicContentSize")), 0)
+}
+
+test "text grows and comes back to exactly what it was" {
+    provide { Rt } {
+        let all = stack(true, 4.0)
+        let title = label(13.0, 0.23, foam())
+        let time = digits(label(12.0, 0.0, mist()))
+        roomy(time, c"widthAnchor", 40.0)
+        for v in [title, time] { add(all, v) }
+        let before = [m(title, c"font"), m(time, c"font")]
+        // What a stack hides is left out of it, and has to grow as well.
+        let _ = mb(time, c"setHidden:", true)
+        for level in [1i64, 3, -1, 2] {
+            rescale(all, text_scale(level))
+            assert (gf(m(title, c"font"), c"pointSize") - 13.0 * text_scale(level)).abs() < 0.01
+            assert (gf(m(time, c"font"), c"pointSize") - 12.0 * text_scale(level)).abs() < 0.01
+            assert digits_wide(time, c"1111") == digits_wide(time, c"8888")
+            assert (gf(my(time, c"room"), c"constant") - 40.0 * text_scale(level)).abs() < 0.01
+        }
+        rescale(all, text_scale(0))
+        assert same(m(title, c"font"), before[0]) && same(m(time, c"font"), before[1])
+        for odd in [-9i64, 9] { assert text_scale(odd) >= 0.9 && text_scale(odd) <= 1.3 }
+    }
+}
+
+test "Return in the filter plays the first song found, also before the list heard of the words" {
+    provide { Rt } {
+        let me = titled_app()
+        let sift = my(me, c"filter")
+        let large = my(me, c"tableLarge")
+        write(sift, k(c"song"))
+        tidy(me)
+        move_cursor(me, large, 1)
+        move_cursor(me, large, 1)
+        // The same words again leave the highlight where it is.
+        tidy(me)
+        assert my_n(large, c"cursor") == 2
+        write(sift, k(c"alpha"))
+        tidy(me)
+        assert my_n(large, c"cursor") == 0 && shown_songs(me) == [1]
+        // Without words or a highlight there is no song to play.
+        write(sift, k(c""))
+        tidy(me)
+        assert on_keys(me, Rt.sel(c"keys:"), sift, nil(), Rt.sel(c"insertNewline:"))
+        assert count(my(me, c"queue")) == 0
+    }
+}

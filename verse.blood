@@ -1,0 +1,174 @@
+/// What the looks draw besides the sound of this moment: the line being sung, as a picture for the graphics chip, and the last seconds.
+namespace systole
+
+// ---- The last seconds of the music, for Ridges.
+
+/// Rows of the past, how many parts of the spectrum each has, and how many come in a second. The chip takes 4096 bytes: 32 by 32.
+const PAST_ROWS: u64 = 32
+const PAST_WIDE: u64 = 32
+const ROWS_A_SECOND: f32 = 8.0
+/// Behind the rows: how far the next one has come, and how many there were.
+const PAST_SLIDE: u64 = 1024
+
+fn no_past() -> Vec<f32> { Vec.filled(PAST_SLIDE + 2, 0.0) }
+/// Moves the past on by `dt` seconds. The newest row is the first.
+fn remember(mut past: Vec<f32>, parts: Vec<f32>, dt: f32) {
+    past[PAST_SLIDE] = past[PAST_SLIDE] + dt * ROWS_A_SECOND
+    if past[PAST_SLIDE] < 1.0 { return }
+    past[PAST_SLIDE] = past[PAST_SLIDE] % 1.0
+    past[PAST_SLIDE + 1] = (past[PAST_SLIDE + 1] + 1.0) % 1024.0
+    let i = PAST_SLIDE
+    while i > PAST_WIDE {
+        i -= 1
+        past[i] = past[i - PAST_WIDE]
+    }
+    for j in 0..PAST_WIDE { past[j] = std.num.max(parts[j * 2], parts[j * 2 + 1]) }
+}
+
+// ---- The line being sung, for Words.
+
+/// The picture of the words, in pixels.
+const VERSE_W: i64 = 1536
+const VERSE_H: i64 = 768
+
+/// Where each of at most `n` rows begins, so that the longest is as short as can be. The words have these widths.
+fn row_starts(widths: Vec<u64>, n: u64) -> Vec<u64> {
+    let low: u64 = 0
+    let high: u64 = 0
+    for w in widths {
+        low = std.num.max(low, w)
+        high += w + 1
+    }
+    // The narrowest row into which they still go.
+    while low < high {
+        let mid = (low + high) / 2
+        if rows_in(widths, mid).len() <= n { high = mid } else { low = mid + 1 }
+    }
+    rows_in(widths, low)
+}
+fn rows_in(widths: Vec<u64>, wide: u64) -> Vec<u64> {
+    let out: Vec<u64> = [0]
+    let used: u64 = 0
+    for i in 0..widths.len() {
+        if used > 0 && used + 1 + widths[i] > wide {
+            out.push(i)
+            used = 0
+        }
+        used += widths[i] + (if used > 0 { 1 } else { 0 })
+    }
+    out
+}
+
+/// What Words shows now: the line being sung, or the song's name when there are no timed lyrics or the singing hasn't begun.
+fn verse(me: Obj) -> Obj needs { Rt } {
+    let song = current(me)
+    let lines = if lyrics_on(me) && same(at(song, c"id"), my(me, c"wordsFor")) { my(me, c"words") } else { nil() }
+    // A little early, since a line takes a moment to form.
+    let now = position(me) + 0.3
+    // Looked up again only when another line is due: this is asked for each picture.
+    let as_before = lines.raw == my_n(me, c"verseOf").to_u64() && same(at(song, c"id"), my(me, c"verseSong")) && now >= number(my(me, c"verseFrom")) && now < number(my(me, c"verseTo"))
+        // Before the singing it shows the name, which can come after the song.
+        && (number(my(me, c"verseFrom")) >= 0.0 || same(at(song, c"title"), my(me, c"verse")))
+    if as_before { return my(me, c"verse") }
+    let starts: Vec<f64> = []
+    for i in 0..count(lines) { starts.push(number(at(item(lines, i), c"at"))) }
+    let line = line_at(starts, now)
+    for pair in [(c"verseFrom", line), (c"verseTo", line + 1)] {
+        let edge = if pair.1 < 0 { -1.0 } else if pair.1 >= count(lines) { 1000000.0 } else { starts[pair.1.to_u64()] }
+        let _ = keep(me, pair.0, mf(cls(c"NSNumber"), c"numberWithDouble:", edge))
+    }
+    keep_n(me, c"verseOf", lines.raw.to_i64())
+    let _ = keep(me, c"verseSong", at(song, c"id"))
+    let text = if line < 0 { at(song, c"title") } else { at(item(lines, line), c"text") }
+    keep(me, c"verse", if text.ok() { text } else { k(c"") })
+}
+
+fn written(text: Obj, points: f64) -> Obj needs { Rt } {
+    let how = dict()
+    put(how, c"NSFont", Rt.send_ff(cls(c"NSFont"), Rt.sel(c"systemFontOfSize:weight:"), points, 0.56))
+    put(how, c"NSColor", m(cls(c"NSColor"), c"whiteColor"))
+    m(moo(m(cls(c"NSAttributedString"), c"alloc"), c"initWithString:attributes:", text, how), c"autorelease")
+}
+/// Writes the text as large as it fits, white on black, in one to four rows.
+fn write_verse(text: Obj) -> Obj needs { Rt } {
+    let rep = m(Rt.send_rep(m(cls(c"NSBitmapImageRep"), c"alloc"), Rt.sel(c"initWithBitmapDataPlanes:pixelsWide:pixelsHigh:bitsPerSample:samplesPerPixel:hasAlpha:isPlanar:colorSpaceName:bytesPerRow:bitsPerPixel:"), 0, VERSE_W, VERSE_H, 8, 1, false, false, k(c"NSDeviceWhiteColorSpace"), VERSE_W, 8), c"autorelease")
+    let _ = m(cls(c"NSGraphicsContext"), c"saveGraphicsState")
+    let _ = mo(cls(c"NSGraphicsContext"), c"setCurrentContext:", mo(cls(c"NSGraphicsContext"), c"graphicsContextWithBitmapImageRep:", rep))
+    let _ = m(m(cls(c"NSColor"), c"blackColor"), c"set")
+    bar(0.0, 0.0, VERSE_W.to_f64(), VERSE_H.to_f64())
+    let words = mo(text, c"componentsSeparatedByString:", k(c" "))
+    let widths: Vec<u64> = []
+    for i in 0..count(words) { widths.push(gi(item(words, i), c"length").to_u64()) }
+    // Room at the edges for the glow.
+    let wide = VERSE_W.to_f64() - 120.0
+    let high = VERSE_H.to_f64() - 100.0
+    let best = list()
+    let points = 0.0
+    for n in 1..5u64 {
+        let starts = row_starts(widths, n)
+        let rows = list()
+        let widest = 1.0
+        for r in 0..starts.len() {
+            let row = nil()
+            let end = if r + 1 < starts.len() { starts[r + 1] } else { widths.len() }
+            for i in starts[r]..end { row = if row.ok() { join(join(row, k(c" ")), item(words, i.to_i64())) } else { item(words, i.to_i64()) } }
+            let _ = mo(rows, c"addObject:", row)
+            widest = std.num.max(widest, Rt.get_spot(written(row, 100.0), Rt.sel(c"size")).x)
+        }
+        let fits = std.num.min(std.num.min(wide / widest, high / (count(rows).to_f64() * 112.0)) * 100.0, 250.0)
+        // One more row has to be worth it.
+        if fits > points * 1.12 {
+            points = fits
+            best = rows
+        }
+    }
+    let step = points * 1.12
+    let top = VERSE_H.to_f64() / 2.0 + step * count(best).to_f64() / 2.0
+    for i in 0..count(best) {
+        let row = written(item(best, i), points)
+        let is = Rt.get_spot(row, Rt.sel(c"size"))
+        let _ = Rt.send_ff(row, Rt.sel(c"drawAtPoint:"), (VERSE_W.to_f64() - is.x) / 2.0, top - step * (i + 1).to_f64() + (step - is.y) / 2.0)
+    }
+    let _ = m(cls(c"NSGraphicsContext"), c"restoreGraphicsState")
+    rep
+}
+/// The same for the graphics chip, with smaller and smaller copies: they are the soft light around the letters.
+fn verse_page(me: Obj, text: Obj) -> Obj needs { Rt } {
+    let rep = write_verse(text)
+    // 10 is a single byte for each point.
+    let kind = Rt.send_uuub(cls(c"MTLTextureDescriptor"), Rt.sel(c"texture2DDescriptorWithPixelFormat:width:height:mipmapped:"), 10, VERSE_W.to_u64(), VERSE_H.to_u64(), true)
+    let _ = mi(kind, c"setStorageMode:", 0)
+    let page = m(mo(my(me, c"stageChip"), c"newTextureWithDescriptor:", kind), c"autorelease")
+    let area = whole_page(VERSE_W.to_u64(), VERSE_H.to_u64())
+    defer Rt.free(area)
+    let _ = Rt.send_uuuu(page, Rt.sel(c"replaceRegion:mipmapLevel:withBytes:bytesPerRow:"), area, 0, m(rep, c"bitmapData").raw, VERSE_W.to_u64())
+    let orders = m(my(me, c"stageLine"), c"commandBuffer")
+    let pen = m(orders, c"blitCommandEncoder")
+    let _ = mo(pen, c"generateMipmapsForTexture:", page)
+    let _ = m(pen, c"endEncoding")
+    let _ = m(orders, c"commit")
+    page
+}
+/// Six numbers in memory that say "all of a picture this large". Whoever asks frees them.
+fn whole_page(w: u64, h: u64) -> u64 needs { Rt } {
+    let area = Rt.calloc(6, 8)
+    for pair in [(3u64, w), (4u64, h), (5u64, 1u64)] { poke(area + pair.0 * 8, pair.1, 8) }
+    area
+}
+/// Keeps the words up to date and says how many seconds ago they changed. The line before melts while the new one forms.
+fn turn_verse(me: Obj, now: f64) -> f32 needs { Rt } {
+    let text = verse(me)
+    if !same(text, my(me, c"verseShown")) {
+        let first = !my(me, c"versePage").ok()
+        let _ = keep(me, c"verseShown", text)
+        let _ = keep(me, c"versePast", my(me, c"versePage"))
+        let _ = keep(me, c"versePage", verse_page(me, text))
+        // A picture of the demo shows it whole.
+        let _ = keep(me, c"verseAt", mf(cls(c"NSNumber"), c"numberWithDouble:", if first { now - 9.0 } else { now }))
+    }
+    std.num.min(now - number(my(me, c"verseAt")), 1000.0).to_f32()
+}
+/// The pictures of the words go when the visualizer is closed or shows something else.
+fn drop_verse(me: Obj) needs { Rt } {
+    for name in [c"verseShown", c"versePage", c"versePast"] { let _ = keep(me, name, nil()) }
+}

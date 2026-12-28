@@ -7,7 +7,7 @@ description: "Drive the real Systole app on this Mac and prove what a change doe
 
 Systole is a native Mac app. The surface is its window, its mini player in the menu bar and its menus. This skill builds a copy with an id of its own, starts it nearly invisible and silent, and does with its real controls what a hand would do.
 
-The copy never touches the Systole somebody uses: it has its own settings, files, keychain name and home folder, no network, and it takes no focus and no media keys. Never run a test program with the id `local.systole` or `local.systole.dev`.
+The copy never touches the Systole somebody uses: it has its own settings, files, keychain name and home folder, no network but a stand-in for the lyrics library, and it takes no focus and no media keys. Never run a test program with the id `local.systole` or `local.systole.dev`.
 
 All commands run from the root of the repository. You need an Apple Silicon Mac, Blood 0.0.25, Apple's command line tools and Python 3.
 
@@ -52,10 +52,12 @@ E
 | `menu TITLE` | chooses an item of the menu bar, such as `Mini player` or `Lyrics` |
 | `play WORDS` | double-clicks the first song on screen whose row has these words |
 | `type TEXT` | types in the search field; `type` alone clears it |
+| `key ⌥⌘F`, `keys TEXT`, `side 3` | presses a key, types letter by letter, presses a side button of a mouse (3 back, 4 forward) |
 | `expect TEXT`, `refuse TEXT` | wants the text on screen, or gone, within 5 seconds. Buttons are in quotes: `expect "Pause"` |
 | `rows`, `text`, `controls` | list the songs, all words and all controls on screen. Start here when a name isn't found |
 | `remember X`, `same X`, `differs X` | keep the order of the songs on screen and compare it later, also after a relaunch |
 | `slide NAME VALUE` | moves a slider: `slide 1K hertz 6` |
+| `scroll N` | turns the wheel over the middle of the window; `-300` is down |
 | `hears HZ LOW HIGH` | wants a tone in what the app hears between these, in dB. `-180` is nothing. Needs `--tones`. `speaks` is the same for what leaves through our speaker when Spotify's sound goes through the equalizer |
 | `ear N` | how far the app is with hearing Spotify's player: 0 off, 1 nothing yet, 2 it hears, 3 through the equalizer |
 | `shot X` | a picture of the window, or of the mini player while it is open |
