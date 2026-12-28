@@ -1,0 +1,366 @@
+/// Undo and redo of likes and of songs added to a playlist, taken out of it or moved in it.
+///
+/// A like goes back when the hearts still are as it left them. A playlist can be changed by another device at any time, so before
+/// anything goes back all of it is read again, in one piece (`lists.blood`). It must be as the change left it, or nothing is sent.
+/// What was done is only in memory, and goes when the account does.
+namespace systole
+
+/// How many steps go back.
+const MOST_UNDOS: i64 = 50
+/// How many seconds a playlist has to be read again.
+const UNDO_WAITS: f64 = 30.0
+
+/// Writes down what was just done, as the step that goes back first.
+fn remember_step(me: Obj, one: Obj) needs { Rt } {
+    // Something else was done before the last undo went out, so that one is off.
+    let job = my(me, c"undoing")
+    if job.ok() && !at(job, c"sent").ok() { let _ = keep(me, c"undoing", nil()) }
+    let _ = keep(me, c"redos", list())
+    push_step(me, false, one)
+}
+fn steps(me: Obj, redo: bool) -> Obj needs { Rt } {
+    let name = if redo { c"redos" } else { c"undos" }
+    if my(me, name).ok() { my(me, name) } else { keep(me, name, list()) }
+}
+fn push_step(me: Obj, redo: bool, one: Obj) needs { Rt } {
+    let all = steps(me, redo)
+    let _ = mo(all, c"addObject:", one)
+    if count(all) > MOST_UNDOS { let _ = mi(all, c"removeObjectAtIndex:", 0) }
+}
+fn last_step(me: Obj, redo: bool) -> Obj needs { Rt } { item(steps(me, redo), count(steps(me, redo)) - 1) }
+fn drop_step(me: Obj, one: Obj) needs { Rt } { for redo in [false, true] { let _ = mo(steps(me, redo), c"removeObjectIdenticalTo:", one) } }
+/// It went back, or came again, so from now on it can go the other way.
+fn turn_step(me: Obj, one: Obj, redo: bool) needs { Rt } {
+    drop_step(me, one)
+    push_step(me, !redo, one)
+}
+fn step_of(kind: std.ffi.CStr, name: Obj) -> Obj needs { Rt } {
+    let one = json_of(c"kind", k(kind))
+    put(one, c"name", name)
+    one
+}
+fn is_step(one: Obj, kind: std.ffi.CStr) -> bool needs { Rt } { same(at(one, c"kind"), k(kind)) }
+fn quoted(before: std.ffi.CStr, name: Obj) -> Obj needs { Rt } { join(join(join(k(before), k(c" “")), name), k(c"”")) }
+/// Another account may come next.
+fn forget_undo(me: Obj) needs { Rt } { for name in [c"undos", c"redos", c"undoing"] { let _ = keep(me, name, nil()) } }
+
+// ---- Likes.
+
+/// `songs` is what the hearts turned for, `uris` those on Spotify, and `before` Favourites as they were, or nil when they didn't change.
+fn remember_like(me: Obj, songs: Obj, uris: Obj, on: bool, before: Obj) needs { Rt } {
+    let one = step_of(c"like", quoted(if on { c"Like" } else { c"Unlike" }, name_of(songs)))
+    put(one, c"songs", songs)
+    put(one, c"on", flag(on))
+    if gi(uris, c"length") > 0 { put(one, c"uris", uris) }
+    if before.ok() {
+        put(one, c"before", before)
+        put(one, c"after", copy_list(my(me, c"liked")))
+    }
+    remember_step(me, one)
+}
+/// Whether Spotify hasn't answered yet about a like of any of these.
+fn likes_wait(me: Obj, uris: Obj) -> bool needs { Rt } {
+    let ids = mo(uris, c"componentsSeparatedByString:", k(c","))
+    let all = my(me, c"underWay")
+    for i in 0..count(all) {
+        let words = mo(item(all, i), c"componentsSeparatedByString:", k(c" "))
+        if !same(item(words, 1), k(c"like")) { continue }
+        if mo(mo(item(words, 2), c"componentsSeparatedByString:", k(c",")), c"firstObjectCommonWithArray:", ids).ok() { return true }
+    }
+    false
+}
+fn same_songs(a: Obj, b: Obj) -> bool needs { Rt } {
+    if count(a) != count(b) { return false }
+    for i in 0..count(a) { if !same(at(item(a, i), c"id"), at(item(b, i), c"id")) { return false } }
+    true
+}
+/// Whether every heart is as the step left it.
+fn hearts_hold(me: Obj, one: Obj, on: bool, favourites: Obj) -> bool needs { Rt } {
+    if favourites.ok() && !same_songs(my(me, c"liked"), favourites) { return false }
+    let uris = at(one, c"uris")
+    if !uris.ok() { return true }
+    let ids = mo(uris, c"componentsSeparatedByString:", k(c","))
+    for i in 0..count(ids) { if mo(my(me, c"savedIds"), c"objectForKey:", item(ids, i)).ok() != on { return false } }
+    true
+}
+fn undo_like(me: Obj, one: Obj, redo: bool) needs { Rt } {
+    let on = (number(at(one, c"on")) > 0.0) == redo
+    if !hearts_hold(me, one, !on, at(one, if redo { c"before" } else { c"after" })) {
+        changed_since(me, one)
+        return
+    }
+    turn_step(me, one, redo)
+    if at(one, c"before").ok() {
+        // The page may be showing this very list, so it stays the same one.
+        let _ = mo(my(me, c"liked"), c"setArray:", at(one, if redo { c"after" } else { c"before" }))
+        keep_favourites(me)
+    }
+    if at(one, c"uris").ok() {
+        // The kept likes take a song that comes back from here, also when no list on screen has it.
+        let _ = keep(me, c"undone", at(one, c"songs"))
+        turn_likes(me, at(one, c"uris"), on)
+        let _ = keep(me, c"undone", nil())
+    }
+    say_undone(me, one, redo)
+}
+
+// ---- Playlists. A step has the playlist, and what it was like before and after, as one text with all its songs and places.
+
+/// Which song is at which place, and how many there are with those that can't be shown.
+fn layout(rows: Obj, total: i64) -> Obj needs { Rt } {
+    let words = list()
+    let _ = mo(words, c"addObject:", number_word(total))
+    for i in 0..count(rows) {
+        let _ = mo(words, c"addObject:", number_word(spot_of(item(rows, i))))
+        let _ = mo(words, c"addObject:", at(item(rows, i), c"id"))
+    }
+    mo(words, c"componentsJoinedByString:", k(c"\n"))
+}
+fn list_step(me: Obj, kind: std.ffi.CStr, what: std.ffi.CStr, id: Obj, title: Obj) -> Obj needs { Rt } {
+    let one = step_of(kind, quoted(what, title))
+    put(one, c"list", id)
+    put(one, c"title", title)
+    one
+}
+/// Adds songs to a playlist because somebody asked for it, so it can be undone.
+fn add_by_hand(me: Obj, id: Obj, uris: Obj, title: Obj) needs { Rt } {
+    add_to_list(me, id, uris, title)
+    if !id.ok() || count(uris) == 0 || !my(me, c"refresh").ok() { return }
+    let one = list_step(me, c"add", c"Add to", id, title)
+    put(one, c"uris", uris)
+    remember_step(me, one)
+}
+/// The step for a change to the open playlist, before it is made. Only a playlist that was read whole tells where its songs belong.
+fn open_step(me: Obj, kind: std.ffi.CStr, what: std.ffi.CStr) -> Obj needs { Rt } {
+    let id = my(me, c"openList")
+    let whole = my_n(me, c"loaded") == 1 && !under_way(me, id, nil())
+    let one = list_step(me, if whole { kind } else { c"lost" }, what, id, my(me, c"openTitle"))
+    if whole { put(one, c"before", layout(my(me, c"rowsAll"), my_n(kept_list(me, list_path(me)), c"total"))) }
+    one
+}
+/// The change was made on screen, and this many songs went.
+fn end_step(me: Obj, one: Obj, gone: i64) needs { Rt } {
+    if at(one, c"before").ok() { put(one, c"after", layout(my(me, c"rowsAll"), my_n(kept_list(me, list_path(me)), c"total") - gone)) }
+    remember_step(me, one)
+}
+/// Songs that were taken out, as runs that go back in one go: the place of the first, and which. Each run goes in after those above it.
+fn runs_of(rows: Obj, uris: Obj) -> Obj needs { Rt } {
+    let out = list()
+    let last: i64 = -2
+    for i in 0..count(rows) {
+        let song = item(rows, i)
+        if !Rt.get_bo(uris, Rt.sel(c"containsObject:"), at(song, c"id")) { continue }
+        let spot = spot_of(song)
+        // Spotify takes 100 at a time.
+        if spot != last + 1 || count(at(m(out, c"lastObject"), c"uris")) == 100 {
+            let run = json_of(c"position", num(spot))
+            put(run, c"uris", list())
+            let _ = mo(out, c"addObject:", run)
+        }
+        let _ = mo(at(m(out, c"lastObject"), c"uris"), c"addObject:", at(song, c"id"))
+        last = spot
+    }
+    out
+}
+/// The move that takes a moved run back: where it is now, and before which place it goes.
+pub fn move_back(start: i64, n: i64, before: i64) -> (i64, i64) { if before > start { (before - n, start) } else { (before, start + n) } }
+
+fn how_often(rows: Obj, id: Obj) -> i64 needs { Rt } {
+    let n: i64 = 0
+    for i in 0..count(rows) { if same(at(item(rows, i), c"id"), id) { n += 1 } }
+    n
+}
+/// Whether the playlist, as it was just read, is still what the step left. Songs that were added may have moved or got company, but
+/// Spotify takes out every copy of a song, so there must be no other.
+fn list_holds(one: Obj, now: Obj, redo: bool) -> bool needs { Rt } {
+    let rows = my(now, c"rows")
+    if !is_step(one, c"add") { return same(at(one, if redo { c"before" } else { c"after" }), layout(rows, my_n(now, c"total"))) }
+    let uris = at(one, c"uris")
+    let added = mo(cls(c"NSCountedSet"), c"setWithArray:", uris)
+    for i in 0..count(uris) {
+        let times: i64 = if redo { 0 } else { Rt.get_io(added, Rt.sel(c"countForObject:"), item(uris, i)) }
+        if how_often(rows, item(uris, i)) != times { return false }
+    }
+    true
+}
+
+/// The playlist that waits to be read for an undo. It is read to its end though it isn't open.
+fn for_undo(me: Obj, one: Obj) -> bool needs { Rt } {
+    let job = my(me, c"undoing")
+    job.ok() && !at(job, c"sent").ok() && at(at(job, c"step"), c"list").ok() && same(my(one, c"path"), songs_path(at(at(job, c"step"), c"list")))
+}
+fn read_for_undo(me: Obj, step: Obj) needs { Rt } {
+    let id = at(step, c"list")
+    let one = take_list(me, songs_path(id), 7)
+    let _ = keep(one, c"openList", id)
+    if !my(one, c"openTitle").ok() { let _ = keep(one, c"openTitle", at(step, c"title")) }
+    for name in [c"misses", c"reread", c"tries"] { keep_n(one, name, 0) }
+    // Its places can't be trusted until it is read.
+    if is_open(me, one) { keep_n(me, c"loaded", 0) }
+    check_list(me, one)
+}
+/// Whether nothing more comes for this list by itself.
+fn is_quiet(one: Obj) -> bool needs { Rt } {
+    for name in [c"what", c"askAt", c"held", c"proof", c"coming"] { if my(one, name).ok() { return false } }
+    my_n(one, c"marking") == 0
+}
+fn is_sure(one: Obj) -> bool needs { Rt } { my_n(one, c"unsure") == 0 && my_n(one, c"unproved") == 0 && my_n(one, c"reached") >= my_n(one, c"total") }
+
+/// Asks Spotify to take these songs out of a playlist, every copy of each.
+fn ask_to_take(me: Obj, id: Obj, uris: Obj) needs { Rt } {
+    let from: i64 = 0
+    while from < count(uris) {
+        let some = list()
+        for i in from..std.num.min(from + 100, count(uris)) { let _ = mo(some, c"addObject:", json_of(c"uri", item(uris, i))) }
+        change(me, c"DELETE", join(join(k(c"/playlists/"), id), k(c"/items")), json_of(c"items", some), join(k(c"take "), id))
+        from += 100
+    }
+}
+/// Puts songs back by their place, or moves them. Spotify can make two such changes in another order than they were asked for, so
+/// each waits for the one before.
+fn put_next_back(me: Obj, id: Obj) needs { Rt } {
+    let job = my(me, c"undoing")
+    if !job.ok() || !at(job, c"sent").ok() || !same(at(at(job, c"step"), c"list"), id) { return }
+    let parts = at(job, c"parts")
+    if count(parts) == 0 {
+        let _ = keep(me, c"undoing", nil())
+        read_anew_soon(me, kept_list(me, songs_path(id)))
+        say_undone(me, at(job, c"step"), number(at(job, c"redo")) > 0.0)
+        return
+    }
+    let next = item(parts, 0)
+    let _ = mi(parts, c"removeObjectAtIndex:", 0)
+    change(me, if at(next, c"uris").ok() { c"POST" } else { c"PUT" }, join(join(k(c"/playlists/"), id), k(c"/items")), next, join(k(c"back "), id))
+}
+fn move_body(start: i64, n: i64, before: i64, mark: Obj) -> Obj needs { Rt } {
+    let body = json_of(c"range_start", num(start))
+    put(body, c"insert_before", num(before))
+    put(body, c"range_length", num(n))
+    // Spotify makes the move in the playlist as it was at this moment, also if another device changes it now.
+    put(body, c"snapshot_id", mark)
+    body
+}
+fn turn_list(me: Obj, one: Obj, now: Obj, redo: bool) needs { Rt } {
+    let id = at(one, c"list")
+    if !list_holds(one, now, redo) {
+        let _ = keep(me, c"undoing", nil())
+        changed_since(me, one)
+        return
+    }
+    turn_step(me, one, redo)
+    // Adding goes by the end of the playlist, and taking out by song. Neither needs a place.
+    let adds = is_step(one, c"add") && redo
+    if adds || is_step(one, if redo { c"take" } else { c"add" }) {
+        let _ = keep(me, c"undoing", nil())
+        if adds { add_to_list(me, id, at(one, c"uris"), at(one, c"title")) } else { ask_to_take(me, id, at(one, c"uris")) }
+        say_undone(me, one, redo)
+        return
+    }
+    let job = my(me, c"undoing")
+    put(job, c"sent", num(1))
+    let parts = list()
+    if is_step(one, c"order") {
+        let (start, n, before) = (number(at(one, c"start")).to_i64(), number(at(one, c"n")).to_i64(), number(at(one, c"to")).to_i64())
+        let (from, to) = if redo { (start, before) } else { move_back(start, n, before) }
+        let _ = mo(parts, c"addObject:", move_body(from, n, to, my(now, c"mark")))
+    } else { let _ = mo(parts, c"addObjectsFromArray:", at(one, c"runs")) }
+    put(job, c"parts", parts)
+    put_next_back(me, id)
+}
+
+// ---- Going back.
+
+fn say_undone(me: Obj, one: Obj, redo: bool) needs { Rt } { say_briefly(me, join(if redo { k(c"Done again: ") } else { k(c"Undone: ") }, at(one, c"name"))) }
+fn changed_since(me: Obj, one: Obj) needs { Rt } {
+    drop_step(me, one)
+    say_briefly(me, join(at(one, c"name"), k(c" stays: something else changed since.")))
+}
+fn undo(me: Obj, redo: bool) needs { Rt } {
+    let one = last_step(me, redo)
+    if !one.ok() {
+        say_briefly(me, if redo { k(c"Nothing to do again.") } else { k(c"Nothing to undo.") })
+        return
+    }
+    if my(me, c"undoing").ok() {
+        say_briefly(me, k(c"The last undo isn't done yet. Try again in a moment."))
+        return
+    }
+    if is_step(one, c"lost") {
+        drop_step(me, one)
+        say_briefly(me, join(at(one, c"name"), k(c" can't be undone: the playlist wasn't loaded yet.")))
+        return
+    }
+    if is_step(one, c"like") && !likes_wait(me, at(one, c"uris")) {
+        undo_like(me, one, redo)
+        return
+    }
+    if at(one, c"list").ok() && !is_mine(me, at(one, c"list")) {
+        drop_step(me, one)
+        say_briefly(me, join(at(one, c"name"), k(c" can't be undone: the playlist isn't yours any more.")))
+        return
+    }
+    let job = json_of(c"step", one)
+    put(job, c"redo", flag(redo))
+    put(job, c"by", amount(Rt.now() + UNDO_WAITS))
+    let _ = keep(me, c"undoing", job)
+    status(me, if redo { k(c"Doing it again…") } else { k(c"Undoing…") })
+    if at(one, c"list").ok() { read_for_undo(me, one) }
+}
+/// Twice a second, for an undo that waits for an answer or for its playlist.
+fn tick_undo(me: Obj) needs { Rt } {
+    let job = my(me, c"undoing")
+    if !job.ok() || at(job, c"sent").ok() { return }
+    let step = at(job, c"step")
+    let redo = number(at(job, c"redo")) > 0.0
+    if is_step(step, c"like") {
+        if likes_wait(me, at(step, c"uris")) { return }
+        let _ = keep(me, c"undoing", nil())
+        undo_like(me, step, redo)
+        return
+    }
+    let one = kept_list(me, songs_path(at(step, c"list")))
+    let busy = my_n(me, c"changesOut") > 0 || one.ok() && !is_quiet(one)
+    if one.ok() && !busy && is_sure(one) {
+        turn_list(me, step, one, redo)
+        return
+    }
+    if busy && Rt.now() < number(at(job, c"by")) { return }
+    let _ = keep(me, c"undoing", nil())
+    say_briefly(me, join(at(step, c"name"), k(c" stays: Systole couldn't read all of the playlist.")))
+}
+/// A change that Spotify didn't make, or may not have made: nobody knows any more what its steps would go back to.
+fn doubt_steps(me: Obj, kind: Obj, about: Obj) needs { Rt } {
+    let job = my(me, c"undoing")
+    if same(at(at(job, c"step"), c"list"), about) { let _ = keep(me, c"undoing", nil()) }
+    let ids = mo(about, c"componentsSeparatedByString:", k(c","))
+    for redo in [false, true] {
+        let all = copy_list(steps(me, redo))
+        for i in 0..count(all) {
+            let one = item(all, i)
+            let uris = at(one, c"uris")
+            let shares = same(kind, k(c"like")) && text_of(uris) && mo(mo(uris, c"componentsSeparatedByString:", k(c",")), c"firstObjectCommonWithArray:", ids).ok()
+            if shares || same(at(one, c"list"), about) { drop_step(me, one) }
+        }
+    }
+}
+
+// ---- The keys and the Edit menu. While words are typed they are about the words.
+
+fn typed_undo(me: Obj) -> Obj needs { Rt } {
+    let front = m(m(cls(c"NSApplication"), c"sharedApplication"), c"keyWindow")
+    let first = m(if front.ok() { front } else { my(me, c"window") }, c"firstResponder")
+    if is_a(first, c"NSText") { m(first, c"undoManager") } else { nil() }
+}
+fn undo_key(me: Obj, redo: bool) needs { Rt } {
+    let words = typed_undo(me)
+    if !words.ok() { undo(me, redo) } else if gb(words, if redo { c"canRedo" } else { c"canUndo" }) { let _ = m(words, if redo { c"redo" } else { c"undo" }) }
+}
+/// The line in the Edit menu names what would go back. False when there is nothing.
+fn undo_line(me: Obj, line: Obj) -> bool needs { Rt } {
+    let redo = gi(line, c"tag") == 148
+    let words = typed_undo(me)
+    let one = if words.ok() || is_dialog_open() { nil() } else { last_step(me, redo) }
+    let name = if redo { k(c"Redo") } else { k(c"Undo") }
+    let _ = mo(line, c"setTitle:", if one.ok() { join(join(name, k(c" ")), at(one, c"name")) } else { name })
+    if words.ok() { gb(words, if redo { c"canRedo" } else { c"canUndo" }) } else { one.ok() }
+}

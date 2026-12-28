@@ -99,7 +99,10 @@ check on your own Mac.
 - **Sort by when you added a song**, newest or oldest first, in your likes and playlists.
 - Paste a Spotify link in the search field to open it, playlists by Spotify included.
 - Click a song's name in the player to open its album, or an artist's name anywhere to open their page.
-- Space plays and pauses, Cmd-F searches, Cmd-J opens the menu bar player. Scroll over the menu bar icon for the volume.
+- **A command menu** (Cmd-K) that finds every command, place and playlist by a few letters.
+- **Keys for everything.** Space plays and pauses, the arrows go 5 seconds back or on, Cmd with up or down turns the volume, and S, R, M, L, Q, V
+  and E are shuffle, repeat, mute, lyrics, the queue, the visualizer and the equalizer. `?` lists all of them. Scroll over the menu bar icon for the volume.
+- **Undo** (Cmd-Z) for likes, and for songs you added to a playlist, removed or moved. A playlist that changed elsewhere since is left as it is.
 
 This is a young app, first made in two days in December 2026. Playing Spotify songs, going on from one to the next and past the end of the
 queue, episodes, whole playlists, switching devices, choosing an output and changing your library were tried on a real account.
@@ -163,7 +166,8 @@ can't touch those of the Systole you use.
 catalogue and playback, `net.blood` asks again when a server goes silent, `stuck.blood` does that for a song that plays, `scan.blood` the music on this Mac, `saves.blood` the files that keep the queue, Favourites, the songs heard and Liked songs, `spotify.blood` runs Soloist and talks to the Web API, `lists.blood`
 keeps the lists you opened in memory and checks them when you open them again, `home.blood`
 has Home and the album and artist pages, `extras.blood` the listening memory, lyrics and sleep timer, `library.blood`
-everything that changes your Spotify library, `edit.blood` picking songs and editing a playlist, `sound.blood` this Mac's
+everything that changes your Spotify library, `edit.blood` picking songs and editing a playlist, `undo.blood` taking such changes back, `keys.blood` the table of all commands and
+their keys, `command.blood` the command menu, `sound.blood` this Mac's
 outputs and loudness, `ear.blood` what the music does, `shape.blood` the equalizer, `stage.blood` and `looks.blood` the visualizer, `lyrics.blood` the lyrics page, `view.blood` the window and the popover, and `queue.blood`
 the queue rules, which `blood test` checks.
 

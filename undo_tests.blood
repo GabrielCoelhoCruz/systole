@@ -1,0 +1,347 @@
+/// Undo and redo against a stand-in for Spotify that keeps one playlist, "a", and does to it what it is asked. Songs are numbers.
+namespace systole
+
+/// Does to `there` what this request says, as Spotify would.
+fn obey(one: Obj, there: Vec<i64>) -> Vec<i64> needs { Rt } {
+    let body = at(one, c"body")
+    let out: Vec<i64> = []
+    if same(at(one, c"how"), k(c"DELETE")) {
+        // Every copy goes.
+        let gone = ids_of_uris(at(body, c"items"), true)
+        for n in there { if !has_number(gone, n) { out.push(n) } }
+        return out
+    }
+    if same(at(one, c"how"), k(c"POST")) {
+        let fresh = ids_of_uris(at(body, c"uris"), false)
+        let spot = if at(body, c"position").ok() { number(at(body, c"position")).to_i64() } else { there.len().to_i64() }
+        assert spot <= there.len().to_i64()
+        for i in 0..there.len() + 1 {
+            if i.to_i64() == spot { for n in fresh { out.push(n) } }
+            if i < there.len() { out.push(there[i]) }
+        }
+        return out
+    }
+    let (start, before, n) = (number(at(body, c"range_start")).to_i64(), number(at(body, c"insert_before")).to_i64(), number(at(body, c"range_length")).to_i64())
+    assert start + n <= there.len().to_i64() && before <= there.len().to_i64()
+    for i in 0..there.len().to_i64() + 1 {
+        if i == before { for j in start..start + n { out.push(there[j.to_u64()]) } }
+        if i < there.len().to_i64() && (i < start || i >= start + n) { out.push(there[i.to_u64()]) }
+    }
+    out
+}
+fn ids_of_uris(all: Obj, inside: bool) -> Vec<i64> needs { Rt } {
+    let out: Vec<i64> = []
+    for i in 0..count(all) { out.push(gi(mi(if inside { at(item(all, i), c"uri") } else { item(all, i) }, c"substringFromIndex:", 14), c"integerValue")) }
+    out
+}
+fn has_number(all: Vec<i64>, n: i64) -> bool {
+    for one in all { if one == n { return true } }
+    false
+}
+/// Spotify answers all that waits, and time goes on, until nothing more is asked. Gives the playlist as it is then.
+fn settle_all(me: Obj, was: Vec<i64>) -> Vec<i64> needs { Rt } {
+    let there = was.clone()
+    for _ in 0..60 {
+        while count(my(me, c"later")) > 0 {
+            let one = item(my(me, c"later"), 0)
+            let _ = mi(my(me, c"later"), c"removeObjectAtIndex:", 0)
+            let what = at(one, c"what")
+            if starts(what, c"did ") {
+                if same(at(one, c"path"), k(c"/playlists/a/items")) {
+                    there = obey(one, there)
+                    keep_n(me, c"version", my_n(me, c"version") + 1)
+                }
+                did(me, what, nil(), 200)
+            }
+            if starts(what, c"about ") { learn_mark(me, mi(what, c"substringFromIndex:", 6), number_word(my_n(me, c"version"))) }
+            if starts(what, c"list ") {
+                let parts = mo(at(one, c"path"), c"componentsSeparatedByString:", k(c"&offset="))
+                list_page(me, what, answer(there, gi(item(parts, 1), c"integerValue")), 200)
+            }
+        }
+        tick_lists(me)
+        tick_undo(me)
+    }
+    there
+}
+/// Your playlist "a" with these songs is open and read.
+fn undo_app(ids: Vec<i64>) -> Obj needs { Rt } {
+    let me = own_list(ids)
+    let _ = keep(me, c"tableLarge", m(new(c"NSTableView"), c"autorelease"))
+    let _ = keep(me, c"filter", m(new(c"NSSearchField"), c"autorelease"))
+    let row = item(my(me, c"rowsLists"), 0)
+    put(row, c"list", k(c"a"))
+    let _ = keep(me, c"openTitle", k(c"A"))
+    let _ = keep(me, c"status", m(new(c"NSTextField"), c"autorelease"))
+    let _ = shelf(me, c"strip", c"")
+    let _ = keep(me, c"trail", list())
+    let _ = keep(me, c"home", dict())
+    let _ = settle_all(me, ids)
+    me
+}
+fn add_here(me: Obj, picks: Vec<i64>) needs { Rt } { add_by_hand(me, k(c"a"), mo(uris_for(picks), c"componentsSeparatedByString:", k(c",")), k(c"A")) }
+fn take_here(me: Obj, rows: Vec<i64>) needs { Rt } {
+    let songs = list()
+    for r in rows { let _ = mo(songs, c"addObject:", item(my(me, c"rowsAll"), r)) }
+    take_from_list(me, songs)
+}
+fn says(me: Obj, part: std.ffi.CStr) -> bool needs { Rt } { has_text(m(my(me, c"status"), c"stringValue"), part) }
+
+test "songs added, taken out and moved go back to where they were, and come again" {
+    provide { Rt } {
+        for kind in 0..3 {
+            let first = up_to(120)
+            let me = undo_app(first)
+            if kind == 0 { add_here(me, [5000, 5001]) } else if kind == 1 { take_here(me, [3, 4, 60, 119]) } else { move_songs(me, [100, 101], 2) }
+            let changed = settle_all(me, first)
+            assert changed != first
+            undo(me, false)
+            assert settle_all(me, changed) == first
+            assert on_screen(me) == first && my_n(me, c"loaded") == 1
+            assert says(me, c"Undone") || my_n(me, c"brief") == 0
+            undo(me, true)
+            assert settle_all(me, first) == changed
+            assert on_screen(me) == changed
+            undo(me, false)
+            assert settle_all(me, changed) == first
+        }
+    }
+}
+
+test "every way a run of songs can be moved goes back" {
+    for total in 1..8i64 { for start in 0..total { for n in 1..total - start + 1 { for before in 0..total + 1 {
+        if before >= start && before <= start + n { continue }
+        let (from, to) = move_back(start, n, before)
+        for at in 0..total { assert moved(moved(at, start, n, before), from, n, to) == at }
+    } } } }
+}
+
+test "any edits go back one by one, with another page open too" {
+    provide { Rt } {
+        let seed: i64 = 4242
+        for round in 0..25i64 {
+            let pool = new(c"NSAutoreleasePool")
+            // Some songs are in it twice.
+            let there = up_to(12)
+            if round % 2 == 0 { there.push(3) }
+            let me = undo_app(there)
+            let history: Vec<Vec<i64>> = [there.clone()]
+            for step in 0..6i64 {
+                seed = next_random(seed)
+                let n = count(my(me, c"rowsAll"))
+                let a = seed / 256 % n
+                let b = seed / 65536 % n
+                let kind = seed / 16 % 3
+                if kind == 0 { add_here(me, [5000 + step, 5050 + step]) } else if kind == 1 && n > 4 { take_here(me, if a < b { [a, b] } else { [a] }) } else { move_songs(me, [a], b) }
+                there = settle_all(me, there)
+                if there != history[history.len() - 1] { history.push(there.clone()) }
+            }
+            if round % 3 == 0 { open_at(me, 10, c"") }
+            let n = history.len()
+            assert count(my(me, c"undos")) == n.to_i64() - 1
+            for i in 1..n {
+                undo(me, false)
+                there = settle_all(me, there)
+                assert there == history[n - 1 - i]
+            }
+            for i in 1..n {
+                undo(me, true)
+                there = settle_all(me, there)
+                assert there == history[i]
+            }
+            let _ = m(pool, c"drain")
+        }
+    }
+}
+
+test "a playlist that somebody changed since stays as it is" {
+    provide { Rt } {
+        for kind in 0..2 {
+            let me = undo_app(up_to(20))
+            if kind == 0 { take_here(me, [3]) } else { move_songs(me, [9], 0) }
+            let there = settle_all(me, up_to(20))
+            // On a phone: as many songs, but two of them are at other places.
+            there[12] = 13
+            there[13] = 700
+            keep_n(me, c"version", 99)
+            undo(me, false)
+            assert settle_all(me, there) == there
+            assert count(my(me, c"undos")) == 0 && count(my(me, c"redos")) == 0
+        }
+    }
+}
+
+test "songs that were added go also after other songs came, but not when a copy was there already" {
+    provide { Rt } {
+        let me = undo_app(up_to(5))
+        add_here(me, [5000])
+        let there = settle_all(me, up_to(5))
+        there.push(800)
+        keep_n(me, c"version", 99)
+        undo(me, false)
+        assert settle_all(me, there) == [0, 1, 2, 3, 4, 800]
+
+        // Spotify takes out every copy, so the first one would go too.
+        me = undo_app(up_to(5))
+        add_here(me, [2])
+        there = settle_all(me, up_to(5))
+        undo(me, false)
+        assert settle_all(me, there) == [0, 1, 2, 3, 4, 2]
+        assert count(my(me, c"undos")) == 0
+    }
+}
+
+test "an undo waits for the change it is about, and one that failed leaves nothing to undo" {
+    provide { Rt } {
+        let me = undo_app(up_to(10))
+        let _ = asked_now(me)
+        take_here(me, [4])
+        // Spotify hasn't answered the removal yet.
+        undo(me, false)
+        tick_undo(me)
+        assert questions(me, c"did back ") == 0
+        assert settle_all(me, up_to(10)) == up_to(10)
+
+        for code in [403i64, 0, -1] {
+            me = undo_app(up_to(10))
+            take_here(me, [4])
+            undo(me, false)
+            let asked = take_question(me, c"did take ")
+            did(me, at(asked, c"what"), nil(), code)
+            assert count(my(me, c"undos")) == 0 && !my(me, c"undoing").ok()
+            assert settle_all(me, up_to(10)) == up_to(10)
+        }
+    }
+}
+
+test "a removal from a playlist that isn't loaded yet can't be undone, and says so" {
+    provide { Rt } {
+        let me = undo_app(up_to(10))
+        add_here(me, [5000])
+        let there = settle_all(me, up_to(10))
+        keep_n(me, c"loaded", 0)
+        take_here(me, [2])
+        there = settle_all(me, there)
+        undo(me, false)
+        assert says(me, c"can't be undone")
+        // Not the one before it by surprise.
+        assert settle_all(me, there) == there
+        undo(me, false)
+        assert !has_number(settle_all(me, there), 5000)
+    }
+}
+
+test "runs that go back one after another stop when one fails" {
+    provide { Rt } {
+        let me = undo_app(up_to(10))
+        take_here(me, [1, 5])
+        let there = settle_all(me, up_to(10))
+        undo(me, false)
+        // Read again first, and then one run at a time.
+        for _ in 0..5 { if questions(me, c"did back ") == 0 {
+            let _ = serve(me, there, c"x")
+            tick_lists(me)
+            tick_undo(me)
+        } }
+        assert questions(me, c"did back ") == 1
+        // Meanwhile nothing else goes by place.
+        assert !can_move(me)
+        did(me, at(take_question(me, c"did back "), c"what"), nil(), 500)
+        assert questions(me, c"did back ") == 0
+        assert count(my(me, c"undos")) == 0 && count(my(me, c"redos")) == 0 && !my(me, c"undoing").ok()
+    }
+}
+
+fn hearts_of(me: Obj) -> i64 needs { Rt } { gi(my(me, c"savedIds"), c"count") }
+test "likes on Spotify and in Favourites go back and come again" {
+    provide { Rt } {
+        let me = undo_app(up_to(10))
+        let file = json_of(c"id", k(c"/Music/a.mp3"))
+        put(file, c"title", k(c"File"))
+        let songs = list()
+        for one in [song(1), song(2), file] { let _ = mo(songs, c"addObject:", one) }
+        like_all(me, songs)
+        assert hearts_of(me) == 2 && count(my(me, c"liked")) == 1
+        // Spotify hasn't answered: the undo waits, so the two can't cross.
+        undo(me, false)
+        assert hearts_of(me) == 2 && questions(me, c"did like ") == 1
+        let _ = settle_all(me, up_to(10))
+        assert hearts_of(me) == 0 && count(my(me, c"liked")) == 0
+        undo(me, true)
+        let _ = settle_all(me, up_to(10))
+        assert hearts_of(me) == 2 && count(my(me, c"liked")) == 1
+        like(me, song(1))
+        let _ = settle_all(me, up_to(10))
+        assert hearts_of(me) == 1
+        undo(me, false)
+        assert hearts_of(me) == 2
+        assert same(at(take_question(me, c"did like "), c"how"), k(c"PUT"))
+    }
+}
+
+test "a heart that turned since stays, and so do Favourites" {
+    provide { Rt } {
+        let me = undo_app(up_to(10))
+        like(me, song(1))
+        let _ = settle_all(me, up_to(10))
+        // Unliked on a phone, and learned from Spotify.
+        flip_saved(me, song_uri(1))
+        undo(me, false)
+        assert hearts_of(me) == 0 && questions(me, c"did like ") == 0 && says(me, c"changed since")
+    }
+}
+
+test "a like that Spotify refused isn't there to undo" {
+    provide { Rt } {
+        let me = undo_app(up_to(10))
+        like(me, song(1))
+        like(me, song(2))
+        did(me, at(take_question(me, c"did like "), c"what"), nil(), 403)
+        assert count(my(me, c"undos")) == 1
+        let _ = settle_all(me, up_to(10))
+        undo(me, false)
+        assert hearts_of(me) == 0
+    }
+}
+
+test "nothing of an account can be undone after it signed out" {
+    provide { Rt } {
+        let me = undo_app(up_to(10))
+        like(me, song(1))
+        take_here(me, [2])
+        undo(me, false)
+        forget_likes(me)
+        assert !last_step(me, false).ok() && !last_step(me, true).ok() && !my(me, c"undoing").ok()
+        // The removal itself goes on, as before.
+        assert questions(me, c"did take ") == 1
+    }
+}
+
+test "a new edit ends what could come again" {
+    provide { Rt } {
+        let me = undo_app(up_to(10))
+        like(me, song(1))
+        let _ = settle_all(me, up_to(10))
+        undo(me, false)
+        assert last_step(me, true).ok()
+        like(me, song(2))
+        assert !last_step(me, true).ok()
+    }
+}
+
+test "a step that is only in the list of steps outlives its way to the other one" {
+    provide { Rt } {
+        let me = undo_app(up_to(10))
+        for redo in [false, true, false] {
+            // As between two events in the app, nothing else holds on to it.
+            let pool = new(c"NSAutoreleasePool")
+            if !redo && !last_step(me, false).ok() { like(me, song(1)) }
+            let _ = settle_all(me, up_to(10))
+            let _ = m(pool, c"drain")
+            let next = new(c"NSAutoreleasePool")
+            undo(me, redo)
+            let _ = m(next, c"drain")
+            assert hearts_of(me) == if redo { 1 } else { 0 }
+        }
+    }
+}

@@ -29,5 +29,7 @@ One paragraph, then `Sub-features`, `How to get to it (user POV)`, `Driving it w
 - [Mini player](mini-player.md): the player in the menu bar.
 - [Visualizer and equalizer](visualizer-and-equalizer.md): what is heard, what is changed, and Spotify's player.
 - [Lyrics](lyrics.md): the page that follows the song, and going to a line.
+- [Command menu and keys](commands-and-keys.md): ⌘K, the keys of the window, the list of keys.
+- [Undo and redo](undo.md): playlists, likes, typing.
 
 Not mapped yet: Home, artist and album pages, playlists, likes, the sleep timer and outputs. `$v demo home` takes a picture of Home with invented music, and `likes`, `artist`, `podcasts`, `top`, `forgotten` and `lyrics` of others. A picture shows the looks, not that anything works.

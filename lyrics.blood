@@ -247,8 +247,8 @@ fn go_to_line(me: Obj, n: i64) needs { Rt } {
 }
 
 /// Escape closes the page. True when the key was for it.
-fn words_key(me: Obj, code: i64) -> bool needs { Rt } {
-    let mine = words_open(me) && code == 53
+fn words_key(me: Obj, word: Obj) -> bool needs { Rt } {
+    let mine = words_open(me) && same(word, k(c"Escape"))
     if mine { open_words(me, false) }
     mine
 }

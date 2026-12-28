@@ -53,6 +53,7 @@ fn did(me: Obj, what: Obj, json: Obj, code: i64) needs { Rt } {
     if !good {
         let about = item(mo(what, c"componentsSeparatedByString:", k(c" ")), 2)
         let page = same(kind, k(c"keep")) && same(about, page_uri(me))
+        for one in [c"like", c"add", c"take", c"order", c"back"] { if same(kind, k(one)) { doubt_steps(me, kind, about) } }
         // The heart, or Save, was turned before the answer came, so it turns back.
         if same(kind, k(c"like")) {
             flip_saved(me, about)
@@ -65,7 +66,7 @@ fn did(me: Obj, what: Obj, json: Obj, code: i64) needs { Rt } {
         if page && !gb(my(me, c"keepPage"), c"isHidden") { show_kept(me, my_n(me, c"kept") == 0) }
         // Spotify may have made the change and only its answer was lost.
         if code >= 0 && (page || same(kind, k(c"like"))) { doubt(me, about) }
-        if same(kind, k(c"take")) || same(kind, k(c"order")) {
+        if same(kind, k(c"take")) || same(kind, k(c"order")) || same(kind, k(c"back")) {
             forget_list(me, kept_list(me, songs_path(about)))
             // A search may have put the changed list aside. Its places are wrong now, so it is loaded again too.
             if my_n(me, c"before") == 7 { let _ = keep(me, c"beforeRows", nil()) }
@@ -79,6 +80,7 @@ fn did(me: Obj, what: Obj, json: Obj, code: i64) needs { Rt } {
     settle_doubts(me)
     if same(kind, k(c"add")) { list_grew(me, item(mo(what, c"componentsSeparatedByString:", k(c" ")), 2), item(mo(what, c"componentsSeparatedByString:", k(c" ")), 3)) }
     if same(kind, k(c"take")) { read_anew_soon(me, kept_list(me, songs_path(item(mo(what, c"componentsSeparatedByString:", k(c" ")), 2)))) }
+    if same(kind, k(c"back")) { put_next_back(me, item(mo(what, c"componentsSeparatedByString:", k(c" ")), 2)) }
     if same(kind, k(c"made")) {
         let song = item(mo(what, c"componentsSeparatedByString:", k(c" ")), 2)
         if text_of(song) && gi(song, c"length") > 0 { add_to_list(me, at(json, c"id"), mo(song, c"componentsSeparatedByString:", k(c",")), at(json, c"name")) }
@@ -130,6 +132,7 @@ fn like_on_spotify(me: Obj, track: Obj) needs { Rt } {
     change(me, if on { c"PUT" } else { c"DELETE" }, library_path(uri), nil(), join(k(c"like "), uri))
     if my(me, c"refresh").ok() {
         flip_saved(me, uri)
+        remember_like(me, mo(cls(c"NSArray"), c"arrayWithObject:", track), uri, on, nil())
         say_briefly(me, join(if on { k(c"Saved to your Spotify likes: ") } else { k(c"Removed from your Spotify likes: ") }, at(track, c"title")))
     }
 }
@@ -253,17 +256,14 @@ fn take_from_list(me: Obj, songs: Obj) needs { Rt } {
     let uris = uris_of(songs)
     if my_n(me, c"section") != 7 || count(uris) == 0 { return }
     // Spotify could take them out before it makes the move, which goes by place, and move another song.
-    if under_way(me, my(me, c"openList"), k(c"order")) {
+    if under_way(me, my(me, c"openList"), k(c"order")) || under_way(me, my(me, c"openList"), k(c"back")) {
         say_briefly(me, k(c"Spotify is still moving a song. Try again in a moment."))
         return
     }
-    let from: i64 = 0
-    while from < count(uris) {
-        let some = list()
-        for i in from..std.num.min(from + 100, count(uris)) { let _ = mo(some, c"addObject:", json_of(c"uri", item(uris, i))) }
-        change(me, c"DELETE", join(join(k(c"/playlists/"), my(me, c"openList")), k(c"/items")), json_of(c"items", some), join(k(c"take "), my(me, c"openList")))
-        from += 100
-    }
+    let step = open_step(me, c"take", c"Remove from")
+    put(step, c"uris", uris)
+    put(step, c"runs", runs_of(my(me, c"rowsAll"), uris))
+    ask_to_take(me, my(me, c"openList"), uris)
     // Spotify takes out every copy of a song, so the list here does too, and the ones below move up.
     let all = my(me, c"rowsAll")
     let kept = list()
@@ -276,6 +276,7 @@ fn take_from_list(me: Obj, songs: Obj) needs { Rt } {
         }
     }
     let _ = keep(me, c"rowsAll", kept)
+    if my(me, c"refresh").ok() { end_step(me, step, gone) }
     list_edited(me)
     let _ = mo(my(me, c"tableLarge"), c"deselectAll:", nil())
     tidy(me)
@@ -618,13 +619,16 @@ fn clicked(me: Obj, line: Obj) -> Obj needs { Rt } {
 }
 fn is_song(track: Obj) -> bool needs { Rt } { track.ok() && !opens(track) }
 
+fn is_dialog_open() -> bool needs { Rt } { m(m(cls(c"NSApplication"), c"sharedApplication"), c"modalWindow").ok() }
 /// Hides the lines that don't fit the row. It runs just before a menu opens.
 @c_fn("systole_fits")
 pub fn on_fits(this: Obj, cmd: Sel, line: Obj) -> bool needs { Rt } {
     let tag = gi(line, c"tag")
     if tag == 101 { let _ = mi(line, c"setState:", if is_endless() { 1 } else { 0 }) }
     if tag == 120 { let _ = mi(line, c"setState:", if is_even() { 1 } else { 0 }) }
-    if !my(line, c"table").ok() { return list_fits(this, tag) }
+    if tag == 147 || tag == 148 { return undo_line(this, line) }
+    // A dialog in front waits for its answer first.
+    if !my(line, c"table").ok() { return !is_dialog_open() && list_fits(this, tag) }
     let row = clicked(this, line)
     let song = is_song(row)
     let spotify = is_spotify(row)
@@ -707,7 +711,7 @@ fn library_act(me: Obj, tag: i64, sender: Obj) needs { Rt } {
     if tag == 99 {
         let uris = uris_of(picked(me, sender))
         let to = my(sender, c"list")
-        if to.ok() { add_to_list(me, at(to, c"list"), uris, at(to, c"title")) } else { make_list(me, uris) }
+        if to.ok() { add_by_hand(me, at(to, c"list"), uris, at(to, c"title")) } else { make_list(me, uris) }
     }
     if tag == 100 { make_list(me, nil()) }
     if tag == 101 { save(c"endless", num(if is_endless() { 0 } else { 1 })) }
@@ -729,17 +733,4 @@ fn library_act(me: Obj, tag: i64, sender: Obj) needs { Rt } {
     }
     if tag == 122 { pick_cover(me) }
     if tag == 123 { choose_output(me, my(sender, c"uid")) }
-}
-
-/// Space plays and pauses, except while you type.
-@c_fn("systole_press")
-pub fn on_press(block: Obj, event: Obj) -> Obj needs { Rt } {
-    let me = app_delegate()
-    let typing = is_a(m(m(event, c"window"), c"firstResponder"), c"NSText")
-    // The mask leaves shift, control, option and command.
-    let held = Rt.get_i(event, Rt.sel(c"modifierFlags")) & 1966080
-    if !typing && held == 0 && m(event, c"window").raw == my(me, c"window").raw && (words_key(me, gi(event, c"keyCode")) || stage_key(me, gi(event, c"keyCode"))) { return nil() }
-    if gi(event, c"keyCode") != 49 || typing || held != 0 || m(event, c"window").raw != my(me, c"window").raw { return event }
-    toggle(me)
-    nil()
 }

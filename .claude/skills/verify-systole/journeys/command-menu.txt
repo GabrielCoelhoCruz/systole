@@ -1,0 +1,59 @@
+# Run with --spotify, for the playlists.
+expect Night drive
+press On this Mac
+key ⌘K
+expect "Command menu" has ""
+shot open
+# Narrowing, and the arrows.
+keys vol
+expect Volume up | ⌘↑ | Volume down | ⌘↓ | Search music for “vol”
+shot narrowed
+key Backspace
+key Backspace
+key Backspace
+keys top mus
+expect Your top music
+key Return
+refuse "Command menu"
+expect Last 4 weeks
+# A playlist.
+key ⌘K
+keys night
+key Return
+expect Tune 6
+shot playlist
+# Escape closes it and does nothing else. The words in the search field and the focus come back.
+key ⌘F
+expect "" has ""
+keys copper
+expect Copper Sky
+key ⌘K
+keys home
+key Escape
+expect has "copper"
+expect Copper Sky
+# So does a click outside, and ⌘K once more.
+key ⌘K
+press Close the command menu
+refuse "Command menu"
+expect has "copper"
+key ⌘K
+key ⌘K
+refuse "Command menu"
+# Words that name nothing lead to a search.
+key ⌘K
+keys harbour
+key Return
+expect Harbour Lights | Vela Norte
+# A command that opens a place takes the menu away.
+key ⌘K
+key ⌘3
+refuse "Command menu"
+expect 7 songs
+# The list of keys.
+menu All keys
+expect "All keys" has ""
+expect Mute | M
+shot keys
+key Escape
+refuse "All keys" has

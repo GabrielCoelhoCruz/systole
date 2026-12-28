@@ -48,3 +48,15 @@ refuse "Close the visualizer"
 # What the picture covered is back.
 expect "Visualizer"
 expect Copper Sky
+# Its keys: V opens it, the arrows change the look, escape closes it. A place closes it too, as the page is behind it.
+press On this Mac
+key V
+expect Ridges
+key ↓
+expect Flow
+key Escape
+refuse "Close the visualizer"
+key V
+expect "Close the visualizer"
+key ⌘1
+refuse "Close the visualizer"
