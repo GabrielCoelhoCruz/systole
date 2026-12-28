@@ -1,0 +1,110 @@
+# Run with --spotify, for the playlists.
+expect Night drive
+press On this Mac
+key ⌘K
+expect "Command menu" has ""
+shot open
+# Narrowing, and the arrows.
+keys vol
+expect Volume up | ⌘↑ | Volume down | ⌘↓ | Search music for “vol”
+shot narrowed
+key Backspace
+key Backspace
+key Backspace
+keys top mus
+expect Your top music
+key Return
+refuse "Command menu"
+expect Last 4 weeks
+# A playlist.
+key ⌘K
+keys night
+key Return
+expect Tune 6
+shot playlist
+# Escape closes it and does nothing else. The words in the search field and the focus come back.
+key ⌘F
+expect "" has ""
+keys copper
+expect Copper Sky
+key ⌘K
+keys home
+key Escape
+expect has "copper"
+expect Copper Sky
+# So does a click outside, and ⌘K once more.
+key ⌘K
+press Close the command menu
+refuse "Command menu"
+expect has "copper"
+key ⌘K
+key ⌘K
+refuse "Command menu"
+# Words that name nothing lead to a search.
+key ⌘K
+keys harbour
+key Return
+expect Harbour Lights | Vela Norte
+# A command that opens a place takes the menu away.
+key ⌘K
+key ⌘3
+refuse "Command menu"
+expect 7 songs
+# With the mouse: the first row, and one that the wheel brings.
+press On this Mac
+key ⌘K
+expect Play or pause | Space
+click Play or pause
+refuse "Command menu"
+key ⌘K
+expect Play or pause | Space
+scroll -800
+expect Queue | Q
+click Favourites
+refuse "Command menu"
+expect Songs you like will be here
+# Beside the words of a row is still the row. Between the rows and the edge is neither a row nor outside.
+key ⌘K
+expect Play or pause | Space
+click at 354 187
+refuse "Command menu"
+key ⌘K
+expect Play or pause | Space
+click at 620 483
+expect "Command menu" has ""
+keys vol
+expect "Command menu" has "vol"
+click at 40 700
+refuse "Command menu"
+# The same with the largest text.
+key ⌘+
+key ⌘+
+key ⌘+
+key ⌘K
+shot large
+expect Play or pause | Space
+click Play or pause
+refuse "Command menu"
+key ⌘K
+expect Play or pause | Space
+scroll -800
+shot large-scrolled
+expect On this Mac | ⌘3
+click On this Mac
+refuse "Command menu"
+expect 7 songs
+key ⌘K
+click at 40 700
+refuse "Command menu"
+key ?
+shot large-keys
+# Cmd-0 closes the list and gives the text its first size back.
+key ⌘0
+refuse "All keys" has
+# The list of keys.
+menu All keys
+expect "All keys" has ""
+expect Mute | M
+shot keys
+key Escape
+refuse "All keys" has

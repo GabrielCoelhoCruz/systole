@@ -3,14 +3,18 @@
 
   verify.py build                     builds the copy from this checkout (again only when a source file changed)
   verify.py doctor                    says whether the copy is worth driving, and changes nothing
-  verify.py drive NAME [--soloist] [--tones] [--home EARLIER_NAME]   reads commands from stdin; proof goes to .verify/evidence/NAME
+  verify.py drive NAME [--soloist] [--spotify] [--tones] [--home EARLIER_NAME]   reads commands from stdin; proof goes to .verify/evidence/NAME
   verify.py demo SCENE                a picture of the demo: home, forgotten, likes, artist, podcasts, top, lyrics or tiny
   verify.py clean                     removes the copy and what it left on this Mac, and keeps the proof
 """
 import hashlib, http.server, json, math, os, plistlib, re, select, shutil, struct, subprocess, sys, threading, time, urllib.parse, wave
 from pathlib import Path
 
+sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from spotify import Spotify
+
 ROOT = HERE.parents[3]
 WORK = ROOT / ".verify"
 APP = WORK / "Systole Verify.app"
@@ -49,7 +53,7 @@ def build():
     shutil.rmtree(APP, ignore_errors=True)
     PROGRAM.parent.mkdir(parents=True)
     run("blood", "build", "systole.main", "-o", PROGRAM, cwd=ROOT)
-    run("clang", "-dynamiclib", "-fobjc-arc", "-framework", "AppKit", "-framework", "AVFoundation", "-framework", "CoreMedia", "-framework", "MediaPlayer", HERE / "drive.m", "-o", WORK / "drive.dylib")
+    run("clang", "-dynamiclib", "-fobjc-arc", "-framework", "AppKit", "-framework", "AVFoundation", "-framework", "CoreMedia", "-framework", "MediaPlayer", "-framework", "Security", HERE / "drive.m", "-o", WORK / "drive.dylib")
     about = dict(CFBundleExecutable="systole", CFBundleIdentifier=ID, CFBundleName="Systole Verify", CFBundlePackageType="APPL", LSMinimumSystemVersion="15.0", NSHighResolutionCapable=True, NSAppTransportSecurity=dict(NSAllowsLocalNetworking=True))
     with open(APP / "Contents/Info.plist", "wb") as f:
         plistlib.dump(about, f)
@@ -177,7 +181,7 @@ def demo(scene):
     return 0 if picture.exists() else 1
 
 
-def drive(name, soloist, kept, tones=False):
+def drive(name, soloist, kept, web, tones=False):
     if not is_name(name) or kept is not None and not is_name(kept):
         print("a name has only letters, digits, - and _")
         return 2
@@ -210,6 +214,16 @@ def drive(name, soloist, kept, tones=False):
         shutil.copy(HERE / "soloist.py", files / "soloist")
         os.chmod(files / "soloist", 0o755)
         run("defaults", "write", ID, "soloistKey", "-int", "1")
+    # Spotify's pages are a stand-in on this Mac, and the copy is signed in there. Its keychain is one in drive.m.
+    spotify = Spotify() if web else None
+    for key in ("spotifyApi", "spotifyAccounts", "spotifyClient"):
+        subprocess.run(["defaults", "delete", ID, key], capture_output=True)
+    around = surroundings(home)
+    if web:
+        run("defaults", "write", ID, "spotifyApi", spotify.address + "/v1")
+        run("defaults", "write", ID, "spotifyAccounts", spotify.address)
+        run("defaults", "write", ID, "spotifyClient", "0123456789abcdef0123456789abcdef")
+        around.update(SYSTOLE_VERIFY_WEB=spotify.address, SYSTOLE_VERIFY_SIGNED_IN="1")
     if (files / "phone.txt").exists():
         (files / "phone.txt").unlink()
     script = open(proof / "transcript.txt", "w", buffering=1)
@@ -220,7 +234,7 @@ def drive(name, soloist, kept, tones=False):
 
     lyrics = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Lyrics)
     threading.Thread(target=lyrics.serve_forever, daemon=True).start()
-    app = subprocess.Popen([PROGRAM], env=dict(surroundings(home), SYSTOLE_LYRICS=str(lyrics.server_port)), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=open(proof / "stderr.txt", "w"))
+    app = subprocess.Popen([PROGRAM], env=dict(around, SYSTOLE_LYRICS=str(lyrics.server_port)), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=open(proof / "stderr.txt", "w"))
     failed = []
     left = b""
 
@@ -273,12 +287,32 @@ def drive(name, soloist, kept, tones=False):
                 # Looks again for up to five seconds, since most of what the app does takes a moment.
                 end = time.time() + 5
                 while True:
-                    text = "\n".join(tell("text") + tell("controls") + tell("rows"))
+                    text = "\n".join(tell("text") + tell("controls") + tell("rows") + tell("focus") + tell("menus"))
                     good = (rest in text) == (verb == "expect")
                     if good or time.time() > end:
                         break
                     time.sleep(0.2)
                 see([("ok " if good else "FAILED ") + line])
+            elif verb in ("list", "likes"):
+                # "list drive 1 2 3" wants these songs in Spotify's playlist, in this order. "likes 2 40" does so for the likes.
+                which, _, wanted = rest.partition(" ") if verb == "list" else ("", "", rest)
+                end = time.time() + 5
+                while True:
+                    with spotify.lock:
+                        there = " ".join(map(str, spotify.lists[which][2] if which else spotify.liked))
+                    if there == wanted or time.time() > end:
+                        break
+                    time.sleep(0.1)
+                see([f"{'ok' if there == wanted else 'FAILED'} {line}: Spotify has {there}"])
+            elif verb == "elsewhere":
+                # Another device puts these songs in the playlist.
+                which, *songs = rest.split()
+                with spotify.lock:
+                    spotify.lists[which][2][:] = map(int, songs)
+                    spotify.changed(which)
+            elif verb == "asked":
+                # What Spotify was asked to change so far.
+                see(["  " + l for l in spotify.log])
             elif verb == "soloist":
                 # What the app has told the stand-in so far.
                 see(["  " + l for l in (files / "soloist.log").read_text().splitlines()])
@@ -358,7 +392,7 @@ def main(args):
         return demo(args[1])
     elif args[:1] == ["drive"] and len(args) > 1 and args[-1] != "--home":
         kept = args[args.index("--home") + 1] if "--home" in args else None
-        return drive(args[1], "--soloist" in args, kept, "--tones" in args)
+        return drive(args[1], "--soloist" in args, kept, "--spotify" in args, "--tones" in args)
     else:
         print(__doc__)
         return 2

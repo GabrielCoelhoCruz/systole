@@ -1,0 +1,156 @@
+/// The table of commands, the keys that lead to it, and what the command menu finds.
+namespace systole
+
+pub extern service PressRt {
+    fn key_event(o: Obj, s: Sel, kind: i64, x: f64, y: f64, flags: u64, when: f64, window: i64, context: Obj, text: Obj, plain: Obj, again: bool, code: u16) -> Obj = "objc_msgSend"
+}
+/// A key as the keyboard sends it. `held` is 1 for shift, 2 for control, 4 for option and 8 for command, added up.
+fn key_down(text: std.ffi.CStr, held: u64) -> Obj needs { Rt, PressRt } {
+    PressRt.key_event(cls(c"NSEvent"), Rt.sel(c"keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:"), 10, 0.0, 0.0, held * 131072, 0.0, 0, nil(), k(text), k(text), false, 0)
+}
+fn word_for(text: std.ffi.CStr, held: u64, word: std.ffi.CStr) -> bool needs { Rt, PressRt } { same(key_word(key_down(text, held)), k(word)) }
+
+test "a key has the word that the table writes for it" {
+    provide { Rt, PressRt } {
+        assert word_for(c"s", 0, c"S")
+        assert word_for(c" ", 0, c"Space")
+        assert word_for(c"\u{f702}", 0, c"←")
+        assert word_for(c"\u{f700}", 8, c"⌘↑")
+        assert word_for(c"\u{f703}", 9, c"⇧⌘→")
+        assert word_for(c"z", 9, c"⇧⌘Z")
+        assert word_for(c"[", 8, c"⌘[")
+        // Some keyboards need shift for these, and some don't.
+        assert word_for(c"?", 1, c"?")
+        assert word_for(c"/", 0, c"/")
+        // A letter with shift, control or option is another key.
+        assert word_for(c"S", 1, c"⇧S")
+        assert word_for(c"s", 2, c"⌃S")
+        assert word_for(c"s", 4, c"⌥S")
+    }
+}
+
+test "each key and each command is in the table once, and has a name" {
+    provide { Rt } {
+        let keys = list()
+        let tags = list()
+        for one in commands() {
+            assert gi(k(one.name), c"length") > 0
+            assert !Rt.get_bo(tags, Rt.sel(c"containsObject:"), num(one.tag))
+            let _ = mo(tags, c"addObject:", num(one.tag))
+            let words = key_words(one.keys)
+            for i in 0..count(words) {
+                assert !Rt.get_bo(keys, Rt.sel(c"containsObject:"), item(words, i))
+                let _ = mo(keys, c"addObject:", item(words, i))
+                assert tag_for(item(words, i)) == one.tag
+            }
+        }
+        assert tag_for(k(c"⌥S")) == 0
+    }
+}
+
+test "a menu line has the command's name and its key with command held" {
+    provide { Rt } {
+        let _ = m(cls(c"NSApplication"), c"sharedApplication")
+        let me = m(new(c"NSObject"), c"autorelease")
+        let menu = m(new(c"NSMenu"), c"autorelease")
+        let lyrics = command_line(me, menu, 52)
+        assert same(m(lyrics, c"title"), k(c"Lyrics"))
+        assert same(m(lyrics, c"keyEquivalent"), k(c"l")) && gi(lyrics, c"keyEquivalentModifierMask") == 1048576
+        let on = command_line(me, menu, 103)
+        assert same(m(on, c"keyEquivalent"), k(c"\u{f703}")) && gi(on, c"keyEquivalentModifierMask") == 1179648
+        // A key without command would be taken from whoever types, so the menu bar doesn't have it.
+        assert gi(m(command_line(me, menu, 144), c"keyEquivalent"), c"length") == 0
+    }
+}
+
+fn rank(title: std.ffi.CStr, text: std.ffi.CStr) -> i64 needs { Rt } { match_rank(k(title), folded(k(text))) }
+test "what is typed finds a name by its words, in any order, without accents or capitals" {
+    provide { Rt } {
+        assert rank(c"Volume up", c"") == 3
+        assert rank(c"Volume up", c"vol") == 3
+        assert rank(c"Your top music", c"mus top") == 2
+        assert rank(c"Volume up", c"lume") == 1
+        assert rank(c"Canções da manhã", c"cancoes") == 3
+        assert rank(c"Volume up", c"volume down") == 0
+        assert rank(c"Volume up", c"  up  ") == 2
+    }
+}
+
+/// An app with two playlists in the sidebar.
+fn menu_rows_app() -> Obj needs { Rt } {
+    let me = list_app()
+    let _ = keep(me, c"rowsLists", list())
+    for name in [c"Long runs", c"Queue of rain"] {
+        let row = json_of(c"title", k(name))
+        put(row, c"list", k(name))
+        let _ = mo(my(me, c"rowsLists"), c"addObject:", row)
+    }
+    me
+}
+fn first_title(rows: Obj) -> Obj needs { Rt } { at(item(rows, 0), c"title") }
+test "the command menu has commands, places and playlists, the best match first" {
+    provide { Rt } {
+        let me = menu_rows_app()
+        let all = menu_rows(me, k(c""), false)
+        assert place_named(all, c"Long runs") > place_named(all, c"Home") && place_named(all, c"Home") > 0
+        assert same(first_title(menu_rows(me, k(c"long"), false)), k(c"Long runs"))
+        let queue = menu_rows(me, k(c"queue"), false)
+        assert same(first_title(queue), k(c"Queue"))
+        assert place_named(queue, c"Queue of rain") > 0
+        // Words that name nothing still lead to a search for music.
+        let none = menu_rows(me, k(c"zzzz"), false)
+        assert count(none) == 1 && gi(at(item(none, 0), c"tag"), c"integerValue") == 151
+        // The menu itself isn't in its own list. With no song, nothing about one is there.
+        assert place_named(all, c"Command menu") < 0 && place_named(all, c"Like or unlike this song") < 0
+    }
+}
+fn place_named(rows: Obj, name: std.ffi.CStr) -> i64 needs { Rt } {
+    for i in 0..count(rows) { if same(at(item(rows, i), c"title"), k(name)) { return i } }
+    -1
+}
+test "the list of keys has only what has a key" {
+    provide { Rt } {
+        let me = menu_rows_app()
+        let rows = menu_rows(me, k(c""), true)
+        assert count(rows) > 15 && place_named(rows, c"Command menu") >= 0 && place_named(rows, c"Long runs") < 0
+        for i in 0..count(rows) { assert gi(at(item(rows, i), c"keys"), c"length") > 0 }
+        assert count(menu_rows(me, k(c"zzzz"), true)) == 0
+    }
+}
+
+/// Mute goes to silence and back to how loud it was. Tests run side by side and share the saved volume, so the one that reads it
+/// calls this too.
+fn mute_and_back() needs { Rt } {
+    let me = line_app()
+    let before = saved(c"volume")
+    set_volume(me, 0.6)
+    mute(me)
+    assert loudness() == 0.0
+    mute(me)
+    assert loudness() == 0.6
+    // Turned up by hand meanwhile, it is that loudness that comes back.
+    mute(me)
+    set_volume(me, 0.3)
+    mute(me)
+    assert loudness() == 0.0
+    mute(me)
+    assert loudness() == 0.3
+    louder(me, 0.9)
+    assert loudness() == 1.0
+    louder(me, -2.0)
+    assert loudness() == 0.0
+    save(c"volume", before)
+    save(c"beforeMute", nil())
+    empty_player(me)
+}
+test "the command menu is as high as its rows, and never higher than the window" {
+    assert menu_height(3, 10, 34.0, 780.0) == 102.0
+    assert menu_height(40, 10, 34.0, 780.0) == 340.0
+    assert menu_height(0, 10, 34.0, 780.0) == 34.0
+    // The list of keys, with the largest text, in the smallest window.
+    for one in [(34.0f64, 780.0f64), (44.0, 780.0), (34.0, 680.0), (44.0, 680.0)] {
+        let high = menu_height(40, 14, one.0, one.1)
+        assert high + MENU_AROUND <= one.1
+        assert high + MENU_AROUND + one.0 > one.1 || high == 14.0 * one.0
+    }
+}

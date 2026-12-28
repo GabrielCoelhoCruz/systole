@@ -921,8 +921,9 @@ fn ask_token(me: Obj, form: Obj, what: Obj) needs { Rt } {
     fetch_request(me, r, what)
 }
 
-/// A move goes by places, so it can't wait: when it is sent, another device may have changed the playlist.
-fn is_late_move(one: Obj) -> bool needs { Rt } { has_start(at(one, c"what"), c"did order ") && is_long_ago(at(one, c"since")) }
+/// A move, or a song that goes back to its place, goes by places, so it can't wait: when it is sent, another device may have changed the playlist.
+fn goes_by_place(what: Obj) -> bool needs { Rt } { has_start(what, c"did order ") || has_start(what, c"did back ") }
+fn is_late_move(one: Obj) -> bool needs { Rt } { goes_by_place(at(one, c"what")) && is_long_ago(at(one, c"since")) }
 fn is_change(one: Obj) -> bool needs { Rt } { has_start(at(one, c"what"), c"did ") }
 /// The account changes, or may, while the token of the one before is still on its way. From here on that token is only for the
 /// changes that wait for it, so they go to the right account and the next one keeps its own token.
@@ -1064,7 +1065,7 @@ fn ask_spotify(me: Obj, how: Obj, path: Obj, body: Obj, what: Obj) needs { Rt } 
         put(d, c"what", what)
         put(d, c"how", how)
         put(d, c"body", body)
-        if has_start(what, c"did order ") { put(d, c"since", amount(Rt.now())) }
+        if goes_by_place(what) { put(d, c"since", amount(Rt.now())) }
         let _ = mo(my(me, c"later"), c"addObject:", d)
         if my_n(me, c"tokenAsked") == 0 { ask_token(me, join(k(c"grant_type=refresh_token&refresh_token="), escaped(my(me, c"refresh"))), k(c"token")) }
         return

@@ -486,12 +486,15 @@ fn stage_act(me: Obj, tag: i64, sender: Obj) needs { Rt } {
     if tag == 208 { let _ = mo(m(cls(c"NSWorkspace"), c"sharedWorkspace"), c"openURL:", mo(cls(c"NSURL"), c"URLWithString:", k(c"x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"))) }
     if tag >= 203 && tag < 207 { shape_act(me, tag, sender) }
 }
-/// The keys of the visualizer and the equalizer, while nobody types. True when the key was one of theirs.
-fn stage_key(me: Obj, code: i64) -> bool needs { Rt } {
-    let on = my_n(me, c"stageOn") == 1
-    // V, E, and with the visualizer open: escape, up and down.
-    let tag = if code == 9 { 200i64 } else if code == 14 { 203i64 } else if on && code == 53 { 200i64 } else if on && code == 126 { 202i64 } else if on && code == 125 { 201i64 } else { 0i64 }
-    if tag > 0 { stage_act(me, tag, nil()) }
-    if tag > 0 && on { wake_controls(me) }
-    tag > 0
+/// The keys that only the open visualizer has: escape, up and down. Any other brings its controls back. True when the key was one of theirs.
+fn stage_key(me: Obj, word: Obj) -> bool needs { Rt } {
+    if my_n(me, c"stageOn") == 0 { return false }
+    wake_controls(me)
+    for pair in [(c"Escape", 200i64), (c"↑", 202i64), (c"↓", 201i64)] {
+        if same(word, k(pair.0)) {
+            stage_act(me, pair.1, nil())
+            return true
+        }
+    }
+    false
 }

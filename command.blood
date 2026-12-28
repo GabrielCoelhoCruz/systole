@@ -1,0 +1,214 @@
+/// The command menu (⌘K): a search field over the window that finds every command, place and playlist. With `?` it lists the keys.
+/// It is the app's own field and list, on a shade that takes the clicks outside it.
+namespace systole
+
+const MENU_ROW: f64 = 34.0
+/// What the card has above and below its rows, with some room to the edge of the window.
+const MENU_AROUND: f64 = 172.0
+/// How high the list is: its rows, but at most `most`, and no more than fit in a window this high. It is never without a row.
+fn menu_height(rows: i64, most: i64, row: f64, window: f64) -> f64 {
+    let fit = std.num.max(((window - MENU_AROUND) / row).to_i64(), 1)
+    std.num.clamp(rows, 1, std.num.min(most, fit)).to_f64() * row
+}
+
+/// How well a name answers what was typed: 3 begins with it, 2 has each word at the start of one of its own, 1 has them anywhere, 0 not.
+fn match_rank(title: Obj, typed: Obj) -> i64 needs { Rt } {
+    let name = folded(title)
+    let blank = m(cls(c"NSCharacterSet"), c"whitespaceAndNewlineCharacterSet")
+    let wanted = mo(typed, c"stringByTrimmingCharactersInSet:", blank)
+    if gi(wanted, c"length") == 0 || Rt.get_bo(name, Rt.sel(c"hasPrefix:"), wanted) { return 3 }
+    let words = mo(wanted, c"componentsSeparatedByString:", k(c" "))
+    let spaced = join(k(c" "), name)
+    let rank: i64 = 2
+    for i in 0..count(words) {
+        let word = item(words, i)
+        if gi(word, c"length") == 0 { continue }
+        if !Rt.get_bo(name, Rt.sel(c"containsString:"), word) { return 0 }
+        if !Rt.get_bo(spaced, Rt.sel(c"containsString:"), join(k(c" "), word)) { rank = 1 }
+    }
+    rank
+}
+/// Whether a command has nothing to do now: it is about a song, or a timer, that isn't there.
+fn is_idle(me: Obj, tag: i64) -> bool needs { Rt } { (tag == 6 || tag >= 57 && tag <= 59 || tag == 83) && !current(me).ok() || tag == 84 && !is_sleepy(me) }
+
+/// What the menu shows for these words, the best first. `keys` is for the list of keys.
+fn menu_rows(me: Obj, text: Obj, keys: bool) -> Obj needs { Rt } {
+    let all = list()
+    for one in commands() {
+        // In the list of keys a command counts also when it has nothing to do now, but the menu isn't one of its own commands.
+        if if keys { gi(k(one.keys), c"length") == 0 } else { one.tag == 145 || is_idle(me, one.tag) } { continue }
+        let row = json_of(c"title", k(one.name))
+        put(row, c"tag", num(one.tag))
+        put(row, c"keys", mo(key_words(one.keys), c"componentsJoinedByString:", k(c"   ")))
+        let _ = mo(all, c"addObject:", row)
+    }
+    let lists = my(me, c"rowsLists")
+    if !keys {
+        for i in 0..count(lists) {
+            let row = json_of(c"title", at(item(lists, i), c"title"))
+            put(row, c"opens", item(lists, i))
+            put(row, c"keys", k(c"Playlist"))
+            let _ = mo(all, c"addObject:", row)
+        }
+    }
+    let out = list()
+    let typed = folded(text)
+    let ranks: Vec<i64> = []
+    for i in 0..count(all) { ranks.push(match_rank(at(item(all, i), c"title"), typed)) }
+    for rank in [3i64, 2i64, 1i64] { for i in 0..count(all) { if ranks[i.to_u64()] == rank { let _ = mo(out, c"addObject:", item(all, i)) } } }
+    if !keys && gi(text, c"length") > 0 {
+        let row = json_of(c"title", join(join(k(c"Search music for “"), text), k(c"”")))
+        put(row, c"tag", num(151))
+        put(row, c"words", text)
+        let _ = mo(out, c"addObject:", row)
+    }
+    out
+}
+
+fn build_command_menu(me: Obj) needs { Rt } {
+    let shade = keep(me, c"menuShade", spacer())
+    let outside = words(me, c"", 152)
+    paint(outside, mf(ink(), c"colorWithAlphaComponent:", 0.6), 0.0)
+    let _ = mo(outside, c"setAccessibilityLabel:", k(c"Close the command menu"))
+    fill(outside, shade)
+    let card = keep(me, c"menuCard", stack(true, 8.0))
+    pad(card, 12.0, 12.0)
+    paint(card, deep(), 12.0)
+    let _ = mf(m(card, c"layer"), c"setBorderWidth:", 1.0)
+    let _ = mo(m(card, c"layer"), c"setBorderColor:", m(rgb(60.0, 60.0, 60.0), c"CGColor"))
+    // A click beside what the card has does nothing. Without this button AppKit would take the keyboard from the field for it.
+    let under = words(me, c"", 0)
+    let _ = mb(under, c"setAccessibilityElement:", false)
+    fill(under, card)
+    let find = field(me, c"menuField", 150)
+    let _ = mb(find, c"setSendsSearchStringImmediately:", true)
+    let rows = table(me, c"tableMenu")
+    let list_view = my(me, c"tableMenu")
+    wire(me, list_view, 149)
+    let _ = mf(list_view, c"setRowHeight:", MENU_ROW)
+    let _ = mo(list_view, c"setMenu:", nil())
+    let _ = m(list_view, c"unregisterDraggedTypes")
+    // The words stay in the field while the arrows go through the list.
+    let _ = mb(list_view, c"setRefusesFirstResponder:", true)
+    add(card, find)
+    add(card, rows)
+    for v in [find, rows] { track_width(v, card, 24.0) }
+    let _ = keep(me, c"menuTall", sized(rows, c"heightAnchor", MENU_ROW))
+    size(card, c"widthAnchor", 560.0)
+    let _ = mo(shade, c"addSubview:", card)
+    let _ = mb(card, c"setTranslatesAutoresizingMaskIntoConstraints:", false)
+    let _ = mb(mo(m(card, c"centerXAnchor"), c"constraintEqualToAnchor:", m(shade, c"centerXAnchor")), c"setActive:", true)
+    let _ = mb(Rt.send_of(m(card, c"topAnchor"), Rt.sel(c"constraintEqualToAnchor:constant:"), m(shade, c"topAnchor"), 88.0), c"setActive:", true)
+    let _ = mb(card, c"setAccessibilityElement:", true)
+    let _ = mo(card, c"setAccessibilityRole:", k(c"AXGroup"))
+}
+
+fn is_menu_open(me: Obj) -> bool needs { Rt } { m(my(me, c"menuShade"), c"superview").ok() }
+fn flip_menu(me: Obj, keys: bool) needs { Rt } {
+    if is_menu_open(me) {
+        let other = keys != (my_n(me, c"menuKeys") == 1)
+        close_menu(me)
+        if !other { return }
+    }
+    open_window(me)
+    if !my(me, c"menuShade").ok() { build_command_menu(me) }
+    keep_n(me, c"menuKeys", if keys { 1 } else { 0 })
+    let window = my(me, c"window")
+    let first = m(window, c"firstResponder")
+    // While words are typed the focus is in an editor that all fields share, and its delegate is the field.
+    let _ = keep(me, c"menuBack", if is_a(first, c"NSText") { m(first, c"delegate") } else { first })
+    let find = my(me, c"menuField")
+    write(find, k(c""))
+    let _ = mo(find, c"setPlaceholderString:", if keys { k(c"Find a key") } else { k(c"Search commands, places and playlists") })
+    let name = if keys { k(c"All keys") } else { k(c"Command menu") }
+    for v in [my(me, c"menuCard"), find, my(me, c"tableMenu")] { let _ = mo(v, c"setAccessibilityLabel:", name) }
+    fill(my(me, c"menuShade"), m(window, c"contentView"))
+    let _ = keep(me, c"menuWords", nil())
+    rescale(my(me, c"menuShade"), my_scale(me))
+    find_rows(me)
+    let _ = mo(window, c"makeFirstResponder:", find)
+}
+/// Makes the list as high as its rows are with this size of text.
+fn fit_rows(me: Obj) needs { Rt } {
+    let row = (MENU_ROW * std.num.max(my_scale(me), 1.0)).floor()
+    let window = part(mo(m(my(me, c"window"), c"contentView"), c"valueForKey:", k(c"bounds")), 3)
+    let _ = mf(my(me, c"tableMenu"), c"setRowHeight:", row)
+    let _ = mf(my(me, c"menuTall"), c"setConstant:", menu_height(count(my(me, c"rowsMenu")), if my_n(me, c"menuKeys") == 1 { 14 } else { 10 }, row, window))
+}
+/// Puts the focus back where it was.
+fn close_menu(me: Obj) needs { Rt } {
+    if !is_menu_open(me) { return }
+    let _ = m(my(me, c"menuShade"), c"removeFromSuperview")
+    let back = my(me, c"menuBack")
+    let _ = keep(me, c"menuBack", nil())
+    let there = back.ok() && is_a(back, c"NSView") && m(back, c"window").raw == my(me, c"window").raw
+    let _ = mo(my(me, c"window"), c"makeFirstResponder:", if there { back } else { nil() })
+}
+/// Narrows the list to what is typed. The field also says so when nothing changed, and then the row that is lit stays.
+fn find_rows(me: Obj) needs { Rt } {
+    let text = m(my(me, c"menuField"), c"stringValue")
+    if same(text, my(me, c"menuWords")) { return }
+    let _ = keep(me, c"menuWords", m(m(text, c"copy"), c"autorelease"))
+    let keys = my_n(me, c"menuKeys") == 1
+    let rows = keep(me, c"rowsMenu", menu_rows(me, text, keys))
+    let list_view = my(me, c"tableMenu")
+    fit_rows(me)
+    keep_n(list_view, c"cursor", if count(rows) > 0 { 1 } else { 0 })
+    keep_n(list_view, c"under", 0)
+    let _ = m(list_view, c"reloadData")
+    let _ = mi(list_view, c"scrollRowToVisible:", 0)
+    tell_lit(me)
+}
+/// The focus stays in the field, so VoiceOver is told which row goes with it.
+fn tell_lit(me: Obj) needs { Rt } {
+    let list_view = my(me, c"tableMenu")
+    let cell = cell_at(list_view, my_n(list_view, c"cursor") - 1)
+    let _ = mo(my(me, c"menuField"), c"setAccessibilitySharedFocusElements:", if cell.ok() { mo(cls(c"NSArray"), c"arrayWithObject:", cell) } else { list() })
+}
+
+/// A key pressed in the menu's field. True when it was for the menu and not for the words.
+fn menu_key(me: Obj, key: Sel) -> bool needs { Rt } {
+    let list_view = my(me, c"tableMenu")
+    if key.raw == Rt.sel(c"moveDown:").raw || key.raw == Rt.sel(c"moveUp:").raw {
+        move_cursor(me, list_view, if key.raw == Rt.sel(c"moveDown:").raw { 1 } else { -1 })
+        tell_lit(me)
+    } else if key.raw == Rt.sel(c"insertNewline:").raw { run_row(me, my_n(list_view, c"cursor") - 1) } else if key.raw == Rt.sel(c"cancelOperation:").raw { close_menu(me) } else { return false }
+    true
+}
+fn run_row(me: Obj, row: i64) needs { Rt } {
+    let one = item(my(me, c"rowsMenu"), row)
+    if !one.ok() { return }
+    let _ = mo(my(me, c"tableMenu"), c"deselectAll:", nil())
+    // Closed first, as the command may put the focus somewhere itself.
+    close_menu(me)
+    if !at(one, c"tag").ok() || at(one, c"words").ok() {
+        open_stage(me, false)
+        open_words(me, false)
+    }
+    if at(one, c"opens").ok() { open_row(me, at(one, c"opens")) } else if at(one, c"words").ok() {
+        write(my(me, c"searchLarge"), at(one, c"words"))
+        typed(me, at(one, c"words"), false)
+    } else { do_command(me, gi(at(one, c"tag"), c"integerValue")) }
+}
+
+/// A row of the menu: the name, and its keys or what it is.
+fn menu_cell(me: Obj, list_view: Obj, row: i64) -> Obj needs { Rt } {
+    let cell = moo(list_view, c"makeViewWithIdentifier:owner:", k(c"command"), nil())
+    if !cell.ok() {
+        cell = stack(false, 12.0)
+        pad(cell, 6.0, 10.0)
+        let _ = mo(cell, c"setIdentifier:", k(c"command"))
+        let title = keep(cell, c"title", label(13.0, 0.23, foam()))
+        let _ = Rt.send_pri(title, Rt.sel(c"setContentHuggingPriority:forOrientation:"), 1.0, 0)
+        let keys = keep(cell, c"keys", label(12.0, 0.23, mist()))
+        let _ = Rt.send_pri(keys, Rt.sel(c"setContentCompressionResistancePriority:forOrientation:"), 900.0, 0)
+        add(cell, title)
+        add(cell, keys)
+    }
+    let one = item(my(me, c"rowsMenu"), row)
+    write(my(cell, c"title"), at(one, c"title"))
+    write(my(cell, c"keys"), at(one, c"keys"))
+    rescale(cell, my_scale(me))
+    dress(list_view, cell, row)
+    cell
+}

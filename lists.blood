@@ -40,6 +40,8 @@ fn kept_list(me: Obj, path: Obj) -> Obj needs { Rt } {
 }
 fn liked_list(me: Obj) -> Obj needs { Rt } { kept_list(me, k(c"/me/tracks?limit=50")) }
 fn is_open(me: Obj, one: Obj) -> bool needs { Rt } { same(my(one, c"path"), list_path(me)) }
+/// Whether somebody needs all of this list: it is on screen, or something in it is to be undone.
+fn is_needed(me: Obj, one: Obj) -> bool needs { Rt } { is_open(me, one) || for_undo(me, one) }
 /// Whether the hearts still need more of the likes.
 fn for_hearts(me: Obj, one: Obj) -> bool needs { Rt } { my_n(me, c"heartsWanted") == 1 && one.raw == liked_list(me).raw }
 
@@ -65,7 +67,7 @@ fn make_room(me: Obj) needs { Rt } {
     let unwritten = if my(me, c"likesSave").ok() { liked_list(me) } else { nil() }
     for i in 0..count(all) {
         let one = item(all, i)
-        if n > MOST_KEPT && !is_open(me, one) && !for_hearts(me, one) && one.raw != unwritten.raw {
+        if n > MOST_KEPT && !is_needed(me, one) && !for_hearts(me, one) && one.raw != unwritten.raw {
             n -= count(my(one, c"rows"))
             forget_list(me, one)
         }
@@ -189,6 +191,7 @@ fn forget_likes(me: Obj) needs { Rt } {
     let _ = keep(me, c"likesSave", nil())
     let _ = keep(me, c"meId", nil())
     forget_lists(me)
+    forget_undo(me)
     forget_pages(me)
     // What Spotify found for the mini player goes too. This Mac's songs and the open catalogue's stay.
     if my(me, c"wantSmall").ok() {
@@ -303,7 +306,7 @@ fn tick_lists(me: Obj) needs { Rt } {
     for i in 0..count(all) {
         let one = item(all, i)
         if !due(one) { continue }
-        let open = is_open(me, one)
+        let open = is_needed(me, one)
         if open || for_hearts(me, one) {
             if my_n(one, c"from") == 0 { check_list(me, one) } else { ask_page(me, one, my_n(one, c"reached")) }
             // Nobody waits for the hearts, so a sign-in that fails for them says nothing.
@@ -587,18 +590,18 @@ fn read_on(me: Obj, one: Obj, json: Obj) needs { Rt } {
         learn_hearts(me, one, from)
         if from > 0 { save_likes_soon(me) } else { share_likes(me, json) }
     }
+    let sure = whole && my_n(one, c"unsure") == 0
+    let proved = my_n(one, c"section") != 7 || my_n(one, c"unproved") == 0
     if is_open(me, one) {
         keep_n(me, c"readings", my_n(me, c"readings") + 1)
-        let sure = whole && my_n(one, c"unsure") == 0
-        let proved = my_n(one, c"section") != 7 || my_n(one, c"unproved") == 0
         keep_n(me, c"loaded", if sure && proved { 1 } else { 0 })
-        if sure && !proved { ask_proof(me, one) }
         keep_n(me, c"closed", 0)
         status(me, if n == 0 && done { k(c"Nothing here yet.") } else { k(c"") })
         show_list(me, shown(one))
         // How long all of it is can change while the start of it stays the same.
         if n >= LONGEST { head_line(me) }
     }
+    if is_needed(me, one) && sure && !proved { ask_proof(me, one) }
     if hearts && enough { hearts_known(me) }
     // Once in a visit, as some lists change all the time.
     if done && is_open(me, one) && my_n(one, c"shifted") == 1 && my_n(one, c"reread") == 0 {
@@ -607,7 +610,7 @@ fn read_on(me: Obj, one: Obj, json: Obj) needs { Rt } {
         keep_n(one, c"tries", 0)
         put_off(one)
     }
-    if done { make_room(me) } else if is_open(me, one) || for_hearts(me, one) { ask_page(me, one, my_n(one, c"reached")) }
+    if done { make_room(me) } else if is_needed(me, one) || for_hearts(me, one) { ask_page(me, one, my_n(one, c"reached")) }
 }
 /// Puts these songs on screen. Ones that only came after the others leave a pick alone.
 fn show_list(me: Obj, rows: Obj) needs { Rt } {
@@ -683,7 +686,7 @@ fn list_liked(me: Obj, uris: Obj, on: bool) needs { Rt } {
 fn known_songs(me: Obj, ids: Obj) -> Obj needs { Rt } {
     let wanted = mo(cls(c"NSMutableSet"), c"setWithArray:", ids)
     let out = dict()
-    for name in [c"rowsLarge", c"rowsAll", c"queue", c"rowsSmall"] {
+    for name in [c"rowsLarge", c"rowsAll", c"queue", c"rowsSmall", c"undone"] {
         let songs = my(me, name)
         for i in 0..count(songs) {
             if gi(wanted, c"count") == 0 { return out }

@@ -1,5 +1,7 @@
 # Needs --tones: Copper Sky has 125 Hz and 1 kHz, equally strong, and a drum.
 press On this Mac
+# The window is there before the songs are.
+expect 7 songs
 play Copper Sky
 expect "Pause"
 # Nothing passes through us until somebody wants it.
@@ -48,3 +50,15 @@ refuse "Close the visualizer"
 # What the picture covered is back.
 expect "Visualizer"
 expect Copper Sky
+# Its keys: V opens it, the arrows change the look, escape closes it. A place closes it too, as the page is behind it.
+press On this Mac
+key V
+expect Ridges
+key ↓
+expect Words
+key Escape
+refuse "Close the visualizer"
+key V
+expect "Close the visualizer"
+key ⌘1
+refuse "Close the visualizer"

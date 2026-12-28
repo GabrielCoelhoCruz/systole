@@ -1,0 +1,82 @@
+press On this Mac
+# The window is there before the songs are.
+expect 7 songs
+play Copper Sky
+expect "Pause"
+# Space, the arrows, and the words that they are in while somebody types.
+key Space
+refuse "Pause"
+key →
+key →
+expect 0:10
+key ←
+expect 0:05
+key S
+expect "Shuffle" on
+key S
+key R
+expect "Repeat" on
+key R
+expect "Repeat this song"
+key R
+key M
+expect Muted
+expect volume 0.00
+key M
+expect volume 0.80
+key ⌘↓
+expect volume 0.75
+key ⌘↑
+expect volume 0.80
+key Q
+expect Playing from On this Mac
+expect 7 songs
+shot queue
+# The lyrics page. The command menu is over it, and a place closes it.
+key L
+expect "Close the lyrics"
+key ⌘K
+expect "Command menu" has ""
+shot over-lyrics
+key Escape
+expect "Close the lyrics"
+key L
+refuse "Close the lyrics"
+key L
+key ⌘3
+refuse "Close the lyrics"
+key ⌘1
+expect Choose Connect Spotify
+key ⌘2
+expect Choose Connect Spotify to see this
+key ⌘3
+expect Harbour Lights
+key ?
+expect "All keys" has ""
+key Escape
+key /
+# Letters are words now, and nothing else happens.
+keys sm lq
+expect has "sm lq"
+expect volume 0.80
+refuse "Shuffle" on
+key ⌘Z
+refuse has "sm lq"
+key ⇧⌘Z
+expect has "sm lq"
+key ⌘↑
+expect volume 0.80
+shot typing
+# Escape clears the words, and once more it gives the keys back. So does going to another page.
+key Escape
+refuse has "sm lq"
+key Escape
+key M
+expect Muted
+key M
+key /
+key ⌘3
+key M
+expect Muted
+key M
+expect volume 0.80

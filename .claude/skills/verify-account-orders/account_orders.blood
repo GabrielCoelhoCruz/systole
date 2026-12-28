@@ -14,6 +14,7 @@ const TOKEN_ENDS: i64 = 1
 const SIGN_OUT: i64 = 2
 const SIGN_IN: i64 = 3
 const READ: i64 = 4
+const UNDO: i64 = 5
 /// From here on: an answer to one of the open requests, as `ANSWERS + 4 * place + how`.
 const ANSWERS: i64 = 10
 const GOOD: i64 = 0
@@ -23,9 +24,9 @@ const REFUSED: i64 = 2
 const KEPT: i64 = 3
 
 /// How much happens at most. Without an end to these there is no end to the states.
-@derive(Copy) struct Most { accounts: i64, likes: i64, ends: i64, reads: i64 }
+@derive(Copy) struct Most { accounts: i64, likes: i64, ends: i64, reads: i64, undos: i64 }
 /// Who is signed in, or 0, and how much happened so far.
-@derive(Copy) struct World { who: i64, accounts: i64, likes: i64, ends: i64, reads: i64 }
+@derive(Copy) struct World { who: i64, accounts: i64, likes: i64, ends: i64, reads: i64, undos: i64 }
 
 // ---- The stand-ins: the keychain, and Spotify.
 
@@ -105,11 +106,11 @@ fn account_app() -> (Obj, Obj) needs { Rt, ShelfRt } {
     let _ = keep(me, c"tokenEnds", amount(Rt.now() + 3000.0))
     keep_n(me, c"tokenAsked", 0)
     put(vault(), c"sign-in", k(c"r1"))
-    let _ = keep(me, c"meant", list())
+    for name in [c"meant", c"pressed"] { let _ = keep(me, name, list()) }
     let sent = fake_net(me)
     (me, sent)
 }
-fn at_first() -> World { World { who: 1, accounts: 1, likes: 0, ends: 0, reads: 0 } }
+fn at_first() -> World { World { who: 1, accounts: 1, likes: 0, ends: 0, reads: 0, undos: 0 } }
 
 fn next_steps(me: Obj, sent: Obj, now: World, most: Most) -> Vec<i64> needs { Rt } {
     let out: Vec<i64> = []
@@ -118,6 +119,7 @@ fn next_steps(me: Obj, sent: Obj, now: World, most: Most) -> Vec<i64> needs { Rt
     if now.who > 0 { out.push(SIGN_OUT) }
     if now.accounts < most.accounts { out.push(SIGN_IN) }
     if now.who > 0 && now.reads < most.reads { out.push(READ) }
+    if now.who > 0 && now.likes > 0 && now.undos < most.undos { out.push(UNDO) }
     let open = open_requests(sent)
     for i in 0..count(open) {
         let task = item(open, i)
@@ -164,6 +166,10 @@ fn take_step(me: Obj, sent: Obj, before: World, step: i64) -> (World, Obj) needs
     } else if step == READ {
         api(me, k(c"/me"), k(c"me"))
         now.reads += 1
+    } else if step == UNDO {
+        let _ = mo(my(me, c"pressed"), c"addObject:", num(now.who))
+        undo(me, false)
+        now.undos += 1
     } else {
         let task = item(open_requests(sent), (step - ANSWERS) / 4)
         let how = (step - ANSWERS) % 4
@@ -174,6 +180,8 @@ fn take_step(me: Obj, sent: Obj, before: World, step: i64) -> (World, Obj) needs
         if !is_token(task) && how == GOOD { accepted = m(task, c"taskDescription") }
         spotify_answers(me, task, how, now.accounts)
     }
+    // An undo that waited for a like goes out half a second after its answer.
+    tick_undo(me)
     // A like that ends in any way but a yes has to be told.
     let left = unfinished(me, sent)
     for i in 0..count(waited) {
@@ -201,16 +209,20 @@ fn unfinished(me: Obj, sent: Obj) -> Obj needs { Rt } {
 // ---- The promises.
 
 /// What is wrong with a request that changes something, by what was meant: the song, the account, once, and really sent.
-fn wrong_change(task: Obj, meant: Obj, seen: Obj) -> Obj needs { Rt } {
+/// `pressed` is who asked for an undo. That takes back a like of their own, also once, and nothing else.
+fn wrong_change(task: Obj, meant: Obj, pressed: Obj, seen: Obj) -> Obj needs { Rt } {
     let request = m(task, c"originalRequest")
     let to = m(m(request, c"URL"), c"absoluteString")
     for i in 0..count(meant) {
         let one = item(meant, i)
         if !same(at(one, c"to"), to) { continue }
         if !same(mo(request, c"valueForHTTPHeaderField:", k(c"Authorization")), join(k(c"Bearer t"), m(at(one, c"by"), c"stringValue"))) { return k(c"A like went to an account that didn't make it.") }
-        if !same(m(request, c"HTTPMethod"), k(c"PUT")) || m(request, c"HTTPBody").ok() || !same(m(task, c"taskDescription"), join(k(c"did like "), at(one, c"uri"))) { return k(c"Something else was asked than a like of that song.") }
-        if Rt.get_bo(seen, Rt.sel(c"containsObject:"), to) { return k(c"A like was sent twice.") }
-        let _ = mo(seen, c"addObject:", to)
+        let back = same(m(request, c"HTTPMethod"), k(c"DELETE"))
+        if back && !Rt.get_bo(pressed, Rt.sel(c"containsObject:"), at(one, c"by")) { return k(c"A like was taken back for somebody who didn't ask for it.") }
+        if !back && !same(m(request, c"HTTPMethod"), k(c"PUT")) || m(request, c"HTTPBody").ok() || !same(m(task, c"taskDescription"), join(k(c"did like "), at(one, c"uri"))) { return k(c"Something else was asked than a like of that song.") }
+        let name = join(to, if back { k(c" back") } else { k(c"") })
+        if Rt.get_bo(seen, Rt.sel(c"containsObject:"), name) { return k(c"A like was sent twice.") }
+        let _ = mo(seen, c"addObject:", name)
         return nil()
     }
     k(c"Spotify was asked for a change that nobody made.")
@@ -222,7 +234,7 @@ fn broken_promise(me: Obj, sent: Obj, now: World) -> Obj needs { Rt } {
         let task = item(sent, i)
         if my_n(task, c"resumed") != 1 { return k(c"A request was made ready and never sent.") }
         if is_token(task) || same(m(m(task, c"originalRequest"), c"HTTPMethod"), k(c"GET")) { continue }
-        let wrong = wrong_change(task, my(me, c"meant"), seen)
+        let wrong = wrong_change(task, my(me, c"meant"), my(me, c"pressed"), seen)
         if wrong.ok() { return wrong }
     }
     if now.who == 0 && (my(me, c"refresh").ok() || my(me, c"token").ok() || in_vault().ok()) { return k(c"Nobody is signed in, and the app still has a sign-in or a token.") }
@@ -243,7 +255,10 @@ fn broken_promise(me: Obj, sent: Obj, now: World) -> Obj needs { Rt } {
     for i in 0..count(open) { if same(m(item(open, i), c"taskDescription"), k(c"token")) && !my(my(item(open, i), c"question"), c"changes").ok() { renewals += 1 } }
     if count(my(me, c"later")) > 0 && renewals == 0 { return k(c"Something waits for a token that nobody asked for.") }
     if my_n(me, c"tokenAsked") != renewals { return k(c"The app is wrong about whether a token is on its way.") }
-    let left = count(unfinished(me, sent))
+    // Spotify can make two changes in another order than they were asked for, so an undo waits for its like.
+    let names = unfinished(me, sent)
+    if gi(mo(cls(c"NSSet"), c"setWithArray:", names), c"count") != count(names) { return k(c"A like and its undo are on their way at the same time.") }
+    let left = count(names)
     if my_n(me, c"changesOut") != left || count(my(me, c"underWay")) != left { return k(c"The app is wrong about how many likes have no answer.") }
     nil()
 }
@@ -263,9 +278,14 @@ fn waiting_words(waits: Obj) -> Obj needs { Rt } {
 fn state_now(me: Obj, sent: Obj, now: World) -> Obj needs { Rt } {
     let out = join(k(c"in "), join(my(me, c"refresh"), join(k(c" with "), join(my(me, c"token"), join(k(c" kept "), in_vault())))))
     let over: i64 = if number(my(me, c"tokenEnds")) < Rt.now() { 1 } else { 0 }
-    for n in [now.who, now.accounts, now.likes, now.ends, now.reads, over, my_n(me, c"tokenAsked"), my_n(me, c"quietly"), my_n(me, c"changesOut"), my_n(me, c"lostChange"), count(my(me, c"again")), gi(my(me, c"missed"), c"count")] { out = join(out, join(k(c" "), number_word(n))) }
+    for n in [now.who, now.accounts, now.likes, now.ends, now.reads, now.undos, over, my_n(me, c"tokenAsked"), my_n(me, c"quietly"), my_n(me, c"changesOut"), my_n(me, c"lostChange"), count(my(me, c"again")), gi(my(me, c"missed"), c"count")] { out = join(out, join(k(c" "), number_word(n))) }
     out = join(join(out, k(c" later ")), waiting_words(my(me, c"later")))
     for name in [c"doubts", c"underWay"] { out = join(join(out, k(c" / ")), mo(my(me, name), c"componentsJoinedByString:", k(c","))) }
+    // An undo goes by its steps and by the hearts.
+    for redo in [false, true] { for i in 0..count(steps(me, redo)) { out = join(join(out, if redo { k(c" redo ") } else { k(c" undo ") }), at(item(steps(me, redo), i), c"uris")) } }
+    out = join(join(out, k(c" undoing ")), at(at(my(me, c"undoing"), c"step"), c"uris"))
+    out = join(join(out, k(c" hearts ")), mo(Rt.send_s(m(my(me, c"savedIds"), c"allKeys"), Rt.sel(c"sortedArrayUsingSelector:"), Rt.sel(c"compare:")), c"componentsJoinedByString:", k(c",")))
+    out = join(join(out, k(c" pressed ")), mo(my(me, c"pressed"), c"componentsJoinedByString:", k(c",")))
     let open = open_requests(sent)
     for i in 0..count(open) {
         let task = item(open, i)
@@ -291,7 +311,7 @@ fn path_words(path: Vec<i64>) -> Obj needs { Rt, ShelfRt } {
     let out = k(c"Account 1 is signed in")
     for step in path {
         let who = named(c"account ", now.who)
-        let words = if step == LIKE { join(who, k(c" likes a song")) } else if step == TOKEN_ENDS { k(c"the token's hour is over") } else if step == SIGN_OUT { join(who, k(c" signs out")) } else if step == SIGN_IN { join(named(c"account ", now.accounts + 1), k(c" says yes in the browser")) } else if step == READ { k(c"the app asks who is signed in") } else {
+        let words = if step == LIKE { join(who, k(c" likes a song")) } else if step == TOKEN_ENDS { k(c"the token's hour is over") } else if step == SIGN_OUT { join(who, k(c" signs out")) } else if step == SIGN_IN { join(named(c"account ", now.accounts + 1), k(c" says yes in the browser")) } else if step == READ { k(c"the app asks who is signed in") } else if step == UNDO { join(who, k(c" presses undo")) } else {
             let task = item(open_requests(sent), (step - ANSWERS) / 4)
             let how = (step - ANSWERS) % 4
             let about = if my_n(task, c"meantFor") > 0 { join(named(c"the sign-in of account ", my_n(task, c"meantFor")), k(c"")) } else if is_token(task) { named(c"the renewal for account ", asked_for(task, now.accounts)) } else { m(task, c"taskDescription") }
@@ -342,6 +362,6 @@ fn try_all_orders(most: Most) -> i64 needs { Rt, ShelfRt } {
 
 test "every order" {
     provide { Rt, ShelfRt } {
-        assert try_all_orders(Most { accounts: 2, likes: 1, ends: 1, reads: 0 }) > 1
+        assert try_all_orders(Most { accounts: 2, likes: 1, ends: 1, reads: 0, undos: 1 }) > 1
     }
 }

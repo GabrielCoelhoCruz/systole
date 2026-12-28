@@ -1,5 +1,7 @@
 # The stand-in for lrclib.net has timed lyrics for Harbour Lights: ten lines, one every 3 seconds from 0:02.
 press On this Mac
+# The window is there before the songs are.
+expect 7 songs
 play Harbour Lights
 expect "Pause"
 press Open the lyrics page

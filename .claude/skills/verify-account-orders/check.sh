@@ -1,14 +1,14 @@
 #!/bin/sh
 # check.sh          every order with two accounts and one like (seconds)
 # check.sh wide     more accounts, likes, token ends and questions, side by side (under a minute)
-# check.sh mutants  breaks the code in eighteen ways and wants each one caught (about a minute)
+# check.sh mutants  breaks the code in twenty ways and wants each one caught (about a minute)
 # Works in copies in a temporary folder. Your checkout is only read, and no keychain is touched.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../../.." && pwd)
 work=$(mktemp -d "${TMPDIR:-/tmp}/account-orders.XXXXXX")
 trap 'rm -rf "$work"' EXIT
-bounds='accounts: 2, likes: 1, ends: 1, reads: 0'
+bounds='accounts: 2, likes: 1, ends: 1, reads: 0, undos: 1'
 
 # Swaps one piece of code, which must be there exactly once. If it isn't, the code has changed and this script is due for a look.
 swap() {
@@ -32,7 +32,7 @@ passed() { grep -q 'passed=1 failed=0' "$work/$1/out.txt"; }
 # The runner prints what a failed test said twice.
 show() { awk '/BROKEN/ { n++ } n < 2' "$work/$1/out.txt" | grep -E 'states,|BROKEN|^  (->|Account)|timed out|refused|crash' || true; }
 mutant() {
-    copy "$1" 'accounts: 2, likes: 2, ends: 1, reads: 0'
+    copy "$1" 'accounts: 2, likes: 2, ends: 1, reads: 0, undos: 0'
     swap "$@"
 }
 
@@ -44,14 +44,15 @@ case "${1-}" in
     passed plain && echo "Every order keeps the promises." || { grep -q BROKEN "$work/plain/out.txt" || tail -15 "$work/plain/out.txt"; exit 1; } ;;
 wide)
     bad=0
-    copy a 'accounts: 2, likes: 2, ends: 1, reads: 0'
-    copy b 'accounts: 3, likes: 1, ends: 2, reads: 0'
-    copy c 'accounts: 3, likes: 2, ends: 1, reads: 0'
-    copy d 'accounts: 2, likes: 1, ends: 2, reads: 1'
-    for n in a b c d; do search $n & done
+    copy a 'accounts: 2, likes: 2, ends: 1, reads: 0, undos: 0'
+    copy b 'accounts: 3, likes: 1, ends: 2, reads: 0, undos: 0'
+    copy c 'accounts: 3, likes: 2, ends: 1, reads: 0, undos: 0'
+    copy d 'accounts: 2, likes: 1, ends: 2, reads: 1, undos: 0'
+    copy e 'accounts: 2, likes: 2, ends: 1, reads: 0, undos: 2'
+    for n in a b c d e; do search $n & done
     wait
-    for n in a b c d; do
-        grep -o 'accounts: [0-9].*reads: [0-9]' "$work/$n/account_orders_tests.blood" | tail -1
+    for n in a b c d e; do
+        grep -o 'accounts: [0-9].*reads: [0-9], undos: [0-9]' "$work/$n/account_orders_tests.blood" | tail -1
         show $n
         passed $n || { bad=1; echo "FAILED"; }
     done
@@ -97,6 +98,14 @@ mutants)
     end_question(me, q)
     if code > 0'
     mutant like-ends-at-once library.blood '    ask_spotify(me, k(how), path, body, asked)' '    end_change(me, asked)'
+    # Two for undo. The first takes away both of its guards, as either one alone is enough.
+    undone='accounts: 2, likes: 1, ends: 1, reads: 0, undos: 1'
+    copy undo-outlives-the-account "$undone"
+    swap undo-outlives-the-account lists.blood '    forget_undo(me)
+' ''
+    swap undo-outlives-the-account undo.blood 'if !hearts_hold(me, one, !on, at(one, if redo { c"before" } else { c"after" })) {' 'if false {'
+    copy undo-crosses-its-like "$undone"
+    swap undo-crosses-its-like undo.blood 'if is_step(one, c"like") && !likes_wait(me, at(one, c"uris")) {' 'if is_step(one, c"like") {'
     for d in "$work"/*/; do search "$(basename "$d")" & done
     wait
     bad=0

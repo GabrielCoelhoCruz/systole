@@ -1,4 +1,6 @@
 press On this Mac
+# The window is there before the songs are.
+expect 7 songs
 play Night Bus
 menu Mini player
 expect Open Systole

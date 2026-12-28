@@ -1,4 +1,6 @@
 press On this Mac
+# The window is there before the songs are.
+expect 7 songs
 play 7 | On this Mac
 press Queue
 remember first

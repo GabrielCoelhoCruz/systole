@@ -5,6 +5,7 @@
 #import <AVFoundation/AVFoundation.h>
 #import <MediaPlayer/MediaPlayer.h>
 #import <dlfcn.h>
+#import <Security/Security.h>
 #import <objc/runtime.h>
 
 static NSInteger clickedRow = -1;
@@ -12,6 +13,12 @@ static void say(NSString *text) { fprintf(stdout, "%s\n", text.UTF8String); fflu
 static NSString *trim(NSString *s) { return [s stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]; }
 #define SWAP(C, S, BLOCK) method_setImplementation(class_getInstanceMethod(C, S), imp_implementationWithBlock(BLOCK))
 
+// Whether a mode's button is lit: Shuffle, Repeat, and the two names above "Up next".
+static BOOL isOn(NSView *v) {
+    if (![v isKindOfClass:NSButton.class]) return NO;
+    NSColor *c = [[(NSButton *)v contentTintColor] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    return c.redComponent > 0.9 && c.greenComponent < 0.3;
+}
 static NSArray<NSView *> *roots(void) {
     NSMutableArray *all = NSMutableArray.new;
     // The mini player's popover comes first while it is open, so its controls win from those of the window behind it.
@@ -95,6 +102,23 @@ static void pressKey(NSString *word) {
     while ((next = [NSApp nextEventMatchingMask:NSEventMaskKeyDown untilDate:NSDate.distantPast inMode:NSDefaultRunLoopMode dequeue:YES])) [NSApp sendEvent:next];
     keyboard = NO;
 }
+// A click as the mouse sends it: down and up through the app's own queue. AppKit finds what is in front at that point, in the window's points.
+static NSString *clickAt(NSPoint spot) {
+    NSView *whole = roots().firstObject;
+    NSWindow *w = whole.window;
+    NSView *hit = [whole hitTest:[whole.superview convertPoint:spot fromView:nil]];
+    NSString *name = hit ? [NSString stringWithFormat:@"%@ \"%@\"", hit.className, nameOf(hit) ?: words(hit)] : nil;
+    keyboard = YES;
+    // A finger holds the button for a moment, and what a list listens with needs that. A button looks for the up itself meanwhile.
+    NSEvent *(^make)(NSEventType) = ^(NSEventType kind) { return [NSEvent mouseEventWithType:kind location:spot modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:w.windowNumber context:nil eventNumber:0 clickCount:1 pressure:kind == NSEventTypeLeftMouseDown]; };
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 60 * NSEC_PER_MSEC), dispatch_get_global_queue(0, 0), ^{ [NSApp postEvent:make(NSEventTypeLeftMouseUp) atStart:NO]; });
+    [NSApp sendEvent:make(NSEventTypeLeftMouseDown)];
+    NSDate *end = [NSDate dateWithTimeIntervalSinceNow:0.25];
+    NSEvent *next;
+    while ((next = [NSApp nextEventMatchingMask:NSEventMaskLeftMouseUp untilDate:end inMode:NSDefaultRunLoopMode dequeue:YES])) [NSApp sendEvent:next];
+    keyboard = NO;
+    return name;
+}
 // A press of a button at the side of a mouse: 3 is back, 4 is forward.
 static void pressSide(int64_t which) {
     NSWindow *w = roots().firstObject.window;
@@ -124,6 +148,30 @@ static void shoot(NSString *path) {
     if (moving) { moving.hidden = NO; [moving.superview.subviews enumerateObjectsUsingBlock:^(NSView *sub, NSUInteger i, BOOL *stop) { if (i == 1) sub.hidden = YES; }]; }
     say([NSString stringWithFormat:@"%@ shot %@", ok ? @"ok" : @"FAILED", path]);
 }
+// The keychain of the copy: one sign-in in memory. The one of this Mac is never asked.
+static NSData *vault;
+static OSStatus vaultAdd(CFDictionaryRef q, CFTypeRef *out) { vault = [((__bridge NSDictionary *)q)[@"v_Data"] copy]; return errSecSuccess; }
+static OSStatus vaultUpdate(CFDictionaryRef q, CFDictionaryRef fresh) { if (!vault) return errSecItemNotFound; vault = [((__bridge NSDictionary *)fresh)[@"v_Data"] copy]; return errSecSuccess; }
+static OSStatus vaultGet(CFDictionaryRef q, CFTypeRef *out) { if (!vault) return errSecItemNotFound; if (out) *out = CFBridgingRetain(vault); return errSecSuccess; }
+static OSStatus vaultDelete(CFDictionaryRef q) { if (!vault) return errSecItemNotFound; vault = nil; return errSecSuccess; }
+#define INSTEAD(NEW, OLD) __attribute__((used, section("__DATA,__interpose"))) static struct { const void *a, *b; } instead_##OLD = {(const void *)NEW, (const void *)OLD};
+INSTEAD(vaultAdd, SecItemAdd)
+INSTEAD(vaultUpdate, SecItemUpdate)
+INSTEAD(vaultGet, SecItemCopyMatching)
+INSTEAD(vaultDelete, SecItemDelete)
+
+// What a drag over the app would hand it.
+@interface Dragged : NSObject
+@property NSPasteboard *draggingPasteboard;
+@property id draggingSource;
+@end
+@implementation Dragged
+@end
+
+static NSInteger rowWith(NSTableView *t, NSString *text) {
+    for (NSInteger i = 0; i < t.numberOfRows; i++) if ([words([t viewAtColumn:0 row:i makeIfNecessary:YES]) containsString:text]) return i;
+    return -1;
+}
 static void run(NSString *line) {
     NSRange gap = [line rangeOfString:@" "];
     NSString *verb = gap.length ? [line substringToIndex:gap.location] : line, *rest = gap.length ? [line substringFromIndex:gap.location + 1] : @"";
@@ -138,6 +186,30 @@ static void run(NSString *line) {
         if (!i) { say([@"FAILED menu: no item named " stringByAppendingString:rest]); return; }
         say([@"ok menu " stringByAppendingString:rest]);
         [i.menu performActionForItemAtIndex:[i.menu indexOfItem:i]];
+    } else if ([verb isEqual:@"key"]) {
+        pressKey(rest);
+        say([@"ok key " stringByAppendingString:rest]);
+    } else if ([verb isEqual:@"keys"]) {
+        // Letter by letter, to whatever has the focus.
+        [rest enumerateSubstringsInRange:NSMakeRange(0, rest.length) options:NSStringEnumerationByComposedCharacterSequences usingBlock:^(NSString *c, NSRange a, NSRange b, BOOL *stop) { pressKey([c isEqual:@" "] ? @"Space" : c); }];
+        say([@"ok keys " stringByAppendingString:rest]);
+    } else if ([verb isEqual:@"focus"]) {
+        // What has the keyboard, by the name VoiceOver has for it, and what is typed in it.
+        id first = [roots().firstObject window].firstResponder;
+        NSView *v = [first isKindOfClass:NSText.class] ? (id)[(NSText *)first delegate] : first;
+        BOOL named = [v isKindOfClass:NSView.class];
+        say([NSString stringWithFormat:@"focus %@ \"%@\" has \"%@\"", v.className, named ? v.accessibilityLabel ?: @"" : @"", [v isKindOfClass:NSTextField.class] ? [(NSTextField *)v stringValue] : @""]);
+    } else if ([verb isEqual:@"menus"]) {
+        // The menu bar's lines, as they would be if it was opened now.
+        keyboard = YES;
+        for (NSMenuItem *top in NSApp.mainMenu.itemArray) {
+            for (NSMenuItem *i in top.submenu.itemArray) if (!i.isSeparatorItem && i.action) {
+                // First, as the answer can change the title.
+                BOOL on = works(i);
+                say([NSString stringWithFormat:@"  %@ > %@%@", top.submenu.title, i.title, on ? @"" : @" (off)"]);
+            }
+        }
+        keyboard = NO;
     } else if ([verb isEqual:@"type"]) {
         NSTextField *f = find(@"Search songs, artists and podcasts", NSTextField.class);
         f.stringValue = rest;
@@ -154,22 +226,49 @@ static void run(NSString *line) {
             return;
         }
         say([@"FAILED play: no row with " stringByAppendingString:rest]);
-    } else if ([verb isEqual:@"key"]) {
-        pressKey(rest);
-        say([@"ok key " stringByAppendingString:rest]);
-    } else if ([verb isEqual:@"keys"]) {
-        // Letter by letter, to whatever has the focus.
-        [rest enumerateSubstringsInRange:NSMakeRange(0, rest.length) options:NSStringEnumerationByComposedCharacterSequences usingBlock:^(NSString *c, NSRange a, NSRange b, BOOL *stop) { pressKey([c isEqual:@" "] ? @"Space" : c); }];
-        say([@"ok keys " stringByAppendingString:rest]);
-    } else if ([verb isEqual:@"focus"]) {
-        // What has the keyboard, by the name VoiceOver has for it, and what is typed in it.
-        id first = [roots().firstObject window].firstResponder;
-        NSView *v = [first isKindOfClass:NSText.class] ? (id)[(NSText *)first delegate] : first;
-        BOOL named = [v isKindOfClass:NSView.class];
-        say([NSString stringWithFormat:@"focus %@ \"%@\" has \"%@\"", v.className, named ? v.accessibilityLabel ?: @"" : @"", [v isKindOfClass:NSTextField.class] ? [(NSTextField *)v stringValue] : @""]);
+    } else if ([verb isEqual:@"click"]) {
+        // "click Volume up" clicks on those words, the ones in front if they are there twice. "click at 40 700" is a point from the top left.
+        NSView *whole = roots().firstObject;
+        __block NSView *there = nil;
+        if (![rest hasPrefix:@"at "]) walk(whole, ^(NSView *v) { if ([v isKindOfClass:NSTextField.class] && [trim([(NSTextField *)v stringValue]) isEqual:rest]) there = v; });
+        NSArray *at = [rest componentsSeparatedByString:@" "];
+        NSRect seen = there.visibleRect;
+        NSPoint spot = there ? [there convertPoint:NSMakePoint(NSMidX(seen), NSMidY(seen)) toView:nil] : NSMakePoint([at[1 % at.count] doubleValue], whole.bounds.size.height - [at.lastObject doubleValue]);
+        if (!there && ![rest hasPrefix:@"at "]) { say([@"FAILED click: no words " stringByAppendingString:rest]); return; }
+        NSView *front = [whole hitTest:[whole.superview convertPoint:spot fromView:nil]];
+        if (there && ![there isDescendantOf:front]) { say([NSString stringWithFormat:@"FAILED click: something is over %@", rest]); return; }
+        NSString *hit = clickAt(spot);
+        say([NSString stringWithFormat:@"%@ click %@: %.0f %.0f on %@", hit ? @"ok" : @"FAILED", rest, spot.x, whole.bounds.size.height - spot.y, hit]);
     } else if ([verb isEqual:@"side"]) {
         pressSide(rest.integerValue);
         say([@"ok side " stringByAppendingString:rest]);
+    } else if ([verb isEqual:@"row"]) {
+        // "row Tune 3 > Remove from this playlist": a line of the menu that a right click on that row opens.
+        NSArray *parts = [rest componentsSeparatedByString:@" > "];
+        NSTableView *t = songs();
+        clickedRow = rowWith(t, parts[0]);
+        // Asked before it is looked for, as the menu names a line for its row when it opens.
+        for (NSMenuItem *line in t.menu.itemArray) works(line);
+        NSMenuItem *i = menuItem(t.menu, parts.lastObject);
+        BOOL can = clickedRow >= 0 && i && works(i);
+        say([NSString stringWithFormat:@"%@ row %@", can ? @"ok" : @"FAILED", rest]);
+        if (can) [NSApp sendAction:i.action to:i.target from:i];
+        clickedRow = -1;
+    } else if ([verb isEqual:@"drag"]) {
+        // "drag Tune 5 > 0": that row goes before the row with this number.
+        NSArray *parts = [rest componentsSeparatedByString:@" > "];
+        NSTableView *t = songs();
+        id<NSTableViewDataSource> d = t.dataSource;
+        NSInteger from = rowWith(t, parts[0]);
+        id held = from < 0 ? nil : [d tableView:t pasteboardWriterForRow:from];
+        if (!held) { say([@"FAILED drag: no such row " stringByAppendingString:rest]); return; }
+        Dragged *info = Dragged.new;
+        info.draggingSource = t;
+        info.draggingPasteboard = NSPasteboard.pasteboardWithUniqueName;
+        [info.draggingPasteboard writeObjects:@[held]];
+        BOOL done = [d tableView:t acceptDrop:(id)info row:[parts.lastObject integerValue] dropOperation:NSTableViewDropAbove];
+        [info.draggingPasteboard releaseGlobally];
+        say([NSString stringWithFormat:@"%@ drag %@", done ? @"ok" : @"FAILED", rest]);
     } else if ([verb isEqual:@"rows"]) {
         NSTableView *t = songs();
         NSInteger most = rest.length ? rest.integerValue : 60;
@@ -179,7 +278,8 @@ static void run(NSString *line) {
         // Only what is in front: the mini player while it is open, or else the window.
         say([@"text " stringByAppendingString:words(roots().firstObject)]);
     } else if ([verb isEqual:@"controls"]) {
-        walk(roots().firstObject, ^(NSView *v) { if (nameOf(v)) say([NSString stringWithFormat:@"  %@ \"%@\"", v.className, nameOf(v)]); });
+        walk(roots().firstObject, ^(NSView *v) { if (nameOf(v)) say([NSString stringWithFormat:@"  %@ \"%@\"%@", v.className, nameOf(v), isOn(v) ? @" on" : @""]); });
+        for (NSView *root in roots()) walk(root, ^(NSView *v) { if ([v isKindOfClass:NSSlider.class] && [nameOf(v) isEqual:@"Volume"]) say([NSString stringWithFormat:@"  volume %.2f", [(NSSlider *)v doubleValue]]); });
     } else if ([verb isEqual:@"slide"]) {
         // "slide 125 hertz 6" moves a slider to a value.
         NSRange last = [rest rangeOfString:@" " options:NSBackwardsSearch];
@@ -245,10 +345,18 @@ __attribute__((constructor)) static void start(void) {
     if (!getenv("SYSTOLE_VERIFY")) return;
     // Soloist and the tools the app starts must not load this too.
     unsetenv("DYLD_INSERT_LIBRARIES");
+    if (getenv("SYSTOLE_VERIFY_SIGNED_IN")) vault = [@"invented" dataUsingEncoding:NSUTF8StringEncoding];
     SWAP(NSApplication.class, @selector(activateIgnoringOtherApps:), ^(id s, BOOL b) {});
     Method policy = class_getInstanceMethod(NSApplication.class, @selector(setActivationPolicy:));
     BOOL (*setPolicy)(id, SEL, NSInteger) = (void *)method_getImplementation(policy);
     method_setImplementation(policy, imp_implementationWithBlock(^BOOL(id s, NSInteger p) { return setPolicy(s, @selector(setActivationPolicy:), 1); }));
+    Method front = class_getInstanceMethod(NSApplication.class, @selector(keyWindow));
+    id (*keyWindow)(id, SEL) = (void *)method_getImplementation(front);
+    method_setImplementation(front, imp_implementationWithBlock(^id(id s) { return keyboard ? [roots().firstObject window] : keyWindow(s, @selector(keyWindow)); }));
+    SWAP(NSMenu.class, @selector(performKeyEquivalent:), ^BOOL(NSMenu *menu, NSEvent *e) { return menu == NSApp.mainMenu && menuTakes(menu, e); });
+    Method active = class_getInstanceMethod(NSApplication.class, @selector(isActive));
+    BOOL (*isActive)(id, SEL) = (void *)method_getImplementation(active);
+    method_setImplementation(active, imp_implementationWithBlock(^BOOL(id s) { return keyboard || isActive(s, @selector(isActive)); }));
     SWAP(NSWindow.class, @selector(makeKeyAndOrderFront:), ^(NSWindow *w, id x) { w.alphaValue = 0.02; w.ignoresMouseEvents = YES; [w orderFrontRegardless]; });
     // The mini player closes on a click outside it. Here such a click is of whoever uses this Mac meanwhile, so it stays open until told.
     Method closes = class_getInstanceMethod(NSPopover.class, @selector(setBehavior:));
@@ -264,22 +372,22 @@ __attribute__((constructor)) static void start(void) {
     Method clicked = class_getInstanceMethod(NSTableView.class, @selector(clickedRow));
     NSInteger (*row)(id, SEL) = (void *)method_getImplementation(clicked);
     method_setImplementation(clicked, imp_implementationWithBlock(^NSInteger(id s) { return clickedRow >= 0 ? clickedRow : row(s, @selector(clickedRow)); }));
-    Method front = class_getInstanceMethod(NSApplication.class, @selector(keyWindow));
-    id (*keyWindow)(id, SEL) = (void *)method_getImplementation(front);
-    method_setImplementation(front, imp_implementationWithBlock(^id(id s) { return keyboard ? [roots().firstObject window] : keyWindow(s, @selector(keyWindow)); }));
-    SWAP(NSMenu.class, @selector(performKeyEquivalent:), ^BOOL(NSMenu *menu, NSEvent *e) { return menu == NSApp.mainMenu && menuTakes(menu, e); });
-    Method active = class_getInstanceMethod(NSApplication.class, @selector(isActive));
-    BOOL (*isActive)(id, SEL) = (void *)method_getImplementation(active);
-    method_setImplementation(active, imp_implementationWithBlock(^BOOL(id s) { return keyboard || isActive(s, @selector(isActive)); }));
+    // A click on a window that isn't in front only brings it there, and the copy never is. So a click counts as one on the window in front.
+    SWAP(NSView.class, @selector(acceptsFirstMouse:), ^BOOL(id s, NSEvent *e) { return YES; });
+    Method key = class_getInstanceMethod(NSWindow.class, @selector(isKeyWindow));
+    BOOL (*isKey)(id, SEL) = (void *)method_getImplementation(key);
+    method_setImplementation(key, imp_implementationWithBlock(^BOOL(NSWindow *w) { return keyboard ? w == roots().firstObject.window : isKey(w, @selector(isKeyWindow)); }));
     // Requests go to a port of this Mac where nobody answers. Soloist's socket is another kind of task and isn't touched.
     Class net = [[NSURLSession sessionWithConfiguration:NSURLSessionConfiguration.ephemeralSessionConfiguration] class];
     Method ask = class_getInstanceMethod(net, @selector(dataTaskWithRequest:));
     id (*asks)(id, SEL, id) = (void *)method_getImplementation(ask);
     method_setImplementation(ask, imp_implementationWithBlock(^id(id s, NSURLRequest *r) {
         NSMutableURLRequest *c = r.mutableCopy;
-        // Except for lyrics, which verify.py answers itself, with songs of its own.
+        // Except for lyrics, which verify.py answers itself, with songs of its own. With `--spotify` its stand-in is on another port here.
         NSString *lyrics = [r.URL.host isEqual:@"lrclib.net"] ? NSProcessInfo.processInfo.environment[@"SYSTOLE_LYRICS"] : nil;
-        c.URL = [NSURL URLWithString:lyrics ? [NSString stringWithFormat:@"http://127.0.0.1:%@/?%@", lyrics, r.URL.query] : @"http://127.0.0.1:9/"];
+        const char *web = getenv("SYSTOLE_VERIFY_WEB");
+        if (lyrics) c.URL = [NSURL URLWithString:[NSString stringWithFormat:@"http://127.0.0.1:%@/?%@", lyrics, r.URL.query]];
+        else if (!web || ![r.URL.absoluteString hasPrefix:[@(web) stringByAppendingString:@"/"]]) c.URL = [NSURL URLWithString:@"http://127.0.0.1:9/"];
         return asks(s, @selector(dataTaskWithRequest:), c);
     }));
     // While the app starts, it waits for a tool it runs, and the main queue goes on meanwhile. A press then would be undone by the first page,

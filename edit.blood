@@ -132,6 +132,7 @@ fn like_all(me: Obj, songs: Obj) needs { Rt } {
     }
     let change_these = list()
     let change_here = list()
+    let before = copy_list(my(me, c"liked"))
     // A playlist can have a song twice, but it has one heart.
     let taken = m(cls(c"NSMutableSet"), c"set")
     for i in 0..count(songs) {
@@ -143,21 +144,29 @@ fn like_all(me: Obj, songs: Obj) needs { Rt } {
             }
         } else { let _ = mo(change_here, c"addObject:", song) }
     }
-    if turn_favourites(my(me, c"liked"), change_here, on) > 0 { keep_favourites(me) }
-    if count(change_these) > 0 && my(me, c"refresh").ok() {
+    let here = turn_favourites(my(me, c"liked"), change_here, on) > 0
+    if here { keep_favourites(me) }
+    let uris = mo(change_these, c"componentsJoinedByString:", k(c","))
+    if count(change_these) > 0 { turn_likes(me, uris, on) }
+    let there = count(change_these) > 0 && my(me, c"refresh").ok()
+    if here || there { remember_like(me, copy_list(songs), if there { uris } else { k(c"") }, on, if here { before } else { nil() }) }
+    say_briefly(me, join(if on { k(c"Liked: ") } else { k(c"No longer liked: ") }, name_of(songs)))
+}
+/// Likes or unlikes these Spotify songs, which commas keep apart.
+fn turn_likes(me: Obj, uris: Obj, on: bool) needs { Rt } {
+    if my(me, c"refresh").ok() {
         // The kept list and the hearts turn once for all of them.
-        let uris = mo(change_these, c"componentsJoinedByString:", k(c","))
         list_liked(me, uris, on)
         flip_saved(me, uris)
     }
     // Spotify takes 40 at a time.
+    let all = mo(uris, c"componentsSeparatedByString:", k(c","))
     let from: i64 = 0
-    while from < count(change_these) {
-        let uris = mo(some_of(change_these, from, 40), c"componentsJoinedByString:", k(c","))
-        change(me, if on { c"PUT" } else { c"DELETE" }, library_path(uris), nil(), join(k(c"like "), uris))
+    while from < count(all) {
+        let some = mo(some_of(all, from, 40), c"componentsJoinedByString:", k(c","))
+        change(me, if on { c"PUT" } else { c"DELETE" }, library_path(some), nil(), join(k(c"like "), some))
         from += 40
     }
-    say_briefly(me, join(if on { k(c"Liked: ") } else { k(c"No longer liked: ") }, name_of(songs)))
 }
 
 // ---- Moving songs in one of your playlists.
@@ -252,6 +261,8 @@ fn move_songs(me: Obj, rows: Vec<i64>, to: i64) needs { Rt } {
     let start = spots[0]
     let before = if to < count(all) { number(at(item(all, to), c"spot")).to_i64() } else { number(at(m(all, c"lastObject"), c"spot")).to_i64() + 1 }
     if before >= start && before <= start + n { return }
+    let step = open_step(me, c"order", c"Move in")
+    for pair in [(c"start", start), (c"n", n), (c"to", before)] { put(step, pair.0, num(pair.1)) }
     let body = json_of(c"range_start", num(start))
     put(body, c"insert_before", num(before))
     put(body, c"range_length", num(n))
@@ -263,6 +274,7 @@ fn move_songs(me: Obj, rows: Vec<i64>, to: i64) needs { Rt } {
         put(item(songs, i), c"spot", num(moved(start + i, start, n, before)))
         let _ = Rt.send_oi(all, Rt.sel(c"insertObject:atIndex:"), item(songs, i), first + i)
     }
+    if my(me, c"refresh").ok() { end_step(me, step, 0) }
     list_edited(me)
     let _ = mo(my(me, c"tableLarge"), c"deselectAll:", nil())
     tidy(me)

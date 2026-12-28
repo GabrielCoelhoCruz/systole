@@ -714,8 +714,10 @@ fn like(me: Obj, track: Obj) needs { Rt } {
         return
     }
     let liked = my(me, c"liked")
+    let before = copy_list(liked)
     let where = place(liked, at(track, c"id"))
     if where < 0 { let _ = Rt.send_oi(liked, Rt.sel(c"insertObject:atIndex:"), track, 0) } else { let _ = mi(liked, c"removeObjectAtIndex:", where) }
+    remember_like(me, mo(cls(c"NSArray"), c"arrayWithObject:", track), k(c""), where < 0, before)
     say_briefly(me, join(if where < 0 { k(c"Added to Favourites: ") } else { k(c"Removed from Favourites: ") }, at(track, c"title")))
     keep_favourites(me)
 }
@@ -799,6 +801,7 @@ pub fn on_tick(this: Obj, cmd: Sel, timer: Obj) needs { Rt } {
     tick_home(this)
     tick_more(this)
     tick_lists(this)
+    tick_undo(this)
     tick_likes(this)
     tick_missed(this)
     tick_sleep(this)

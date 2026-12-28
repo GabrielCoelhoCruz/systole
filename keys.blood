@@ -1,0 +1,185 @@
+/// Every command of the app in one table, with its keys. The command menu, the list of keys, the menu bar and the keys themselves
+/// all go by it, so a new command is one line here and its tag in `on_act`.
+namespace systole
+
+/// `tag` is what `act:` gets. `keys` has the keys as they are shown, with a space between two that do the same.
+/// One without ⌘ works in the main window while nobody types.
+@derive(Copy) struct Command { name: std.ffi.CStr, tag: i64, keys: std.ffi.CStr }
+
+fn commands() -> Vec<Command> {
+    [
+        Command { name: c"Command menu", tag: 145, keys: c"⌘K" },
+        Command { name: c"Play or pause", tag: 1, keys: c"Space ⌘P" },
+        Command { name: c"Next", tag: 2, keys: c"⌘]" },
+        Command { name: c"Previous", tag: 3, keys: c"⌘[" },
+        Command { name: c"Forward 5 seconds", tag: 141, keys: c"→" },
+        Command { name: c"Back 5 seconds", tag: 140, keys: c"←" },
+        Command { name: c"Forward 15 seconds", tag: 103, keys: c"⇧⌘→" },
+        Command { name: c"Back 15 seconds", tag: 102, keys: c"⇧⌘←" },
+        Command { name: c"Volume up", tag: 142, keys: c"⌘↑" },
+        Command { name: c"Volume down", tag: 143, keys: c"⌘↓" },
+        Command { name: c"Mute", tag: 144, keys: c"M" },
+        Command { name: c"Shuffle", tag: 4, keys: c"S" },
+        Command { name: c"Repeat", tag: 5, keys: c"R" },
+        Command { name: c"Lyrics", tag: 52, keys: c"L ⌘L" },
+        Command { name: c"Visualizer", tag: 200, keys: c"V" },
+        Command { name: c"Equalizer", tag: 203, keys: c"E" },
+        Command { name: c"Search", tag: 28, keys: c"/ ⌘F" },
+        Command { name: c"Find in this list", tag: 165, keys: c"⌥⌘F" },
+        Command { name: c"Back", tag: 37, keys: c"⌥⌘←" },
+        Command { name: c"Forward", tag: 167, keys: c"⌥⌘→" },
+        Command { name: c"Undo", tag: 147, keys: c"⌘Z" },
+        Command { name: c"Redo", tag: 148, keys: c"⇧⌘Z" },
+        Command { name: c"Mini player", tag: 26, keys: c"⌘J" },
+        Command { name: c"Home", tag: 70, keys: c"⌘1" },
+        Command { name: c"Liked songs", tag: 65, keys: c"⌘2" },
+        Command { name: c"On this Mac", tag: 61, keys: c"⌘3" },
+        Command { name: c"Queue", tag: 63, keys: c"Q" },
+        Command { name: c"Podcasts", tag: 72, keys: c"" },
+        Command { name: c"Your top music", tag: 74, keys: c"" },
+        Command { name: c"Discover", tag: 60, keys: c"" },
+        Command { name: c"Favourites", tag: 62, keys: c"" },
+        Command { name: c"Like or unlike this song", tag: 6, keys: c"" },
+        Command { name: c"Go to this song's artist", tag: 57, keys: c"" },
+        Command { name: c"Go to this song's album", tag: 58, keys: c"" },
+        Command { name: c"Go to where this plays from", tag: 59, keys: c"" },
+        Command { name: c"New playlist…", tag: 100, keys: c"" },
+        Command { name: c"Choose a device…", tag: 90, keys: c"" },
+        Command { name: c"Sleep in 15 minutes", tag: 80, keys: c"" },
+        Command { name: c"Sleep in 30 minutes", tag: 81, keys: c"" },
+        Command { name: c"Sleep in 1 hour", tag: 82, keys: c"" },
+        Command { name: c"Sleep after this song", tag: 83, keys: c"" },
+        Command { name: c"Turn the sleep timer off", tag: 84, keys: c"" },
+        Command { name: c"Keep playing when the queue ends", tag: 101, keys: c"" },
+        Command { name: c"Same loudness for every Spotify song", tag: 120, keys: c"" },
+        Command { name: c"Connect Spotify…", tag: 27, keys: c"" },
+        Command { name: c"Add a folder…", tag: 22, keys: c"" },
+        Command { name: c"Full screen", tag: 207, keys: c"⌃⌘F" },
+        Command { name: c"Larger text", tag: 168, keys: c"⌘+" },
+        Command { name: c"Smaller text", tag: 169, keys: c"⌘-" },
+        Command { name: c"Normal text size", tag: 170, keys: c"⌘0" },
+        Command { name: c"All keys", tag: 146, keys: c"?" },
+        Command { name: c"Quit Systole", tag: 24, keys: c"⌘Q" },
+    ]
+}
+/// The keys of a command, one by one.
+fn key_words(keys: std.ffi.CStr) -> Obj needs { Rt } { if gi(k(keys), c"length") == 0 { list() } else { words_of(keys) } }
+/// The command that this key is for, or 0.
+fn tag_for(word: Obj) -> i64 needs { Rt } {
+    for one in commands() { if Rt.get_bo(key_words(one.keys), Rt.sel(c"containsObject:"), word) { return one.tag } }
+    0
+}
+fn has_text(text: Obj, part: std.ffi.CStr) -> bool needs { Rt } { text.ok() && Rt.get_bo(text, Rt.sel(c"containsString:"), k(part)) }
+
+/// The keys that write no letter, as AppKit has them and as they are shown.
+fn odd_keys() -> [(std.ffi.CStr, std.ffi.CStr); 6] { [(c"\u{f700}", c"↑"), (c"\u{f701}", c"↓"), (c"\u{f702}", c"←"), (c"\u{f703}", c"→"), (c" ", c"Space"), (c"\u{1b}", c"Escape")] }
+/// The key that was pressed, written as the table does.
+fn key_word(event: Obj) -> Obj needs { Rt } {
+    let held = Rt.get_i(event, Rt.sel(c"modifierFlags"))
+    let text = m(event, c"charactersIgnoringModifiers")
+    let shown = m(text, c"uppercaseString")
+    // Whether a sign needs shift depends on the keyboard, so shift only counts with letters and the keys below.
+    let sign = same(shown, m(text, c"lowercaseString"))
+    for pair in odd_keys() {
+        if same(text, k(pair.0)) {
+            shown = k(pair.1)
+            sign = false
+        }
+    }
+    let out = k(c"")
+    for pair in [(262144i64, c"⌃"), (524288i64, c"⌥"), (131072i64, c"⇧"), (1048576i64, c"⌘")] {
+        if held & pair.0 != 0 && !(sign && pair.0 == 131072) { out = join(out, k(pair.1)) }
+    }
+    join(out, shown)
+}
+
+/// Adds a command to a menu of the menu bar. Only its key with ⌘ goes there: any other would be taken from whoever types.
+fn command_line(me: Obj, menu: Obj, tag: i64) -> Obj needs { Rt } {
+    for one in commands() {
+        if one.tag != tag { continue }
+        let line = menu_item(menu, one.name, c"act:", c"")
+        wire(me, line, tag)
+        let words = key_words(one.keys)
+        for i in 0..count(words) {
+            let word = item(words, i)
+            if !has_text(word, c"⌘") { continue }
+            let key = m(mi(word, c"substringFromIndex:", gi(word, c"length") - 1), c"lowercaseString")
+            for pair in odd_keys() { if same(key, k(pair.1)) { key = k(pair.0) } }
+            let _ = mo(line, c"setKeyEquivalent:", key)
+            let _ = mi(line, c"setKeyEquivalentModifierMask:", 1048576 + (if has_text(word, c"⇧") { 131072 } else { 0 }) + (if has_text(word, c"⌥") { 524288 } else { 0 }))
+        }
+        return line
+    }
+    nil()
+}
+fn command_lines(me: Obj, title: std.ffi.CStr, tags: Vec<i64>) -> Obj needs { Rt } {
+    let menu = m(mo(m(cls(c"NSMenu"), c"alloc"), c"initWithTitle:", k(title)), c"autorelease")
+    for tag in tags { let _ = command_line(me, menu, tag) }
+    menu
+}
+
+/// Whoever is done with the search field gets the keys back: they go to the list instead of the words.
+fn leave_search(me: Obj) needs { Rt } {
+    let first = m(my(me, c"window"), c"firstResponder")
+    if is_a(first, c"NSText") && m(first, c"delegate").raw == my(me, c"searchLarge").raw { let _ = mo(my(me, c"window"), c"makeFirstResponder:", my(me, c"tableLarge")) }
+}
+/// Does a command as its line in the menu bar would.
+fn do_command(me: Obj, tag: i64) needs { Rt } {
+    let line = m(new(c"NSMenuItem"), c"autorelease")
+    let _ = mi(line, c"setTag:", tag)
+    on_act(me, Rt.sel(c"act:"), line)
+}
+
+/// The keys of the main window. Those with ⌘ are the menu bar's, which comes after this.
+@c_fn("systole_press")
+pub fn on_press(block: Obj, event: Obj) -> Obj needs { Rt } {
+    let me = app_delegate()
+    let first = m(m(event, c"window"), c"firstResponder")
+    let word = key_word(event)
+    let arrow = has_text(word, c"←") || has_text(word, c"→") || has_text(word, c"↑") || has_text(word, c"↓")
+    if is_a(first, c"NSText") {
+        // With ⌘ an arrow goes to the start or the end of the words. The menu bar would take it for the volume.
+        if !arrow || !has_text(word, c"⌘") || has_text(word, c"⌥") { return event }
+        let _ = mo(first, c"keyDown:", event)
+        return nil()
+    }
+    // A slider that has the focus moves with the arrows.
+    if m(event, c"window").raw != my(me, c"window").raw || has_text(word, c"⌘") || arrow && is_a(first, c"NSSlider") { return event }
+    if words_key(me, word) || stage_key(me, word) { return nil() }
+    let tag = tag_for(word)
+    if tag == 0 { return event }
+    // Held down, only the arrows go on.
+    if arrow || !gb(event, c"isARepeat") { do_command(me, tag) }
+    nil()
+}
+
+// ---- What only the keys and the command menu do.
+
+fn key_act(me: Obj, tag: i64, sender: Obj) needs { Rt } {
+    if tag == 140 { skip_by(me, -5.0) }
+    if tag == 141 { skip_by(me, 5.0) }
+    if tag == 142 { louder(me, 0.05) }
+    if tag == 143 { louder(me, -0.05) }
+    if tag == 144 { mute(me) }
+    if tag == 145 { flip_menu(me, false) }
+    if tag == 146 { flip_menu(me, true) }
+    if tag == 147 || tag == 148 { undo_key(me, tag == 148) }
+    if tag == 149 { run_row(me, gi(sender, c"clickedRow")) }
+    if tag == 150 { find_rows(me) }
+    if tag == 152 { close_menu(me) }
+}
+fn skip_by(me: Obj, seconds: f64) needs { Rt } { if current(me).ok() { seek(me, std.num.max(position(me) + seconds, 0.0)) } }
+fn louder(me: Obj, by: f64) needs { Rt } { set_volume(me, std.num.clamp(loudness() + by, 0.0, 1.0)) }
+/// The loudness from before is saved, so the sound also comes back after a relaunch.
+fn mute(me: Obj) needs { Rt } {
+    let now = loudness()
+    if now > 0.0 {
+        save(c"beforeMute", amount(now))
+        set_volume(me, 0.0)
+        say_briefly(me, k(c"Muted. Press M for the sound."))
+        return
+    }
+    let before = number(saved(c"beforeMute"))
+    set_volume(me, if before > 0.0 { before } else { 0.5 })
+    say_briefly(me, k(c"The sound is back."))
+}

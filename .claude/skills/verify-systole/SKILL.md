@@ -53,6 +53,7 @@ E
 | `play WORDS` | double-clicks the first song on screen whose row has these words |
 | `type TEXT` | types in the search field; `type` alone clears it |
 | `key ⌥⌘F`, `keys TEXT`, `side 3` | presses a key, types letter by letter, presses a side button of a mouse (3 back, 4 forward) |
+| `click WORDS`, `click at 40 700` | a click of the mouse on those words, or on a point from the top left of the window |
 | `expect TEXT`, `refuse TEXT` | wants the text on screen, or gone, within 5 seconds. Buttons are in quotes: `expect "Pause"` |
 | `rows`, `text`, `controls` | list the songs, all words and all controls on screen. Start here when a name isn't found |
 | `remember X`, `same X`, `differs X` | keep the order of the songs on screen and compare it later, also after a relaunch |
@@ -63,6 +64,11 @@ E
 | `shot X` | a picture of the window, or of the mini player while it is open |
 | `file F`, `file F KEY VALUE` | show a file the app saved, or want a value in it |
 | `wait S` | waits this many seconds. Prefer `expect` |
+| `key ⌘K`, `keys TEXT`, `focus` | presses a key, types letters one by one where the focus is, and says what has it |
+| `menus` | lists the menu bar, with `(off)` behind what can't be chosen now. `expect` looks there too |
+| `row WORDS > TITLE` | chooses a line of the menu that a right click on this song opens |
+| `drag WORDS > N` | drops this song before row N |
+| `list NAME 1 2 3`, `likes 1 2`, `elsewhere NAME 1 2`, `asked` | with `--spotify`: want this at Spotify, change it as another device, and show what was asked. See [undo](features/undo.md) |
 | `phone …`, `told ORDER`, `soloist` | with `--soloist`: what somebody does on a phone, the last order the app gave Spotify's player, and all of them. See [the Spotify player](features/spotify-player.md) |
 
 `--tones` gives Copper Sky something to hear: 125 Hz, 1 kHz and a drum. The copy stays silent.
@@ -81,7 +87,7 @@ The exit code is 0 only when every line worked and the app quit by itself.
 - Capture the step and what came of it, not only the last screen.
 - For what is saved, relaunch with `--home` and look again, or check the file with `file`.
 - Look at the pictures. A transcript doesn't see a control that is in the wrong place.
-- Say what you couldn't reach. A real Spotify account, sound you can hear, that a click outside the mini player closes it, dragging, right-click menus, dialogs and the network aren't covered here.
+- Say what you couldn't reach. A real Spotify account, sound you can hear, that a click outside the mini player closes it, the look of a drag or a menu, dialogs and the network aren't covered here.
 
 `blood check && blood lint && blood test` still has to pass. A change to accounts, tokens or likes also needs `/verify-account-orders`.
 
@@ -102,3 +108,4 @@ It stops what runs from this checkout's `.verify` folder, by path, and removes t
 - `scripts/verify.py`: all commands above. Without arguments it prints its usage.
 - `scripts/drive.m`: loaded into the copy only. It finds and presses the controls.
 - `scripts/soloist.py`: the stand-in for Spotify's player. The app starts it itself.
+- `scripts/spotify.py`: the stand-in for Spotify's Web API, for `--spotify`. The sign-in is in a keychain that `drive.m` pretends, never in the one of this Mac.
