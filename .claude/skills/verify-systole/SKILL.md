@@ -9,7 +9,7 @@ Systole is a native Mac app. The surface is its window, its mini player in the m
 
 The copy never touches the Systole somebody uses: it has its own settings, files, keychain name and home folder, no network, and it takes no focus and no media keys. Never run a test program with the id `local.systole` or `local.systole.dev`.
 
-All commands run from the root of the repository. You need an Apple Silicon Mac, Blood 0.0.22, Apple's command line tools and Python 3.
+All commands run from the root of the repository. You need an Apple Silicon Mac, Blood 0.0.25, Apple's command line tools and Python 3.
 
 ```sh
 v=.claude/skills/verify-systole/scripts/verify.py

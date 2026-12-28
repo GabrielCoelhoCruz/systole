@@ -109,6 +109,29 @@ static void run(NSString *line) {
     else say([@"FAILED unknown command " stringByAppendingString:line]);
 }
 
+static void listen_for_commands(void) {
+    static dispatch_source_t in;
+    static NSMutableData *left;
+    left = NSMutableData.new;
+    in = dispatch_source_create(DISPATCH_SOURCE_TYPE_READ, 0, 0, dispatch_get_main_queue());
+    dispatch_source_set_event_handler(in, ^{
+        char bytes[4096];
+        ssize_t got = read(0, bytes, sizeof bytes);
+        if (got <= 0) { dispatch_source_cancel(in); [NSApp terminate:nil]; return; }
+        [left appendBytes:bytes length:got];
+        NSRange end;
+        while ((end = [left rangeOfData:[NSData dataWithBytes:"\n" length:1] options:0 range:NSMakeRange(0, left.length)]).length) {
+            NSString *line = [[NSString alloc] initWithData:[left subdataWithRange:NSMakeRange(0, end.location)] encoding:NSUTF8StringEncoding];
+            [left replaceBytesInRange:NSMakeRange(0, end.location + 1) withBytes:NULL length:0];
+            run(line);
+            say(@"done");
+        }
+    });
+    dispatch_resume(in);
+    say([NSString stringWithFormat:@"ready %@", NSBundle.mainBundle.bundleIdentifier]);
+    say(@"done");
+}
+
 __attribute__((constructor)) static void start(void) {
     if (!getenv("SYSTOLE_VERIFY")) return;
     // Soloist and the tools the app starts must not load this too.
@@ -141,26 +164,14 @@ __attribute__((constructor)) static void start(void) {
         c.URL = [NSURL URLWithString:@"http://127.0.0.1:9/"];
         return asks(s, @selector(dataTaskWithRequest:), c);
     }));
-    [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidFinishLaunchingNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) {
-        static dispatch_source_t in;
-        static NSMutableData *left;
-        left = NSMutableData.new;
-        in = dispatch_source_create(DISPATCH_SOURCE_TYPE_READ, 0, 0, dispatch_get_main_queue());
-        dispatch_source_set_event_handler(in, ^{
-            char bytes[4096];
-            ssize_t got = read(0, bytes, sizeof bytes);
-            if (got <= 0) { dispatch_source_cancel(in); [NSApp terminate:nil]; return; }
-            [left appendBytes:bytes length:got];
-            NSRange end;
-            while ((end = [left rangeOfData:[NSData dataWithBytes:"\n" length:1] options:0 range:NSMakeRange(0, left.length)]).length) {
-                NSString *line = [[NSString alloc] initWithData:[left subdataWithRange:NSMakeRange(0, end.location)] encoding:NSUTF8StringEncoding];
-                [left replaceBytesInRange:NSMakeRange(0, end.location + 1) withBytes:NULL length:0];
-                run(line);
-                say(@"done");
-            }
-        });
-        dispatch_resume(in);
-        say([NSString stringWithFormat:@"ready %@", NSBundle.mainBundle.bundleIdentifier]);
-        say(@"done");
-    }];
+    // While the app starts, it waits for a tool it runs, and the main queue goes on meanwhile. A press then would be undone by the first page,
+    // which a click can't meet: it waits its turn. So commands are read once the app's own start is over.
+    Method delegate = class_getInstanceMethod(NSApplication.class, @selector(setDelegate:));
+    void (*setDelegate)(id, SEL, id) = (void *)method_getImplementation(delegate);
+    method_setImplementation(delegate, imp_implementationWithBlock(^(id s, id d) {
+        Method began = class_getInstanceMethod([d class], @selector(applicationDidFinishLaunching:));
+        void (*begin)(id, SEL, id) = (void *)method_getImplementation(began);
+        method_setImplementation(began, imp_implementationWithBlock(^(id me, id note) { begin(me, @selector(applicationDidFinishLaunching:), note); listen_for_commands(); }));
+        setDelegate(s, @selector(setDelegate:), d);
+    }));
 }

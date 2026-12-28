@@ -18,7 +18,7 @@ A token lasts an hour. A like made after that waits for a new one, and meanwhile
 .claude/skills/verify-account-orders/check.sh mutants  # about a minute
 ```
 
-It needs Blood 0.0.22 and nothing else. It works in copies in a temporary folder, never in your checkout. `blood test` doesn't include it. GitHub runs the first form for every pull request.
+It needs Blood 0.0.25 and nothing else. It works in copies in a temporary folder, never in your checkout. `blood test` doesn't include it. GitHub runs the first form for every pull request.
 
 - After every change to the code in the table below: the first, and `wide` before you merge.
 - After a change to `account_orders.blood`, `check.sh`, or code that a mutant swaps: `mutants` too.

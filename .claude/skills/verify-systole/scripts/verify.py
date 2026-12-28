@@ -72,7 +72,7 @@ def ours():
 def doctor():
     bad = []
     version = subprocess.run(["blood", "--version"], capture_output=True, text=True).stdout.split()
-    wanted = "0.0.22"
+    wanted = "0.0.25"
     print("blood", version[1] if len(version) > 1 else "missing", "(the project asks for " + wanted + ")")
     if len(version) < 2 or version[1] != wanted:
         bad.append("another Blood version")
