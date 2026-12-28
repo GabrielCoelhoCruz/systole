@@ -122,6 +122,20 @@ static void run(NSString *line) {
         s.doubleValue = last.length ? [rest substringFromIndex:last.location].doubleValue : 0;
         if (s) [s sendAction:s.action to:s.target];
         say([s ? @"ok slide " : @"FAILED slide: no slider for " stringByAppendingString:rest]);
+    } else if ([verb isEqual:@"key"]) {
+        // "key 53" is a key going down, by its number, as the window gets it.
+        NSWindow *w = roots().firstObject.window;
+        [NSApp sendEvent:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:w.windowNumber context:nil characters:@"" charactersIgnoringModifiers:@"" isARepeat:NO keyCode:rest.intValue]];
+        say([@"ok key " stringByAppendingString:rest]);
+    } else if ([verb isEqual:@"scroll"]) {
+        // "scroll -300" turns the wheel this many points over the middle of the window, -300 being further down, on what is in front there.
+        NSView *v = roots().firstObject, *under = [v hitTest:[v.superview convertPoint:NSMakePoint(NSMidX(v.bounds), NSMidY(v.bounds)) fromView:v]];
+        NSScrollView *s = under.enclosingScrollView;
+        CGEventRef turn = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitPixel, 1, rest.intValue);
+        CGFloat before = s.contentView.bounds.origin.y;
+        [s scrollWheel:[NSEvent eventWithCGEvent:turn]];
+        CFRelease(turn);
+        say([NSString stringWithFormat:@"%@ scroll %@: from %.0f to %.0f", s ? @"ok" : @"FAILED", rest, before, s.contentView.bounds.origin.y]);
     } else if ([verb isEqual:@"hears"] || [verb isEqual:@"speaks"]) {
         // "hears 1000 -40 -20": how strong a tone is in what the app hears, in dB, between these. No speaker plays it here.
         // "speaks" is the same for what leaves through our own speaker, when Spotify's sound goes through the equalizer.
@@ -196,7 +210,9 @@ __attribute__((constructor)) static void start(void) {
     id (*asks)(id, SEL, id) = (void *)method_getImplementation(ask);
     method_setImplementation(ask, imp_implementationWithBlock(^id(id s, NSURLRequest *r) {
         NSMutableURLRequest *c = r.mutableCopy;
-        c.URL = [NSURL URLWithString:@"http://127.0.0.1:9/"];
+        // Except for lyrics, which verify.py answers itself, with songs of its own.
+        NSString *lyrics = [r.URL.host isEqual:@"lrclib.net"] ? NSProcessInfo.processInfo.environment[@"SYSTOLE_LYRICS"] : nil;
+        c.URL = [NSURL URLWithString:lyrics ? [NSString stringWithFormat:@"http://127.0.0.1:%@/?%@", lyrics, r.URL.query] : @"http://127.0.0.1:9/"];
         return asks(s, @selector(dataTaskWithRequest:), c);
     }));
     // While the app starts, it waits for a tool it runs, and the main queue goes on meanwhile. A press then would be undone by the first page,

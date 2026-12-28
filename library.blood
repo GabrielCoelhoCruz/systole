@@ -743,7 +743,7 @@ pub fn on_press(block: Obj, event: Obj) -> Obj needs { Rt } {
     let typing = is_a(m(m(event, c"window"), c"firstResponder"), c"NSText")
     // The mask leaves shift, control, option and command.
     let held = Rt.get_i(event, Rt.sel(c"modifierFlags")) & 1966080
-    if !typing && held == 0 && m(event, c"window").raw == my(me, c"window").raw && stage_key(me, gi(event, c"keyCode")) { return nil() }
+    if !typing && held == 0 && m(event, c"window").raw == my(me, c"window").raw && (words_key(me, gi(event, c"keyCode")) || stage_key(me, gi(event, c"keyCode"))) { return nil() }
     if gi(event, c"keyCode") != 49 || typing || held != 0 || m(event, c"window").raw != my(me, c"window").raw { return event }
     toggle(me)
     nil()

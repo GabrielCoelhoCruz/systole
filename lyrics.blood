@@ -1,0 +1,252 @@
+/// The lyrics page: the words of the song in large letters, over the colour of the cover or over the visualizer. It follows the song.
+/// `extras.blood` finds the lyrics and knows which line is being sung.
+namespace systole
+
+/// How long after you scroll the page leaves you alone, in seconds.
+const ALONE: f64 = 3.0
+/// The player's bar and the visualizer's controls stay free under the page.
+const BAR_HIGH: f64 = 92.0
+const STAGE_HIGH: f64 = 212.0
+
+fn words_open(me: Obj) -> bool needs { Rt } { my_n(me, c"wordsOn") == 1 }
+
+/// The last line that has begun, or -1 before the first.
+fn line_at(starts: Vec<f64>, now: f64) -> i64 {
+    let line: i64 = -1
+    for i in 0..starts.len() { if starts[i] <= now { line = i.to_i64() } }
+    line
+}
+/// How far down to scroll so that a line's middle is a little above the middle of the page.
+fn scroll_for(middle: f64, high: f64, whole: f64) -> f64 { std.num.clamp(middle - high * 0.42, 0.0, std.num.max(whole - high, 0.0)) }
+/// The sizes on a page this wide: the letters, the lines and the cover.
+fn words_sizes(wide: f64) -> (f64, f64, f64) {
+    (std.num.clamp(wide * 0.027, 28.0, 46.0).floor(), std.num.clamp(wide * 0.5, 520.0, 920.0).floor(), std.num.clamp(wide * 0.26, 280.0, 440.0).floor())
+}
+
+/// The lines of the song that plays, or nil while they are another's or not here.
+fn page_words(me: Obj) -> Obj needs { Rt } { if same(at(current(me), c"id"), my(me, c"wordsFor")) { my(me, c"words") } else { nil() } }
+
+/// Built with the window, so that its cover and names are kept up to date with the others.
+fn build_words(me: Obj, whole: Obj) needs { Rt } {
+    let page = keep(me, c"wordsPage", m(new(c"NSView"), c"autorelease"))
+    let shade = keep(me, c"wordsShade", m(cls(c"CAGradientLayer"), c"layer"))
+    for pair in [(c"setStartPoint:", 0.0f64, 1.0f64), (c"setEndPoint:", 0.8, 0.0)] { let _ = Rt.send_ff(shade, Rt.sel(pair.0), pair.1, pair.2) }
+    let _ = mo(page, c"setLayer:", shade)
+    let _ = mb(page, c"setWantsLayer:", true)
+    let _ = mb(page, c"setHidden:", true)
+    fill(page, whole)
+    // `fill` made the last four rules, in the order top, bottom, leading and trailing.
+    let rules = m(whole, c"constraints")
+    let _ = keep(me, c"wordsTop", item(rules, count(rules) - 4))
+    let _ = keep(me, c"wordsFoot", item(rules, count(rules) - 3))
+
+    let both = stack(false, 72.0)
+    let _ = mi(both, c"setAlignment:", 10)
+    let left = keep(me, c"wordsLeft", stack(true, 6.0))
+    let art = m(new(c"NSView"), c"autorelease")
+    paint(art, lift(), 12.0)
+    let _ = mo(m(art, c"layer"), c"setContentsGravity:", k(c"resizeAspectFill"))
+    let sides = list()
+    for side in [c"widthAnchor", c"heightAnchor"] { let _ = mo(sides, c"addObject:", sized(art, side, 320.0)) }
+    let _ = keep(me, c"wordsArt", sides)
+    add(left, twin(me, c"arts", art))
+    let _ = Rt.send_of(left, Rt.sel(c"setCustomSpacing:afterView:"), art, 20.0)
+    let title = twin(me, c"titles", label(22.0, 0.4, foam()))
+    let who = twin(me, c"artists", label(15.0, 0.0, rgb(214.0, 214.0, 214.0)))
+    for name in [title, who] {
+        add(left, name)
+        let _ = mb(mo(m(name, c"widthAnchor"), c"constraintLessThanOrEqualToAnchor:", m(art, c"widthAnchor")), c"setActive:", true)
+    }
+    add(both, left)
+
+    let scroll = keep(me, c"wordsScroll", m(new(c"NSScrollView"), c"autorelease"))
+    let made = cls(c"SystoleClip")
+    let _ = mo(scroll, c"setContentView:", if made.ok() { m(m(made, c"new"), c"autorelease") } else { top_down() })
+    let _ = mb(scroll, c"setDrawsBackground:", false)
+    let _ = mb(scroll, c"setHasVerticalScroller:", true)
+    let _ = mb(scroll, c"setAutohidesScrollers:", true)
+    let lines = keep(me, c"wordsLines", stack(true, 22.0))
+    let _ = mo(scroll, c"setDocumentView:", lines)
+    let _ = mb(lines, c"setTranslatesAutoresizingMaskIntoConstraints:", false)
+    let clip = m(scroll, c"contentView")
+    for edge in [c"topAnchor", c"leadingAnchor"] { let _ = mb(mo(m(lines, edge), c"constraintEqualToAnchor:", m(clip, edge)), c"setActive:", true) }
+    track_width(lines, clip, 0.0)
+    let _ = keep(me, c"wordsWide", sized(scroll, c"widthAnchor", 620.0))
+    add(both, scroll)
+    let _ = mo(page, c"addSubview:", both)
+    let _ = mb(both, c"setTranslatesAutoresizingMaskIntoConstraints:", false)
+    for edge in [c"topAnchor", c"bottomAnchor", c"centerXAnchor"] { let _ = mb(mo(m(both, edge), c"constraintEqualToAnchor:", m(page, edge)), c"setActive:", true) }
+    let _ = mb(mo(m(scroll, c"heightAnchor"), c"constraintEqualToAnchor:", m(both, c"heightAnchor")), c"setActive:", true)
+
+    // What there is to say when there are no lines, where the lines would be.
+    let said = keep(me, c"wordsSaid", label(26.0, 0.4, foam()))
+    let _ = mi(said, c"setLineBreakMode:", 0)
+    let _ = mi(said, c"setMaximumNumberOfLines:", 4)
+    let _ = mo(page, c"addSubview:", said)
+    let _ = mb(said, c"setTranslatesAutoresizingMaskIntoConstraints:", false)
+    for edge in [c"leadingAnchor", c"trailingAnchor", c"centerYAnchor"] { let _ = mb(mo(m(said, edge), c"constraintEqualToAnchor:", m(scroll, edge)), c"setActive:", true) }
+
+    let close = button(me, c"xmark", c"Close the lyrics", 13.0, 52, 28.0)
+    let _ = mo(page, c"addSubview:", close)
+    let _ = mb(close, c"setTranslatesAutoresizingMaskIntoConstraints:", false)
+    for pair in [(c"topAnchor", 20.0f64), (c"trailingAnchor", -20.0)] { let _ = mb(Rt.send_of(m(close, pair.0), Rt.sel(c"constraintEqualToAnchor:constant:"), m(page, pair.0), pair.1), c"setActive:", true) }
+    let _ = Rt.send_osoo(m(cls(c"NSNotificationCenter"), c"defaultCenter"), Rt.sel(c"addObserver:selector:name:object:"), me, Rt.sel(c"words:"), k(c"NSScrollViewDidLiveScrollNotification"), scroll)
+}
+
+fn open_words(me: Obj, on: bool) needs { Rt } {
+    if words_open(me) == on { return }
+    keep_n(me, c"wordsOn", if on { 1 } else { 0 })
+    let _ = m(my(me, c"wordsTimer"), c"invalidate")
+    let _ = keep(me, c"wordsTimer", nil())
+    let _ = mb(my(me, c"wordsPage"), c"setHidden:", !on)
+    // The visualizer stays behind the words, and steps back for them.
+    for name in [c"stageView", c"stageStill"] { let _ = mf(my(me, name), c"setAlphaValue:", 1.0) }
+    keep_n(me, c"line", -2)
+    if on {
+        open_window(me)
+        underline(me, nil())
+        // A field that was being typed in would keep the keys.
+        let _ = mo(my(me, c"window"), c"makeFirstResponder:", nil())
+        // The app's own tick comes twice a second, which is late for a line this large.
+        let _ = keep(me, c"wordsTimer", Rt.send_timer(cls(c"NSTimer"), Rt.sel(c"scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:"), 0.1, me, Rt.sel(c"words:"), nil(), true))
+        keep_n(me, c"wordsAt", -2)
+        let _ = keep(me, c"wordsLeftAt", nil())
+        if current(me).ok() { want_lyrics(me) } else { say_words(me, k(c"Play a song to see its lyrics.")) }
+        show_words(me)
+        follow_words(me, false)
+    }
+    show_in_bar(me)
+}
+
+/// Ten times a second while the page is open, and whenever you scroll it.
+@c_fn("systole_words")
+pub fn on_words(this: Obj, cmd: Sel, from: Obj) needs { Rt } {
+    if is_a(from, c"NSTimer") {
+        // Closed or in the Dock, nobody reads it.
+        if !gb(my(this, c"window"), c"isVisible") { return }
+        show_words(this)
+        follow_words(this, true)
+    } else { let _ = keep(this, c"wordsLeftAt", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.media_time())) }
+}
+
+/// One line. The empty button over it takes the click, and VoiceOver reads the words from it.
+fn words_row(me: Obj, text: Obj, n: i64, points: f64, wide: f64) -> Obj needs { Rt } {
+    let row = m(new(c"NSView"), c"autorelease")
+    let t = label(points, 0.4, foam())
+    let _ = mi(t, c"setLineBreakMode:", 0)
+    let _ = mf(t, c"setPreferredMaxLayoutWidth:", wide)
+    write(t, text)
+    fill(t, row)
+    let _ = mb(t, c"setAccessibilityElement:", false)
+    let b = words(me, c"", 54)
+    keep_n(b, c"n", n)
+    let _ = mo(b, c"setAccessibilityLabel:", text)
+    fill(b, row)
+    for axis in [0i64, 1i64] { let _ = Rt.send_pri(b, Rt.sel(c"setContentCompressionResistancePriority:forOrientation:"), 1.0, axis) }
+    size(row, c"widthAnchor", wide)
+    row
+}
+
+/// Brings the page in line with the song, the window and the visualizer.
+fn follow_words(me: Obj, moves: bool) needs { Rt } {
+    if !words_open(me) { return }
+    let page = my(me, c"wordsPage")
+    let over = my_n(me, c"stageOn") == 1
+    let _ = mf(my(me, c"wordsTop"), c"setConstant:", if over { 84.0 } else { 0.0 })
+    let _ = mf(my(me, c"wordsFoot"), c"setConstant:", if over { 0.0 - STAGE_HIGH } else { 0.0 - BAR_HIGH })
+    let _ = mb(my(me, c"wordsLeft"), c"setHidden:", over)
+    for name in [c"stageView", c"stageStill"] { let _ = mf(my(me, name), c"setAlphaValue:", if over { 0.45 } else { 1.0 }) }
+    shade_words(me, over)
+    let words = page_words(me)
+    let _ = mb(my(me, c"wordsSaid"), c"setHidden:", count(words) > 0)
+    let _ = m(m(my(me, c"window"), c"contentView"), c"layoutSubtreeIfNeeded")
+    let box = mo(page, c"valueForKey:", k(c"bounds"))
+    let fits = join(ns("${part(box, 2)} ${part(box, 3)} "), if over { k(c"over") } else { k(c"") })
+    let lines = my(me, c"wordsLines")
+    let fresh = words.raw != my(me, c"wordsShown").raw || !same(fits, my(me, c"wordsFit"))
+    if fresh {
+        let _ = keep(me, c"wordsShown", words)
+        let _ = keep(me, c"wordsFit", fits)
+        let (points, wide, side) = words_sizes(part(box, 2))
+        let _ = mf(my(me, c"wordsWide"), c"setConstant:", wide)
+        for i in 0..2i64 { let _ = mf(item(my(me, c"wordsArt"), i), c"setConstant:", side) }
+        let old = m(m(lines, c"arrangedSubviews"), c"copy")
+        for i in 0..count(old) { let _ = m(item(old, i), c"removeFromSuperview") }
+        let _ = m(old, c"release")
+        for i in 0..count(words) {
+            let text = at(item(words, i), c"text")
+            add(lines, words_row(me, if gi(text, c"length") == 0 { k(c"♪") } else { text }, i, points, wide - 20.0))
+        }
+        // Room for the first and the last line to come to the same place as the others.
+        let _ = Rt.send_4f(lines, Rt.sel(c"setEdgeInsets:"), part(box, 3) * 0.38, 0.0, part(box, 3) * 0.55, 0.0)
+        let _ = m(m(my(me, c"window"), c"contentView"), c"layoutSubtreeIfNeeded")
+        keep_n(me, c"wordsLit", -2)
+        keep_n(me, c"wordsAt", -2)
+    }
+    if count(words) == 0 { return }
+    let line = my_n(me, c"line")
+    let rows = m(lines, c"arrangedSubviews")
+    let calm = !moves || fresh || gb(m(cls(c"NSWorkspace"), c"sharedWorkspace"), c"accessibilityDisplayShouldReduceMotion")
+    let slow = cls(c"NSAnimationContext")
+    let _ = m(slow, c"beginGrouping")
+    let _ = mf(m(slow, c"currentContext"), c"setDuration:", if calm { 0.0 } else { 0.4 })
+    let _ = mo(m(slow, c"currentContext"), c"setTimingFunction:", mo(cls(c"CAMediaTimingFunction"), c"functionWithName:", k(c"easeInEaseOut")))
+    if line != my_n(me, c"wordsLit") {
+        keep_n(me, c"wordsLit", line)
+        for i in 0..count(rows) { let _ = mf(m(item(rows, i), c"animator"), c"setAlphaValue:", if i == line { 1.0 } else { 0.42 }) }
+    }
+    // Whoever scrolls reads on in peace for a moment.
+    let left = my(me, c"wordsLeftAt")
+    if left.ok() && Rt.media_time() - number(left) >= ALONE {
+        let _ = keep(me, c"wordsLeftAt", nil())
+        keep_n(me, c"wordsAt", -2)
+    }
+    if !my(me, c"wordsLeftAt").ok() && line != my_n(me, c"wordsAt") {
+        keep_n(me, c"wordsAt", line)
+        let scroll = my(me, c"wordsScroll")
+        let clip = m(scroll, c"contentView")
+        let frame = mo(item(rows, std.num.max(line, 0)), c"valueForKey:", k(c"frame"))
+        let whole = part(mo(lines, c"valueForKey:", k(c"frame")), 3)
+        // The rows count up from the bottom, the page down from the top.
+        let to = scroll_for(whole - part(frame, 1) - part(frame, 3) / 2.0, part(mo(clip, c"valueForKey:", k(c"bounds")), 3), whole)
+        let _ = Rt.send_ff(if calm { clip } else { m(clip, c"animator") }, Rt.sel(c"setBoundsOrigin:"), 0.0, to)
+        let _ = mo(scroll, c"reflectScrolledClipView:", clip)
+    }
+    let _ = m(slow, c"endGrouping")
+}
+
+/// The cover's first two colours, dark enough for white letters. Over the visualizer there is nothing in between.
+fn shade_words(me: Obj, over: bool) needs { Rt } {
+    let address = at(current(me), c"art")
+    let image = if text_of(address) { mo(my(me, c"covers"), c"objectForKey:", address) } else { nil() }
+    // The cover isn't there yet: the last song's colour stays until it is.
+    if !over && my(me, c"wordsArtOf").ok() && text_of(address) && gi(address, c"length") > 0 && !image.ok() { return }
+    let now = if over { k(c"over") } else if image.ok() { address } else { k(c"none") }
+    if same(now, my(me, c"wordsArtOf")) { return }
+    let _ = keep(me, c"wordsArtOf", now)
+    let two = list()
+    let paints = if image.ok() { cover_colours(image) } else { Vec.filled(9, 0.12) }
+    for pair in [(0u64, 0.40f64), (3u64, 0.16f64)] {
+        let c = Rt.send_4f(cls(c"NSColor"), Rt.sel(c"colorWithSRGBRed:green:blue:alpha:"), paints[pair.0].to_f64() * pair.1, paints[pair.0 + 1].to_f64() * pair.1, paints[pair.0 + 2].to_f64() * pair.1, if over { 0.0 } else { 1.0 })
+        let _ = mo(two, c"addObject:", m(c, c"CGColor"))
+    }
+    let _ = mo(my(me, c"wordsShade"), c"setColors:", two)
+}
+
+/// Goes to a line in the song, and follows it again from there.
+fn go_to_line(me: Obj, n: i64) needs { Rt } {
+    let line = item(page_words(me), n)
+    if !line.ok() { return }
+    seek(me, number(at(line, c"at")))
+    let _ = keep(me, c"wordsLeftAt", nil())
+    show_words(me)
+    follow_words(me, true)
+    refresh(me)
+}
+
+/// Escape closes the page. True when the key was for it.
+fn words_key(me: Obj, code: i64) -> bool needs { Rt } {
+    let mine = words_open(me) && code == 53
+    if mine { open_words(me, false) }
+    mine
+}

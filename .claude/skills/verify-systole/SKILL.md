@@ -7,7 +7,7 @@ description: "Drive the real Systole app on this Mac and prove what a change doe
 
 Systole is a native Mac app. The surface is its window, its mini player in the menu bar and its menus. This skill builds a copy with an id of its own, starts it nearly invisible and silent, and does with its real controls what a hand would do.
 
-The copy never touches the Systole somebody uses: it has its own settings, files, keychain name and home folder, no network, and it takes no focus and no media keys. Never run a test program with the id `local.systole` or `local.systole.dev`.
+The copy never touches the Systole somebody uses: it has its own settings, files, keychain name and home folder, no network but a stand-in for the lyrics library, and it takes no focus and no media keys. Never run a test program with the id `local.systole` or `local.systole.dev`.
 
 All commands run from the root of the repository. You need an Apple Silicon Mac, Blood 0.0.25, Apple's command line tools and Python 3.
 
@@ -56,6 +56,8 @@ E
 | `rows`, `text`, `controls` | list the songs, all words and all controls on screen. Start here when a name isn't found |
 | `remember X`, `same X`, `differs X` | keep the order of the songs on screen and compare it later, also after a relaunch |
 | `slide NAME VALUE` | moves a slider: `slide 1K hertz 6` |
+| `key N` | a key goes down, by its number: 53 is escape |
+| `scroll N` | turns the wheel over the middle of the window; `-300` is down |
 | `hears HZ LOW HIGH` | wants a tone in what the app hears between these, in dB. `-180` is nothing. Needs `--tones`. `speaks` is the same for what leaves through our speaker when Spotify's sound goes through the equalizer |
 | `ear N` | how far the app is with hearing Spotify's player: 0 off, 1 nothing yet, 2 it hears, 3 through the equalizer |
 | `shot X` | a picture of the window, or of the mini player while it is open |

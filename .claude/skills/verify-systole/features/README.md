@@ -27,5 +27,6 @@ One paragraph, then `Sub-features`, `How to get to it (user POV)`, `Driving it w
 - [Spotify's player](spotify-player.md): following a phone, what comes next, the button that connects.
 - [Mini player](mini-player.md): the player in the menu bar.
 - [Visualizer and equalizer](visualizer-and-equalizer.md): what is heard, what is changed, and Spotify's player.
+- [Lyrics](lyrics.md): the page that follows the song, and going to a line.
 
-Not mapped yet: Home, artist and album pages, playlists, likes, lyrics, the sleep timer and outputs. `$v demo home` takes a picture of Home with invented music, and `likes`, `artist`, `podcasts`, `top` and `forgotten` of others. A picture shows the looks, not that anything works.
+Not mapped yet: Home, artist and album pages, playlists, likes, the sleep timer and outputs. `$v demo home` takes a picture of Home with invented music, and `likes`, `artist`, `podcasts`, `top`, `forgotten` and `lyrics` of others. A picture shows the looks, not that anything works.

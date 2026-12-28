@@ -88,7 +88,8 @@ check on your own Mac.
 - **A visualizer** (V) that fills the window: Flow, Heart, Groove, Veins and Ridges. Up and down change the look. With Reduce
   Motion on, it moves slowly and without flashes.
 - **An equalizer** (E) with ten bands and ready-made curves, for Spotify's songs too.
-- **Lyrics in time** (Cmd-L), with the line being sung in the menu bar.
+- **Lyrics in time** (Cmd-L) on a page of their own, large, over the colours of the cover or over the visualizer. Click a line to go
+  there in the song. They show small under the record too, and the line being sung in the menu bar.
 - **A sleep timer**: 15, 30 or 60 minutes with a fade, or after this song.
 - **Your playlists, all of them yours to change.** Drag songs into a new order, or onto a playlist in the sidebar. The pencil
   changes the name, description and cover, and lets friends add songs.
@@ -138,7 +139,7 @@ own files and Audius need no permission.
 
 ## What leaves this Mac
 
-With Lyrics on, the title and artist of each song go to [LRCLIB](https://lrclib.net), an open lyrics
+With Lyrics on or the lyrics page open, the title and artist of each song go to [LRCLIB](https://lrclib.net), an open lyrics
 library. What you have heard is kept only on this Mac, for two months. So is the list of songs in your music
 folders, in `~/Library/Application Support/Systole/local-songs.plist`, which lets them show at once. So is Home as you last saw it, which
 shows at launch while the new one loads, with the playlists in the sidebar; signing out deletes it. The queue, Favourites and the songs heard have files in the same folder.
@@ -163,7 +164,7 @@ catalogue and playback, `net.blood` asks again when a server goes silent, `stuck
 keeps the lists you opened in memory and checks them when you open them again, `home.blood`
 has Home and the album and artist pages, `extras.blood` the listening memory, lyrics and sleep timer, `library.blood`
 everything that changes your Spotify library, `edit.blood` picking songs and editing a playlist, `sound.blood` this Mac's
-outputs and loudness, `ear.blood` what the music does, `shape.blood` the equalizer, `stage.blood` and `looks.blood` the visualizer, `view.blood` the window and the popover, and `queue.blood`
+outputs and loudness, `ear.blood` what the music does, `shape.blood` the equalizer, `stage.blood` and `looks.blood` the visualizer, `lyrics.blood` the lyrics page, `view.blood` the window and the popover, and `queue.blood`
 the queue rules, which `blood test` checks.
 
 The idea of a tiny native player in the menu bar comes from [busic](https://github.com/maria-rcks/busic).

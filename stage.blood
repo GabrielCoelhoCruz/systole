@@ -317,6 +317,7 @@ fn stage_controls(me: Obj) -> Obj needs { Rt } {
     size(name, c"widthAnchor", 58.0)
     add(row, name)
     add(row, stage_button(me, c"chevron.right", c"Next look", 201))
+    add(row, stage_button(me, c"quote.bubble", c"Lyrics over the visualizer", 52))
     add(row, stage_button(me, c"arrow.up.left.and.arrow.down.right", c"Full screen", 207))
     add(row, stage_button(me, c"xmark", c"Close the visualizer", 200))
     add(all, row)

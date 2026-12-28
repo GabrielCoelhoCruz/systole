@@ -4,10 +4,10 @@
   verify.py build                     builds the copy from this checkout (again only when a source file changed)
   verify.py doctor                    says whether the copy is worth driving, and changes nothing
   verify.py drive NAME [--soloist] [--tones] [--home EARLIER_NAME]   reads commands from stdin; proof goes to .verify/evidence/NAME
-  verify.py demo SCENE                a picture of the demo: home, forgotten, likes, artist, podcasts, top or tiny
+  verify.py demo SCENE                a picture of the demo: home, forgotten, likes, artist, podcasts, top, lyrics or tiny
   verify.py clean                     removes the copy and what it left on this Mac, and keeps the proof
 """
-import hashlib, json, math, os, plistlib, re, select, shutil, struct, subprocess, sys, time, wave
+import hashlib, http.server, json, math, os, plistlib, re, select, shutil, struct, subprocess, sys, threading, time, urllib.parse, wave
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -134,6 +134,23 @@ def make_songs(folder, tones, files):
         wave_file.rename(files / "tones.wav")
 
 
+class Lyrics(http.server.BaseHTTPRequestHandler):
+    """Stands in for lrclib.net: Harbour Lights has timed lyrics, no other song has."""
+    LINES = ["The harbour lights are coming on", "One for every boat still gone", "", "I count them twice, I count them slow, and leave the last one burning low", "Hold the line, hold the line", "Till the water gives you back", "Harbour lights, harbour lights", "Paint a road across the black", "Morning comes and none too soon", "Every boat beneath the moon"]
+
+    def do_GET(self):
+        title = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get("track_name", [""])[0]
+        timed = "\n".join(f"[00:{2 + i * 3:02}.00] {line}" for i, line in enumerate(self.LINES))
+        body = json.dumps([dict(duration=30, syncedLyrics=timed)] if title == "Harbour Lights" else []).encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_):
+        pass
+
+
 def is_name(name):
     """Names become folders that are emptied, so nothing that could lead out of .verify gets through."""
     return re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", name) is not None
@@ -181,7 +198,7 @@ def drive(name, soloist, kept, tones=False):
         (home / "passed").unlink()
     else:
         shutil.rmtree(home, ignore_errors=True)
-        # Lyrics would ask a server outside.
+        # Off, as in a new copy of the app.
         run("defaults", "write", ID, "lyrics", "-int", "0")
     files = home / "Library/Application Support" / ("Systole " + ID)
     for d in (files, home / "Music", home / "Library/Preferences", home / "Library/Caches"):
@@ -201,7 +218,9 @@ def drive(name, soloist, kept, tones=False):
         print(text)
         print(text, file=script)
 
-    app = subprocess.Popen([PROGRAM], env=surroundings(home), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=open(proof / "stderr.txt", "w"))
+    lyrics = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Lyrics)
+    threading.Thread(target=lyrics.serve_forever, daemon=True).start()
+    app = subprocess.Popen([PROGRAM], env=dict(surroundings(home), SYSTOLE_LYRICS=str(lyrics.server_port)), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=open(proof / "stderr.txt", "w"))
     failed = []
     left = b""
 
