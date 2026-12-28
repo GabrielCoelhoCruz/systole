@@ -491,6 +491,7 @@ fn card(me: Obj, s: Obj, row: Obj, i: i64) -> Obj needs { Rt } {
     add(c, title)
     add(c, under)
     for t in [title, under] { track_width(t, c, 16.0) }
+    fit_new(me, c)
     // An empty button over the whole card takes the click, the keyboard and VoiceOver.
     let b = words(me, c"", 36)
     let _ = mo(b, c"setAccessibilityLabel:", join(join(at(row, c"title"), k(c", ")), at(row, c"artist")))
@@ -569,13 +570,30 @@ fn here(me: Obj) -> Obj needs { Rt } {
         put(d, c"words", m(my(me, c"searchLarge"), c"stringValue"))
         for name in [c"before", c"beforeOpen"] { put(d, name, my(me, name)) }
     }
+    if my_n(me, c"order") > 0 { put(d, c"order", num(my_n(me, c"order"))) }
     d
+}
+/// How many pages back the way goes.
+const WAY: i64 = 50
+/// Writes this page down for Back. What was ahead is another way now.
+fn leave_page(me: Obj) needs { Rt } {
+    note_page(me, c"trail")
+    let _ = keep(me, c"ahead", nil())
+}
+fn note_page(me: Obj, way: std.ffi.CStr) needs { Rt } {
+    if !my(me, way).ok() { let _ = keep(me, way, list()) }
+    let _ = mo(my(me, way), c"addObject:", here(me))
+    if count(my(me, way)) > WAY { let _ = mi(my(me, way), c"removeObjectAtIndex:", 0) }
+}
+fn forget_way(me: Obj) needs { Rt } {
+    let _ = keep(me, c"trail", list())
+    let _ = keep(me, c"ahead", nil())
 }
 /// The shelf above a list, the way back, what a search covers and what is under Show all may be of another account, so they go. Without
 /// `wantPage`, a shelf that was asked for before finds no page to show it.
 fn forget_pages(me: Obj) needs { Rt } {
     if my(me, c"strip").ok() && my_n(me, c"section") != 4 { fill_shelf(me, my(me, c"strip"), list()) }
-    let _ = keep(me, c"trail", list())
+    forget_way(me)
     let _ = mb(my(me, c"back"), c"setHidden:", true)
     for name in [c"openShelf", c"nextShelf", c"nextPages", c"wantPage", c"beforeOpen"] { let _ = keep(me, name, nil()) }
     if my_n(me, c"before") > 4 {
@@ -589,8 +607,7 @@ fn go_to(me: Obj, spot: Obj) needs { Rt } {
 }
 /// Goes to a page, remembering this one for Back.
 fn open_page(me: Obj, section: i64, id: Obj, title: Obj, art: Obj) needs { Rt } {
-    if !my(me, c"trail").ok() { let _ = keep(me, c"trail", list()) }
-    let _ = mo(my(me, c"trail"), c"addObject:", here(me))
+    leave_page(me)
     let _ = keep(me, c"openList", id)
     let _ = keep(me, c"openTitle", title)
     let _ = keep(me, c"openArt", art)
@@ -600,14 +617,38 @@ fn open_row(me: Obj, row: Obj) needs { Rt } {
     let title = at(row, c"title")
     if at(row, c"list").ok() { open_page(me, 7, at(row, c"list"), title, at(row, c"art")) } else if at(row, c"album").ok() { open_page(me, 8, at(row, c"album"), title, at(row, c"art")) } else if at(row, c"singer").ok() { open_page(me, 9, at(row, c"singer"), title, nil()) } else if at(row, c"show").ok() { open_page(me, 13, at(row, c"show"), title, at(row, c"art")) }
 }
+fn can_go_back(me: Obj) -> bool needs { Rt } { my_n(me, c"section") == 4 || count(my(me, c"trail")) > 0 }
 fn go_back(me: Obj) needs { Rt } {
-    let trail = my(me, c"trail")
-    let last = item(trail, count(trail) - 1)
-    if !last.ok() { return }
+    if !can_go_back(me) { return }
+    note_page(me, c"ahead")
+    if my_n(me, c"section") == 4 {
+        // A search covers a page, which is still there.
+        let order = my_n(me, c"order")
+        write(my(me, c"searchLarge"), k(c""))
+        return_from_search(me)
+        sort_again(me, order)
+        return
+    }
+    let last = item(my(me, c"trail"), count(my(me, c"trail")) - 1)
+    let _ = m(my(me, c"trail"), c"removeLastObject")
+    show_again(me, last)
+}
+fn go_forward(me: Obj) needs { Rt } {
+    let next = item(my(me, c"ahead"), count(my(me, c"ahead")) - 1)
+    if !next.ok() { return }
+    // The search that lies ahead covers this page again, so the way back doesn't have it twice.
+    if gi(at(next, c"section"), c"integerValue") != 4 { note_page(me, c"trail") }
+    let _ = m(my(me, c"ahead"), c"removeLastObject")
+    show_again(me, next)
+}
+fn sort_again(me: Obj, order: i64) needs { Rt } { if order > 0 && my_n(me, c"order") != order { set_order(me, order) } }
+/// Shows a page as `here` wrote it down.
+fn show_again(me: Obj, last: Obj) needs { Rt } {
     let to = gi(at(last, c"section"), c"integerValue")
+    let order = gi(at(last, c"order"), c"integerValue")
     go_to(me, last)
-    let _ = m(trail, c"removeLastObject")
     if to == 4 {
+        keep_n(me, c"order", order)
         for name in [c"before", c"beforeOpen", c"beforeRows"] { let _ = keep(me, name, at(last, name)) }
         mark_section(me, 4)
         // Asking again brings the results back.
@@ -615,7 +656,18 @@ fn go_back(me: Obj) needs { Rt } {
         typed(me, at(last, c"words"), false)
         return
     }
+    write(my(me, c"searchLarge"), k(c""))
     show_section(me, to)
+    sort_again(me, order)
+}
+/// The two buttons at the side of a mouse go back and forward.
+@c_fn("systole_side")
+pub fn on_side(block: Obj, event: Obj) -> Obj needs { Rt } {
+    let me = app_delegate()
+    let which = gi(event, c"buttonNumber")
+    if which != 3 && which != 4 || m(event, c"window").raw != my(me, c"window").raw { return event }
+    if which == 3 { go_back(me) } else { go_forward(me) }
+    nil()
 }
 
 // ---- Names that lead to a page: a song's to its album, an artist's to theirs, an episode's to its podcast.
@@ -745,10 +797,10 @@ fn open_source(me: Obj) needs { Rt } {
         open_page(me, section, id, at(from, c"title"), art)
     } else { open_place(me, section) }
 }
-/// Goes to a place in the sidebar, which starts a new way back.
+/// Goes to a place in the sidebar.
 fn open_place(me: Obj, section: i64) needs { Rt } {
+    if my_n(me, c"section") != section { leave_page(me) }
     write(my(me, c"searchLarge"), k(c""))
-    let _ = keep(me, c"trail", list())
     show_section(me, section)
 }
 

@@ -1,0 +1,214 @@
+/// The titles above a list that sort it, the columns under them, and how large the app's text is.
+namespace systole
+
+// ---- Titles that sort.
+
+/// `first` is the order that a first click asks for.
+@derive(Copy) struct Column { tag: i64, name: std.ffi.CStr, first: i64 }
+fn columns() -> [Column; 5] {
+    [Column { tag: 160, name: c"Title", first: 1 }, Column { tag: 161, name: c"Artist", first: 2 }, Column { tag: 162, name: c"Album", first: 9 }, Column { tag: 163, name: c"Added", first: 4 }, Column { tag: 164, name: c"Length", first: 3 }]
+}
+/// The same order from its other end. 0 is the list's own order, 1 title, 2 artist, 3 length, 4 newest first, 5 oldest first and 9 album;
+/// 6, 7, 8 and 10 are 1, 2, 3 and 9 turned round.
+fn turned(order: i64) -> i64 {
+    if order >= 1 && order <= 3 { order + 5 } else if order >= 6 && order <= 8 { order - 5 } else if order == 4 || order == 9 { order + 1 } else if order == 5 || order == 10 { order - 1 } else { 0 }
+}
+/// Whether an order goes up: A to Z, short to long, old to new.
+fn goes_up(order: i64) -> bool { order >= 1 && order <= 3 || order == 5 || order == 9 }
+/// What a click on a title leads to. The second turns the order round, and the third gives the list its own back: only in that one can
+/// songs of a playlist be moved.
+fn next_order(now: i64, first: i64) -> i64 { if now == first { turned(first) } else if now == turned(first) { 0 } else { first } }
+fn set_order(me: Obj, order: i64) needs { Rt } {
+    keep_n(me, c"order", order)
+    tidy(me)
+}
+fn sorter(order: i64) -> Obj needs { Rt } {
+    // The dates are written so that their letters sort by time. A song without one is older than any that has it.
+    let key = if order == 4 || order == 5 { c"added" } else if order == 3 || order == 8 { c"secs" } else if order >= 9 { c"albumName" } else if order == 1 || order == 6 { c"title" } else { c"artist" }
+    let kind = cls(c"NSSortDescriptor")
+    if order == 3 || order == 4 || order == 5 || order == 8 { return Rt.send_ob(kind, Rt.sel(c"sortDescriptorWithKey:ascending:"), k(key), goes_up(order)) }
+    Rt.send_obs(kind, Rt.sel(c"sortDescriptorWithKey:ascending:selector:"), k(key), goes_up(order), Rt.sel(c"localizedStandardCompare:"))
+}
+/// Whether the open list can be sorted and filtered.
+fn can_sort(me: Obj) -> bool needs { Rt } {
+    let section = my_n(me, c"section")
+    (section == 1 || section == 2 || section == 5 || section == 7) && count(my(me, c"rowsAll")) > 1
+}
+/// Only Spotify's likes and playlists say when a song was added, and which album each is from.
+fn has_dates(me: Obj) -> bool needs { Rt } { my_n(me, c"section") == 5 || my_n(me, c"section") == 7 }
+
+/// The part of a row's width that the album has.
+const ALBUM: f64 = 0.24
+/// How wide the days and the lengths are, titles included.
+const DAY: f64 = 84.0
+const LENGTH: f64 = 60.0
+fn album_wide(v: Obj, of: Obj) needs { Rt } { let _ = mb(Rt.send_of(m(v, c"widthAnchor"), Rt.sel(c"constraintEqualToAnchor:multiplier:"), m(of, c"widthAnchor"), ALBUM), c"setActive:", true) }
+
+/// The titles stand where the rows below have what they name: title and artist share the first column.
+fn column_titles(me: Obj) -> Obj needs { Rt } {
+    let row = keep(me, c"columns", stack(false, 12.0))
+    pad(row, 0.0, 8.0)
+    let under_art = spacer()
+    size(under_art, c"widthAnchor", 36.0)
+    add(row, under_art)
+    let names = stack(false, 14.0)
+    let _ = Rt.send_pri(names, Rt.sel(c"setHuggingPriority:forOrientation:"), 1.0, 0)
+    let all = keep(row, c"titles", list())
+    for one in columns() {
+        let b = lights(me, words(me, one.name, one.tag))
+        let _ = mo(b, c"setFont:", Rt.send_ff(cls(c"NSFont"), Rt.sel(c"systemFontOfSize:weight:"), 12.0, 0.23))
+        let _ = mi(b, c"setAlignment:", if one.tag == 164 { 2 } else { 0 })
+        let _ = mo(b, c"setToolTip:", join(k(c"Sort by "), m(k(one.name), c"lowercaseString")))
+        let _ = mo(all, c"addObject:", b)
+        if one.tag < 162 { add(names, b) } else {
+            if one.tag == 162 {
+                add(names, spacer())
+                add(row, names)
+            }
+            add(row, b)
+            if one.tag == 162 { album_wide(b, row) } else { roomy(b, c"widthAnchor", if one.tag == 163 { DAY } else { LENGTH }) }
+        }
+    }
+    row
+}
+/// Marks the title that the list is sorted by, with an arrow for which way.
+fn show_titles(me: Obj) needs { Rt } {
+    let row = my(me, c"columns")
+    if !row.ok() { return }
+    let on = can_sort(me)
+    let _ = mb(row, c"setHidden:", !on)
+    let order = my_n(me, c"order")
+    let looks = order * 2 + if has_dates(me) { 1 } else { 0 }
+    // It is asked at every pick.
+    if !on || my(row, c"looks").ok() && my_n(row, c"looks") == looks { return }
+    keep_n(row, c"looks", looks)
+    for i in 0..5u64 {
+        let one = columns()[i]
+        let b = item(my(row, c"titles"), i.to_i64())
+        let lit = order > 0 && (order == one.first || order == turned(one.first))
+        if one.tag == 162 || one.tag == 163 { let _ = mb(b, c"setHidden:", !has_dates(me)) }
+        keep_n(b, c"on", if lit { 1 } else { 0 })
+        colour(b)
+        let _ = mo(b, c"setImage:", if lit { symbol(if goes_up(order) { c"chevron.up" } else { c"chevron.down" }, c"", 9.0) } else { nil() })
+        // 8 puts it behind the word, 0 leaves only the word.
+        let _ = mi(b, c"setImagePosition:", if lit { 8 } else { 0 })
+        let name = m(k(one.name), c"lowercaseString")
+        let _ = mo(b, c"setAccessibilityLabel:", if lit { join(join(k(c"Sorted by "), name), if goes_up(order) { k(c", going up") } else { k(c", going down") }) } else { join(k(c"Sort by "), name) })
+    }
+}
+
+/// The columns of a row in the large list, beside its names.
+fn row_columns(me: Obj, cell: Obj) needs { Rt } {
+    let album = keep(cell, c"album", label(12.0, 0.0, mist()))
+    add(cell, album)
+    album_wide(album, cell)
+    let day = keep(cell, c"day", digits(label(12.0, 0.0, mist())))
+    add(cell, day)
+    roomy(day, c"widthAnchor", DAY)
+}
+fn fill_columns(me: Obj, cell: Obj, track: Obj, on: bool) needs { Rt } {
+    if !my(cell, c"album").ok() { return }
+    write(my(cell, c"album"), if on { at(track, c"albumName") } else { nil() })
+    write(my(cell, c"day"), if on { day_of(me, at(track, c"added")) } else { nil() })
+    for name in [c"album", c"day"] { let _ = mb(my(cell, name), c"setHidden:", !on) }
+}
+/// "2026-12-28T09:00:00Z" as "28 Dec 2026", on this Mac's clock. Nil for anything that is no date.
+fn day_of(me: Obj, added: Obj) -> Obj needs { Rt } {
+    if !text_of(added) { return nil() }
+    if !my(me, c"dayIn").ok() {
+        let _ = keep(me, c"dayIn", m(new(c"NSISO8601DateFormatter"), c"autorelease"))
+        let out = keep(me, c"dayOut", m(new(c"NSDateFormatter"), c"autorelease"))
+        // The app speaks English, whatever the Mac does.
+        let _ = mo(out, c"setLocale:", mo(cls(c"NSLocale"), c"localeWithLocaleIdentifier:", k(c"en_US_POSIX")))
+        let _ = mo(out, c"setDateFormat:", k(c"d MMM yyyy"))
+    }
+    let when = mo(my(me, c"dayIn"), c"dateFromString:", added)
+    if when.ok() { mo(my(me, c"dayOut"), c"stringFromDate:", when) } else { nil() }
+}
+
+// ---- How large the text is.
+
+/// -1 is smaller, 0 as it was made, 3 the largest.
+fn text_scale(level: i64) -> f64 { [0.9f64, 1.0, 1.1, 1.2, 1.3][(std.num.clamp(level, -1, 3) + 1).to_u64()] }
+fn my_scale(me: Obj) -> f64 needs { Rt } { text_scale(my_n(me, c"textSize")) }
+/// A side that grows with the text in it.
+fn roomy(v: Obj, side: std.ffi.CStr, n: f64) needs { Rt } {
+    let _ = keep(v, c"room", sized(v, side, n))
+    let _ = keep(v, c"roomFor", mf(cls(c"NSNumber"), c"numberWithDouble:", n))
+}
+/// Gives the words in a view their size. Each keeps the font it was made with, so going up and down again changes nothing.
+fn rescale(v: Obj, scale: f64) needs { Rt } {
+    if my(v, c"room").ok() { let _ = mf(my(v, c"room"), c"setConstant:", number(my(v, c"roomFor")) * scale) }
+    if is_a(v, c"NSTextField") || is_a(v, c"NSButton") {
+        let font = if my(v, c"plain").ok() { my(v, c"plain") } else { keep(v, c"plain", m(v, c"font")) }
+        // By its description, as `fontWithSize:` forgets that all digits are of one width.
+        if font.ok() { let _ = mo(v, c"setFont:", if scale == 1.0 { font } else { Rt.send_of(cls(c"NSFont"), Rt.sel(c"fontWithDescriptor:size:"), m(font, c"fontDescriptor"), gf(font, c"pointSize") * scale) }) }
+        return
+    }
+    let inside = copy_list(m(v, c"subviews"))
+    for i in 0..count(inside) { rescale(item(inside, i), scale) }
+    // What a stack hides is no longer in it.
+    if is_a(v, c"NSStackView") {
+        let all = m(v, c"arrangedSubviews")
+        for i in 0..count(all) { if m(item(all, i), c"superview").raw != v.raw { rescale(item(all, i), scale) } }
+    }
+}
+/// For what is made while the text isn't in its first size.
+fn fit_new(me: Obj, v: Obj) needs { Rt } { if my_n(me, c"textSize") != 0 { rescale(v, my_scale(me)) } }
+fn fit_text(me: Obj) needs { Rt } {
+    let scale = my_scale(me)
+    rescale(m(my(me, c"window"), c"contentView"), scale)
+    rescale(m(m(my(me, c"popover"), c"contentViewController"), c"view"), scale)
+    // Smaller text leaves the covers as they are, so the rows too.
+    for name in [c"tableLarge", c"tableNext", c"tableSmall", c"tableLists"] { let _ = mf(my(me, name), c"setRowHeight:", (row_height(name) * std.num.max(scale, 1.0)).floor()) }
+    reload(me)
+    let _ = m(my(me, c"tableLists"), c"reloadData")
+    // Cards are made anew: the links on them are as wide as their words.
+    for name in shelf_names() { remake_shelf(me, my(me, name)) }
+    remake_shelf(me, my(me, c"strip"))
+}
+fn remake_shelf(me: Obj, s: Obj) needs { Rt } {
+    let rows = my(s, c"rows")
+    if count(rows) == 0 { return }
+    fill_shelf(me, s, list())
+    fill_shelf(me, s, rows)
+}
+fn set_text_size(me: Obj, level: i64) needs { Rt } {
+    let to = std.num.clamp(level, -1, 3)
+    if to == my_n(me, c"textSize") { return }
+    keep_n(me, c"textSize", to)
+    save(c"textSize", num(to))
+    fit_text(me)
+}
+
+// ---- What the titles and the keys ask for.
+
+fn list_act(me: Obj, tag: i64) needs { Rt } {
+    for one in columns() { if one.tag == tag { set_order(me, next_order(my_n(me, c"order"), one.first)) } }
+    if tag == 165 && can_sort(me) {
+        open_window(me)
+        open_stage(me, false)
+        let _ = mo(my(me, c"filter"), c"selectText:", nil())
+    }
+    if tag == 167 { go_forward(me) }
+    if tag == 168 || tag == 169 { set_text_size(me, my_n(me, c"textSize") + if tag == 168 { 1 } else { -1 }) }
+    if tag == 170 { set_text_size(me, 0) }
+}
+/// Whether a line of the menu bar has something to do now.
+fn list_fits(me: Obj, tag: i64) -> bool needs { Rt } {
+    if tag == 165 { can_sort(me) } else if tag == 37 { can_go_back(me) } else if tag == 167 { count(my(me, c"ahead")) > 0 } else if tag == 168 { my_n(me, c"textSize") < 3 } else if tag == 169 { my_n(me, c"textSize") > -1 } else if tag == 170 { my_n(me, c"textSize") != 0 } else { true }
+}
+/// The lines of the View menu for all of this.
+fn view_lines(me: Obj, menu: Obj) needs { Rt } {
+    // Option and command, and command alone.
+    for one in [(c"Back", c"\u{f702}", 37i64, 1572864i64), (c"Forward", c"\u{f703}", 167, 1572864), (c"Larger text", c"+", 168, 1048576), (c"Smaller text", c"-", 169, 1048576), (c"Normal text size", c"0", 170, 1048576)] {
+        let line = menu_item(menu, one.0, c"act:", one.1)
+        let _ = mi(line, c"setKeyEquivalentModifierMask:", one.3)
+        wire(me, line, one.2)
+    }
+    // On most keyboards the plus is above this key, and nobody holds shift for it.
+    let plain = menu_item(menu, c"Larger text", c"act:", c"=")
+    wire(me, plain, 168)
+    let _ = mb(plain, c"setHidden:", true)
+    let _ = mb(plain, c"setAllowsKeyEquivalentWhenHidden:", true)
+}

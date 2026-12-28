@@ -1,0 +1,12 @@
+# After lists-keys, with --home lists-keys: the text is as large as it was left.
+press On this Mac
+expect 7 songs
+shot kept
+key ⌘0
+shot normal
+key ⌘-
+key ⌘-
+shot smaller
+menu Mini player
+shot mini
+menu Mini player

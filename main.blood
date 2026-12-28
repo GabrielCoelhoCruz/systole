@@ -110,7 +110,10 @@ fn typed(me: Obj, text: Obj, small: bool) needs { Rt } {
     }
     keep_n(my(me, if small { c"tableSmall" } else { c"tableLarge" }), c"cursor", 0)
     if !small {
-        if my_n(me, c"section") != 4 { leave_for_search(me) }
+        if my_n(me, c"section") != 4 {
+            leave_for_search(me)
+            let _ = keep(me, c"ahead", nil())
+        }
         show_section(me, 4)
         status(me, k(c"Searching…"))
     }
@@ -183,6 +186,12 @@ fn build_menu(me: Obj) needs { Rt } {
     let _ = menu_item(edit, c"Paste", c"paste:", c"v")
     let _ = menu_item(edit, c"Select All", c"selectAll:", c"a")
     wire(me, menu_item(edit, c"Search", c"act:", c"f"), 28)
+    let find = menu_item(edit, c"Find in this list", c"act:", c"f")
+    // Option and command.
+    let _ = mi(find, c"setKeyEquivalentModifierMask:", 1572864)
+    wire(me, find, 165)
+    let view = m(mo(m(cls(c"NSMenu"), c"alloc"), c"initWithTitle:", k(c"View")), c"autorelease")
+    view_lines(me, view)
     let play = m(mo(m(cls(c"NSMenu"), c"alloc"), c"initWithTitle:", k(c"Playback")), c"autorelease")
     wire(me, menu_item(play, c"Play or pause", c"act:", c"p"), 1)
     wire(me, menu_item(play, c"Next", c"act:", c"]"), 2)
@@ -204,7 +213,7 @@ fn build_menu(me: Obj) needs { Rt } {
     let _ = menu_item(window, c"Minimize", c"performMiniaturize:", c"m")
     // Control and command.
     let _ = mi(menu_item(window, c"Full Screen", c"toggleFullScreen:", c"f"), c"setKeyEquivalentModifierMask:", 1310720)
-    for sub in [app, edit, play, window] { let _ = mo(menu_item(bar, c"", c"", c""), c"setSubmenu:", sub) }
+    for sub in [app, edit, view, play, window] { let _ = mo(menu_item(bar, c"", c"", c""), c"setSubmenu:", sub) }
     let _ = mo(m(cls(c"NSApplication"), c"sharedApplication"), c"setMainMenu:", bar)
 }
 
@@ -239,9 +248,13 @@ pub fn on_ready(this: Obj, cmd: Sel, note: Obj) needs { Rt } {
     let _ = keep(this, c"savedIds", dict())
     // The mask is for keys going down.
     let _ = keep(this, c"space", Rt.send_io(cls(c"NSEvent"), Rt.sel(c"addLocalMonitorForEventsMatchingMask:handler:"), 1024, make_block(Rt.press_cb().raw())))
+    // And the mask for the other buttons of a mouse.
+    let _ = keep(this, c"sides", Rt.send_io(cls(c"NSEvent"), Rt.sel(c"addLocalMonitorForEventsMatchingMask:handler:"), 33554432, make_block(Rt.side_cb().raw())))
     build_menu(this)
     build_window(this)
     build_popover(this)
+    if saved(c"textSize").ok() { keep_n(this, c"textSize", std.num.clamp(gi(saved(c"textSize"), c"integerValue"), -1, 3)) }
+    if my_n(this, c"textSize") != 0 { fit_text(this) }
     if !is_demo() { use_shape(this) }
     let _ = mo(my(this, c"shapeKey"), c"setContentTintColor:", if shapes() && !is_demo() { red() } else { mist() })
     let volumes = my(this, c"volumes")

@@ -459,6 +459,7 @@ fn tick_covers(me: Obj) needs { Rt } {
 const ROW: f64 = 48.0
 /// A playlist in the sidebar is one line.
 const LIST_ROW: f64 = 32.0
+fn row_height(name: std.ffi.CStr) -> f64 needs { Rt } { if same(k(name), k(c"tableLists")) { LIST_ROW } else { ROW } }
 
 fn is_table(me: Obj, table: Obj, name: std.ffi.CStr) -> bool needs { Rt } { table.raw == my(me, name).raw }
 fn rows_of(me: Obj, table: Obj) -> Obj needs { Rt } {
@@ -503,6 +504,12 @@ pub fn on_cell(this: Obj, cmd: Sel, table: Obj, column: Obj, row: i64) -> Obj ne
         let _ = mo(love, c"setContentTintColor:", red())
         add(cell, love)
         let time = keep(cell, c"time", digits(label(12.0, 0.0, mist())))
+        if is_table(this, table, c"tableLarge") {
+            row_columns(this, cell)
+            // 2 is right.
+            let _ = mi(time, c"setAlignment:", 2)
+            roomy(time, c"widthAnchor", LENGTH)
+        }
         let _ = Rt.send_pri(time, Rt.sel(c"setContentCompressionResistancePriority:forOrientation:"), 900.0, 0)
         add(cell, time)
     }
@@ -514,6 +521,11 @@ fn draw_row(me: Obj, table: Obj, cell: Obj, row: i64) needs { Rt } {
     let track = item(rows_of(me, table), row)
     let playing = same(at(track, c"id"), at(current(me), c"id")) && !is_table(me, table, c"tableNext")
     let liked = is_liked(me, track)
+    let wide = has_dates(me) && is_table(me, table, c"tableLarge")
+    if my_n(cell, c"textSize") != my_n(me, c"textSize") {
+        keep_n(cell, c"textSize", my_n(me, c"textSize"))
+        rescale(cell, my_scale(me))
+    }
     // The words themselves, not the track: some tracks are changed after they are first drawn.
     let looks = dict()
     put(looks, c"title", at(track, c"title"))
@@ -522,6 +534,8 @@ fn draw_row(me: Obj, table: Obj, cell: Obj, row: i64) needs { Rt } {
     put(looks, c"secs", at(track, c"secs"))
     put(looks, c"playing", flag(playing))
     put(looks, c"liked", flag(liked))
+    put(looks, c"wide", flag(wide))
+    if wide { for name in [c"albumName", c"added"] { put(looks, name, at(track, name)) } }
     if !same(my(cell, c"looks"), looks) {
         let _ = keep(cell, c"looks", looks)
         keep_n(cell, c"playing", if playing { 1 } else { 0 })
@@ -532,6 +546,7 @@ fn draw_row(me: Obj, table: Obj, cell: Obj, row: i64) needs { Rt } {
         let secs = at(track, c"secs")
         write(my(cell, c"time"), if secs.ok() { ns(clock(gf(secs, c"doubleValue"))) } else { k(c"") })
         let _ = mb(my(cell, c"love"), c"setHidden:", !liked)
+        fill_columns(me, cell, track, wide)
     }
     let art = my(cell, c"art")
     if !same(my(art, c"shows"), at(track, c"art")) || !m(m(art, c"layer"), c"contents").ok() { cover(me, art, track) }
@@ -647,7 +662,7 @@ fn table(me: Obj, name: std.ffi.CStr) -> Obj needs { Rt } {
     let t = keep(me, name, m(new(c"NSTableView"), c"autorelease"))
     let _ = mo(t, c"addTableColumn:", m(new(c"NSTableColumn"), c"autorelease"))
     let _ = mo(t, c"setHeaderView:", nil())
-    let _ = mf(t, c"setRowHeight:", if same(k(name), k(c"tableLists")) { LIST_ROW } else { ROW })
+    let _ = mf(t, c"setRowHeight:", row_height(name))
     let _ = Rt.send_ff(t, Rt.sel(c"setIntercellSpacing:"), 0.0, 0.0)
     let _ = mo(t, c"setBackgroundColor:", m(cls(c"NSColor"), c"clearColor"))
     let _ = mi(t, c"setStyle:", 4)
@@ -699,6 +714,16 @@ fn move_cursor(me: Obj, table: Obj, by: i64) needs { Rt } {
 pub fn on_keys(this: Obj, cmd: Sel, field: Obj, text: Obj, key: Sel) -> bool needs { Rt } {
     let small = field.raw == my(this, c"searchSmall").raw
     let table = my(this, if small { c"tableSmall" } else { c"tableLarge" })
+    if field.raw == my(this, c"filter").raw && gi(m(field, c"stringValue"), c"length") == 0 {
+        // Nothing to clear: Escape leaves the field, so that Space plays again. Return has no song to play yet.
+        if key.raw == Rt.sel(c"cancelOperation:").raw {
+            let _ = mo(m(field, c"window"), c"makeFirstResponder:", nil())
+            return true
+        }
+        if key.raw == Rt.sel(c"insertNewline:").raw && my_n(table, c"cursor") == 0 { return true }
+    }
+    // The field tells of its words a moment after they are typed, and Return can be faster.
+    if field.raw == my(this, c"filter").raw && key.raw == Rt.sel(c"insertNewline:").raw { tidy(this) }
     if key.raw == Rt.sel(c"moveDown:").raw { move_cursor(this, table, 1) } else if key.raw == Rt.sel(c"moveUp:").raw { move_cursor(this, table, -1) } else if key.raw == Rt.sel(c"insertNewline:").raw {
         let row = my_n(table, c"cursor")
         choose(this, rows_of(this, table), if row > 0 { row - 1 } else { 0 })
@@ -792,7 +817,7 @@ fn timeline(me: Obj, width: f64) -> Obj needs { Rt } {
     add(row, twin(me, c"elapsed", digits(label(12.0, 0.0, mist()))))
     add(row, twin(me, c"seeks", slider(me, c"Position", 8)))
     add(row, twin(me, c"lengths", digits(label(12.0, 0.0, mist()))))
-    for name in [c"elapsed", c"lengths"] { size(m(my(me, name), c"lastObject"), c"widthAnchor", 36.0) }
+    for name in [c"elapsed", c"lengths"] { roomy(m(my(me, name), c"lastObject"), c"widthAnchor", 36.0) }
     size(row, c"widthAnchor", width)
     row
 }
@@ -961,7 +986,7 @@ fn chip(me: Obj, text: Obj, tag: i64) -> Obj needs { Rt } {
     let b = words(me, c"", tag)
     let _ = mo(b, c"setTitle:", text)
     let _ = mi(b, c"setAlignment:", 1)
-    size(b, c"widthAnchor", part(mo(b, c"valueForKey:", k(c"intrinsicContentSize")), 0) + 26.0)
+    roomy(b, c"widthAnchor", part(mo(b, c"valueForKey:", k(c"intrinsicContentSize")), 0) + 26.0)
     size(b, c"heightAnchor", 30.0)
     paint(b, lift(), 15.0)
     let _ = mo(b, c"setContentTintColor:", foam())
@@ -1018,6 +1043,8 @@ fn tools(me: Obj) -> Obj needs { Rt } {
     let _ = mi(sift, c"setControlSize:", 3)
     size(sift, c"widthAnchor", 130.0)
     wire(me, sift, 115)
+    // Its arrows and Return go to the list.
+    let _ = mo(sift, c"setDelegate:", me)
     add(row, sift)
     let order = keep(me, c"orderKey", button(me, c"arrow.up.arrow.down", c"Sort", 12.0, 110, 28.0))
     let _ = mo(order, c"setContentTintColor:", mist())
@@ -1064,7 +1091,8 @@ fn head_line(me: Obj) needs { Rt } {
         write(my(me, c"tally"), join(m(my(me, c"tally"), c"stringValue"), join(k(c" · the first of "), ns(tally(all, 0.0, if here == 13 { "episode" } else { "song" })))))
     }
     for name in [c"playAll", c"mixAll"] { let _ = mb(my(me, name), c"setHidden:", (count(rows) == 0 && !(here == 7 && my_n(me, c"closed") == 1)) || mixed) }
-    let sorts = (here == 1 || here == 2 || here == 5 || here == 7) && count(my(me, c"rowsAll")) > 1
+    let sorts = can_sort(me)
+    show_titles(me)
     for name in [c"filter", c"orderKey"] { let _ = mb(my(me, name), c"setHidden:", !sorts) }
     let place_for = my(me, if here == 7 { c"tools" } else { c"header" })
     if m(my(me, c"filter"), c"superview").raw != place_for.raw {
@@ -1127,12 +1155,16 @@ fn build_window(me: Obj) needs { Rt } {
     let strip = shelf(me, c"strip", c"Albums and singles")
     add(middle, strip)
     track_width(strip, middle, 24.0)
+    let titles = column_titles(me)
+    add(middle, titles)
+    let _ = Rt.send_of(middle, Rt.sel(c"setCustomSpacing:afterView:"), titles, 4.0)
     add(middle, songs)
     let home = home_page(me)
     add(middle, home)
     track_width(home, middle, 24.0)
     track_width(find, middle, 24.0)
     track_width(songs, middle, 24.0)
+    track_width(titles, middle, 24.0)
 
     build_wash(me, middle)
     let root = stack(false, 0.0)
@@ -1389,7 +1421,7 @@ fn mark_section(me: Obj, section: i64) needs { Rt } {
     let tabs = my(me, c"sections")
     let _ = mb(my(me, c"homePage"), c"setHidden:", section != 10)
     let _ = mb(m(my(me, c"tableLarge"), c"enclosingScrollView"), c"setHidden:", section == 10)
-    let _ = mb(my(me, c"back"), c"setHidden:", section < 7 || section == 10 || count(my(me, c"trail")) == 0)
+    let _ = mb(my(me, c"back"), c"setHidden:", section < 7 || section == 10 || section == 12 || section == 14 || count(my(me, c"trail")) == 0)
     let _ = mb(my(me, c"allow"), c"setHidden:", true)
     let _ = mb(my(me, c"keepPage"), c"setHidden:", true)
     fill_shelf(me, my(me, c"strip"), list())

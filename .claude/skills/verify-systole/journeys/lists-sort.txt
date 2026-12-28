@@ -1,0 +1,51 @@
+press On this Mac
+expect 7 songs
+remember own
+shot own
+# A title sorts, a second click turns the order round, a third gives the list its own order back.
+press Title
+expect 0. 7 | On this Mac
+expect 1. Copper Sky
+expect 6. Short One
+shot title
+press Title
+expect 0. Short One
+expect 6. 7 | On this Mac
+shot title-down
+press Title
+same own
+press Artist
+expect 0. Night Bus | Ada Vermelho
+expect 6. Harbour Lights | Vela Norte
+press Artist
+expect 0. Harbour Lights | Vela Norte
+press Length
+expect 0. Short One | Tin Cathedral
+press Length
+expect 6. Short One | Tin Cathedral
+shot length-down
+# From one title to another starts at the first end again, and the filter keeps the order.
+press Title
+expect 1. Copper Sky
+key ⌥⌘F
+keys oa
+expect 2 songs
+expect 0. Low Tide | Hollow Coast
+expect 1. Paper Boats | Oslo Parade
+shot filtered
+key Escape
+expect 0. 7 | On this Mac
+# The song that is first on screen plays first, and the queue goes on in this order.
+press Play
+expect "Pause"
+expect 7 | On this Mac | Playing from On this Mac
+press Next
+expect Copper Sky | Mira Quade | Playing from On this Mac
+press Queue
+expect 7 songs
+refuse "Artist"
+key ⌥⌘←
+# Back finds the page as it was sorted.
+expect 1. Copper Sky
+expect 6. Short One
+shot back

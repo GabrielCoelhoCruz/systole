@@ -1,0 +1,69 @@
+press On this Mac
+expect 7 songs
+# Find in this list: the keys go to the filter, the arrows and Return to the songs.
+key ⌥⌘F
+keys bo
+# "Harbour Lights" has it too.
+expect 2 songs
+key ↓
+key ↓
+key Return
+expect Paper Boats | Oslo Parade | Playing from On this Mac
+key ⌥⌘F
+# Return doesn't wait for the list to be sifted.
+keys night
+key Return
+expect Night Bus | Ada Vermelho | Playing from On this Mac
+key ⌥⌘F
+keys boats
+key Return
+expect Paper Boats | Oslo Parade | Playing from On this Mac
+expect "Pause"
+key Escape
+expect 7 songs
+# Nothing left to clear, so Escape leaves the field and Space pauses.
+key Escape
+key Space
+refuse "Pause"
+# Back and forward, with the keys, the buttons of a mouse and the menu.
+press Favourites
+expect Songs you like will be here
+press Queue
+expect 1 song
+key ⌥⌘←
+expect Songs you like will be here
+side 3
+expect 0:30
+refuse Songs you like will be here
+side 4
+expect Songs you like will be here
+key ⌥⌘→
+refuse Songs you like will be here
+menu Back
+expect Songs you like will be here
+side 3
+expect "Title"
+# A search is a page to leave, and to find again.
+type copper
+expect Copper Sky
+refuse "Title"
+key ⌥⌘←
+expect "Title"
+key ⌥⌘→
+expect Copper Sky
+refuse "Title"
+key ⌥⌘←
+expect "Title"
+# The keys of the songs before and after are what they were.
+key ⌘]
+expect Playing from On this Mac
+# Text: up three times, and one more changes nothing.
+shot normal
+key ⌘+
+key ⌘=
+key ⌘+
+key ⌘+
+expect 7 songs
+shot largest
+key ⌘-
+shot larger

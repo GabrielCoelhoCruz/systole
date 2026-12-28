@@ -23,6 +23,7 @@ One paragraph, then `Sub-features`, `How to get to it (user POV)`, `Driving it w
 
 - [Music on this Mac](local-music.md): finding songs, tags, playing and pausing.
 - [Queue and shuffle](queue-and-shuffle.md): what plays next, mixing, the first order, after a relaunch.
+- [Lists, pages and text size](lists.md): sorting, the filter, back and forward, larger text.
 - [Search](search.md): songs on this Mac, clearing, no network.
 - [Spotify's player](spotify-player.md): following a phone, what comes next, the button that connects.
 - [Mini player](mini-player.md): the player in the menu bar.

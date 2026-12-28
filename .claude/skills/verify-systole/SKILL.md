@@ -52,6 +52,7 @@ E
 | `menu TITLE` | chooses an item of the menu bar, such as `Mini player` or `Lyrics` |
 | `play WORDS` | double-clicks the first song on screen whose row has these words |
 | `type TEXT` | types in the search field; `type` alone clears it |
+| `key ⌥⌘F`, `keys TEXT`, `side 3` | presses a key, types letter by letter, presses a side button of a mouse (3 back, 4 forward) |
 | `expect TEXT`, `refuse TEXT` | wants the text on screen, or gone, within 5 seconds. Buttons are in quotes: `expect "Pause"` |
 | `rows`, `text`, `controls` | list the songs, all words and all controls on screen. Start here when a name isn't found |
 | `remember X`, `same X`, `differs X` | keep the order of the songs on screen and compare it later, also after a relaunch |

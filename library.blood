@@ -314,7 +314,7 @@ fn drop_list(me: Obj, row: Obj) needs { Rt } {
     if gi(alert, c"runModal") != 1000 { return }
     change(me, c"DELETE", library_path(uri_of(c"playlist", at(row, c"list"))), nil(), k(c"lists"))
     if my_n(me, c"section") == 7 && same(my(me, c"openList"), at(row, c"list")) {
-        let _ = keep(me, c"trail", list())
+        forget_way(me)
         show_section(me, 10)
     }
 }
@@ -543,15 +543,16 @@ fn tidy(me: Obj) needs { Rt } {
     let words = m(my(me, c"filter"), c"stringValue")
     let order = my_n(me, c"order")
     let rows = all
+    // With other words Return plays the first song found, not the one in the row that the arrows were on.
+    if words.ok() && !same(words, my(me, c"sifted")) {
+        if my(me, c"tableLarge").ok() { keep_n(my(me, c"tableLarge"), c"cursor", 0) }
+        let _ = keep(me, c"sifted", words)
+    }
     if gi(words, c"length") > 0 {
         rows = with_words(me, all, words)
     } else { forget_folded(me) }
     if order > 0 {
-        // The dates are written so that their letters sort by time. A song without one is older than any that has it.
-        let by = if order > 3 { Rt.send_ob(cls(c"NSSortDescriptor"), Rt.sel(c"sortDescriptorWithKey:ascending:"), k(c"added"), order == 5) } else if order == 3 { Rt.send_ob(cls(c"NSSortDescriptor"), Rt.sel(c"sortDescriptorWithKey:ascending:"), k(c"secs"), true) } else {
-            Rt.send_obs(cls(c"NSSortDescriptor"), Rt.sel(c"sortDescriptorWithKey:ascending:selector:"), if order == 1 { k(c"title") } else { k(c"artist") }, true, Rt.sel(c"localizedStandardCompare:"))
-        }
-        rows = copy_list(mo(rows, c"sortedArrayUsingDescriptors:", mo(cls(c"NSArray"), c"arrayWithObject:", by)))
+        rows = copy_list(mo(rows, c"sortedArrayUsingDescriptors:", mo(cls(c"NSArray"), c"arrayWithObject:", sorter(order))))
     }
     // A pick is by row, so it doesn't outlive the order it was made in.
     if rows.raw != my(me, c"rowsLarge").raw { let _ = mo(my(me, c"tableLarge"), c"deselectAll:", nil()) }
@@ -562,13 +563,12 @@ fn order_menu(me: Obj, from: Obj) needs { Rt } {
     let menu = m(new(c"NSMenu"), c"autorelease")
     let names = [c"Custom order", c"Title", c"Artist", c"Length", c"Recently added first", c"Oldest added first"]
     let tags = [111i64, 112i64, 113i64, 114i64, 124i64, 125i64]
-    // Only Spotify's lists say when a song was added.
-    let dated = my_n(me, c"section") == 5 || my_n(me, c"section") == 7
-    let n: u64 = if dated { 6 } else { 4 }
+    let n: u64 = if has_dates(me) { 6 } else { 4 }
     for i in 0..n {
         let line = menu_item(menu, names[i], c"act:", c"")
         wire(me, line, tags[i])
-        if my_n(me, c"order") == i.to_i64() { let _ = mi(line, c"setState:", 1) }
+        // A title above the list can have turned one of the first three round.
+        if my_n(me, c"order") == i.to_i64() || i > 0 && i < 4 && my_n(me, c"order") == turned(i.to_i64()) { let _ = mi(line, c"setState:", 1) }
     }
     let _ = Rt.send_menu(menu, Rt.sel(c"popUpMenuPositioningItem:atLocation:inView:"), nil(), 0.0, 0.0, from)
 }
@@ -624,7 +624,7 @@ pub fn on_fits(this: Obj, cmd: Sel, line: Obj) -> bool needs { Rt } {
     let tag = gi(line, c"tag")
     if tag == 101 { let _ = mi(line, c"setState:", if is_endless() { 1 } else { 0 }) }
     if tag == 120 { let _ = mi(line, c"setState:", if is_even() { 1 } else { 0 }) }
-    if !my(line, c"table").ok() { return true }
+    if !my(line, c"table").ok() { return list_fits(this, tag) }
     let row = clicked(this, line)
     let song = is_song(row)
     let spotify = is_spotify(row)
@@ -714,15 +714,10 @@ fn library_act(me: Obj, tag: i64, sender: Obj) needs { Rt } {
     if tag == 102 { seek(me, std.num.max(position(me) - 15.0, 0.0)) }
     if tag == 103 { seek(me, position(me) + 15.0) }
     if tag == 110 { order_menu(me, sender) }
-    if tag >= 111 && tag < 115 {
-        keep_n(me, c"order", tag - 111)
-        tidy(me)
-    }
+    if tag >= 111 && tag < 115 { set_order(me, tag - 111) }
     if tag == 115 { tidy(me) }
-    if tag == 124 || tag == 125 {
-        keep_n(me, c"order", tag - 120)
-        tidy(me)
-    }
+    if tag == 124 || tag == 125 { set_order(me, tag - 120) }
+    if tag >= 160 && tag < 180 { list_act(me, tag) }
     if tag >= 126 && tag < 129 {
         keep_n(me, c"span", tag - 126)
         light_chips(me, c"spanChips", c"span")
