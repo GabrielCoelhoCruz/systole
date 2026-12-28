@@ -131,9 +131,9 @@ fn next_numbers(me: Obj, w: f64, h: f64) -> Vec<f32> needs { Rt } {
     let last = if my(me, c"stageAt").ok() { number(my(me, c"stageAt")) } else { now - 0.016 }
     let _ = keep(me, c"stageAt", mf(cls(c"NSNumber"), c"numberWithDouble:", now))
     let dt = std.num.clamp(now - last, 0.001, 0.1).to_f32()
-    let spot = number_memory(me, c"stageSense", KEPT)
-    let kept: Vec<f32> = Vec.filled(KEPT, 0.0)
-    let _ = Rt.floats_in(mut kept, spot, KEPT * 4)
+    let spot = number_memory(me, c"stageSense", SENSED)
+    let kept: Vec<f32> = Vec.filled(SENSED, 0.0)
+    let _ = Rt.floats_in(mut kept, spot, SENSED * 4)
     let s = sense_of(kept)
     if is_demo() {
         // Two seconds of the invented music, so that a single picture shows it in full swing.
@@ -149,7 +149,7 @@ fn next_numbers(me: Obj, w: f64, h: f64) -> Vec<f32> needs { Rt } {
     // Someone who asked macOS for less motion gets slow pictures without flashes.
     let calm = gb(m(cls(c"NSWorkspace"), c"sharedWorkspace"), c"accessibilityDisplayShouldReduceMotion")
     let kick = if calm { 0.0 } else { s.kick }
-    let _ = Rt.floats_out(spot, s.numbers(), KEPT * 4)
+    let _ = Rt.floats_out(spot, s.numbers(), SENSED * 4)
     let since = (now - number(my(me, c"lookAt"))).to_f32()
     let fade = if my(me, c"lookAt").ok() { std.num.clamp(since / 0.5, 0.0, 1.0) } else { 1.0 }
     let slow: f32 = if calm { 0.3 } else { 1.0 }

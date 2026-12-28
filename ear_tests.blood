@@ -74,7 +74,7 @@ test "a look at the sound survives being kept as numbers" {
     let s = still_sense()
     s.take(made_up(1.0), 44100, 0.016)
     let kept = s.numbers()
-    assert kept.len() == KEPT
+    assert kept.len() == SENSED
     let again = sense_of(kept)
     assert again.parts[3] == s.parts[3] && again.flow == s.flow && again.loudest == s.loudest && again.kick == s.kick
 }

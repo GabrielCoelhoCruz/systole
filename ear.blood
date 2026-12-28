@@ -116,7 +116,7 @@ fn Sense.take(mut s: Sense, samples: Vec<f32>, rate: u64, dt: f32) {
 }
 
 /// Kept as plain numbers between two pictures: the parts, then the rest.
-const KEPT: u64 = 73
+const SENSED: u64 = 73
 fn Sense.numbers(s: Sense) -> Vec<f32> {
     let out = s.parts.clone()
     for x in [s.bass, s.mid, s.high, s.level, s.kick, s.calm, s.since, s.flow, s.loudest] { out.push(x) }
