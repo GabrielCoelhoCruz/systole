@@ -400,18 +400,12 @@ fn open_stage(me: Obj, on: bool) needs { Rt } {
         let view = keep(me, c"stageView", m(new(c"MTKView"), c"autorelease"))
         let _ = mo(view, c"setDevice:", my(me, c"stageChip"))
         let _ = mb(view, c"setAutoResizeDrawable:", false)
+        let _ = mi(view, c"setPreferredFramesPerSecond:", 60)
         let _ = mo(view, c"setDelegate:", me)
         // Behind the controls and the still picture.
         let _ = Rt.send_oio(my(me, c"stage"), Rt.sel(c"addSubview:positioned:relativeTo:"), view, -1, nil())
         let _ = mb(view, c"setTranslatesAutoresizingMaskIntoConstraints:", false)
         for edge in [c"leadingAnchor", c"trailingAnchor", c"topAnchor", c"bottomAnchor"] { let _ = mb(mo(m(view, edge), c"constraintEqualToAnchor:", m(my(me, c"stage"), edge)), c"setActive:", true) }
-        // The view's own timer wakes the app at each picture of the screen, up to 240 times a second. This one keeps to 60.
-        let _ = mb(view, c"setPaused:", true)
-        let _ = mb(view, c"setEnableSetNeedsDisplay:", false)
-        let beat = keep(me, c"stageBeat", Rt.send_os(view, Rt.sel(c"displayLinkWithTarget:selector:"), view, Rt.sel(c"draw")))
-        let _ = Rt.send_3f32(beat, Rt.sel(c"setPreferredFrameRateRange:"), 60.0, 60.0, 60.0)
-        let _ = mb(beat, c"setPaused:", true)
-        let _ = moo(beat, c"addToRunLoop:forMode:", m(cls(c"NSRunLoop"), c"mainRunLoop"), k(c"kCFRunLoopCommonModes"))
     }
     keep_n(me, c"stageOn", if on { 1 } else { 0 })
     if on {
@@ -439,6 +433,8 @@ fn open_stage(me: Obj, on: bool) needs { Rt } {
 }
 fn wake_controls(me: Obj) needs { Rt } {
     let _ = keep(me, c"stageMoved", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.media_time()))
+    // Asked for at every move of the pointer, and nearly always they are there.
+    if gf(my(me, c"stageOver"), c"alphaValue") == 1.0 { return }
     let _ = mf(my(me, c"stageOver"), c"setAlphaValue:", 1.0)
     let _ = mb(my(me, c"stageTime"), c"setHidden:", false)
 }
@@ -468,8 +464,8 @@ fn tick_stage(me: Obj) needs { Rt } {
     let on = my_n(me, c"stageOn") == 1
     // The second bit of its state says that some of the window is in sight.
     let seen = gi(my(me, c"window"), c"occlusionState") & 2 != 0
-    let beat = my(me, c"stageBeat")
-    if beat.ok() && gb(beat, c"isPaused") != !(on && seen) { let _ = mb(beat, c"setPaused:", !(on && seen)) }
+    let view = my(me, c"stageView")
+    if view.ok() && gb(view, c"isPaused") != !(on && seen) { let _ = mb(view, c"setPaused:", !(on && seen)) }
     if on { show_lyrics_key(me) }
     keep_n(me, c"stageSeen", if on && seen { 1 } else { 0 })
     let deaf = is_deaf(me)
