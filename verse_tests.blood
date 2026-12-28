@@ -96,6 +96,9 @@ test "Words shows the line of this moment" {
         keep_n(me, c"lyrics", 1)
         let _ = keep(me, c"wordsFor", k(c"spotify:track:other"))
         assert same(verse(me), k(c"The title"))
+        // The song's name comes later than the song: Spotify's first message can have none.
+        put(current(me), c"title", k(c"The real title"))
+        assert same(verse(me), k(c"The real title"))
         let_go(me)
     }
 }

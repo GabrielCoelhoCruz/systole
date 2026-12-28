@@ -67,6 +67,8 @@ fn verse(me: Obj) -> Obj needs { Rt } {
     let now = position(me) + 0.3
     // Looked up again only when another line is due: this is asked for each picture.
     let as_before = lines.raw == my_n(me, c"verseOf").to_u64() && same(at(song, c"id"), my(me, c"verseSong")) && now >= number(my(me, c"verseFrom")) && now < number(my(me, c"verseTo"))
+        // Before the singing it shows the name, which can come after the song.
+        && (number(my(me, c"verseFrom")) >= 0.0 || same(at(song, c"title"), my(me, c"verse")))
     if as_before { return my(me, c"verse") }
     let starts: Vec<f64> = []
     for i in 0..count(lines) { starts.push(number(at(item(lines, i), c"at"))) }
