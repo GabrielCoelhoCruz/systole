@@ -1,6 +1,6 @@
 /// `systole --demo SCENE [FILE [MS]]` shows the app with invented music: nothing is asked of the network,
 /// read from your settings or saved. With FILE it takes its own picture, at twice the size, and quits.
-/// Scenes: home, forgotten, likes, artist, podcasts, top, tiny, and the visualizer's flow, heart, groove, veins, ridges, and lyrics, the lyrics page. MS is how far into the song it is.
+/// Scenes: home, forgotten, likes, artist, podcasts, top, tiny, the visualizer's flow, heart, groove, veins, ridges and words, and lyrics, the lyrics page. MS is how far into the song it is.
 namespace systole
 
 fn args() -> Obj needs { Rt } { m(m(cls(c"NSProcessInfo"), c"processInfo"), c"arguments") }
@@ -20,11 +20,17 @@ fn drawn_cover(me: Obj, n: i64) -> Obj needs { Rt } {
     if !my(me, c"stagePipe").ok() { return m(new(c"NSImage"), c"autorelease") }
     let seed = n.to_f64()
     let s = Sense { parts: Vec.filled(PARTS, 0.0) }
-    for i in 0..12 { s.take(made_up(seed * 1.37 + i.to_f64() / 30.0), 44100, 0.033) }
+    let past = no_past()
+    for i in 0..12 {
+        s.take(made_up(seed * 1.37 + i.to_f64() / 30.0), 44100, 0.033)
+        // Three rows for each: enough for the whole past.
+        for _row in 0..3 { remember(mut past, s.parts, 1.0 / ROWS_A_SECOND) }
+    }
     let told: Vec<f32> = [480.0, 480.0, (seed * 7.0).to_f32(), (seed * 11.3).to_f32(), s.bass, s.mid, s.high, s.kick, s.level, ([0i64, 3, 4, 0, 2, 3, 1, 0, 4, 2][(n % 10).to_u64()]).to_f64().to_f32(), 1.0, 1.0]
     for x in palette(n % 7) { told.push(x) }
     for x in s.parts { told.push(x) }
-    still(me, told)
+    for x in [0.0f32, 0.0, past[PAST_SLIDE], past[PAST_SLIDE + 1]] { told.push(x) }
+    still(me, told, past)
 }
 
 /// Three colours that go together, each with the 1 that the graphics chip wants behind it.

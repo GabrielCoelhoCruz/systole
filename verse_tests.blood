@@ -1,0 +1,128 @@
+/// The words and the past that the looks draw.
+namespace systole
+
+test "the line being sung" {
+    let starts: Vec<f64> = [10.0, 13.0, 16.5]
+    assert line_at(starts, 2.0) == -1
+    assert line_at(starts, 10.0) == 0
+    assert line_at(starts, 16.4) == 1
+    assert line_at(starts, 500.0) == 2
+    assert line_at([], 5.0) == -1
+}
+
+test "words go in rows of like length" {
+    // How wide each word is, and where a new row begins.
+    assert row_starts([4, 4, 4, 4], 1) == [0]
+    assert row_starts([4, 4, 4, 4], 2) == [0, 2]
+    assert row_starts([10, 2, 2, 2], 2) == [0, 1]
+    assert row_starts([2, 2, 2, 10], 2) == [0, 3]
+    // Never more rows than words, and none is empty.
+    assert row_starts([3, 3], 4) == [0, 1]
+    assert row_starts([7], 3) == [0]
+}
+
+test "the last seconds are kept, newest first" {
+    let past = no_past()
+    let loud: Vec<f32> = Vec.filled(PARTS, 0.5)
+    let soft: Vec<f32> = Vec.filled(PARTS, 0.1)
+    // Not yet time for a new row.
+    remember(mut past, loud, 0.5 / ROWS_A_SECOND)
+    assert past[0] == 0.0
+    assert past[PAST_SLIDE] == 0.5
+    remember(mut past, loud, 0.5 / ROWS_A_SECOND)
+    assert past[0] == 0.5
+    assert past[PAST_SLIDE] == 0.0
+    remember(mut past, soft, 1.0 / ROWS_A_SECOND)
+    assert past[0] == 0.1
+    assert past[PAST_WIDE] == 0.5
+    assert past[PAST_SLIDE + 1] == 2.0
+    for _i in 0..200 { remember(mut past, soft, 1.0 / ROWS_A_SECOND) }
+    assert past[PAST_WIDE * (PAST_ROWS - 1)] == 0.1
+    assert past.len() == PAST_SLIDE + 2
+}
+
+test "a long pause doesn't fill the past at once" {
+    let past = no_past()
+    remember(mut past, Vec.filled(PARTS, 0.5), 60.0)
+    assert past[0] == 0.5
+    assert past[PAST_WIDE] == 0.0
+}
+
+/// A song at `seconds`, standing still, with lines at 10, 20 and 30 seconds.
+fn sung_app(seconds: i64) -> Obj needs { Rt } {
+    let me = quiet_app()
+    let song = json_of(c"id", k(c"spotify:track:verse"))
+    put(song, c"title", k(c"The title"))
+    let queue = list()
+    let _ = mo(queue, c"addObject:", song)
+    let _ = keep(me, c"queue", queue)
+    keep_n(me, c"index", 0)
+    let lines = list()
+    for i in 1..4i64 {
+        let line = json_of(c"at", num(i * 10))
+        put(line, c"text", if i == 2 { k(c"") } else { number_word(i) })
+        let _ = mo(lines, c"addObject:", line)
+    }
+    let _ = keep(me, c"words", lines)
+    let _ = keep(me, c"wordsFor", at(song, c"id"))
+    keep_n(me, c"lyrics", 1)
+    stand_at(me, seconds)
+    me
+}
+fn stand_at(me: Obj, seconds: i64) needs { Rt } {
+    let p = json_of(c"position_ms", num(seconds * 1000))
+    put(p, c"speed", num(0))
+    hold_position(me, p)
+}
+
+test "Words shows the line of this moment" {
+    provide { Rt } {
+        let me = sung_app(2)
+        // Before the singing, the song's name.
+        assert same(verse(me), k(c"The title"))
+        stand_at(me, 12)
+        assert same(verse(me), number_word(1))
+        // A rest in the singing.
+        stand_at(me, 21)
+        assert gi(verse(me), c"length") == 0
+        stand_at(me, 500)
+        assert same(verse(me), number_word(3))
+        // A jump back.
+        stand_at(me, 11)
+        assert same(verse(me), number_word(1))
+        // Turned off, and lyrics that are still another song's.
+        keep_n(me, c"lyrics", 0)
+        assert same(verse(me), k(c"The title"))
+        keep_n(me, c"lyrics", 1)
+        let _ = keep(me, c"wordsFor", k(c"spotify:track:other"))
+        assert same(verse(me), k(c"The title"))
+        let_go(me)
+    }
+}
+
+/// How many points of the written words are lit, and how many of those are at the edge, where they would be cut off.
+fn lit(text: Obj) -> (u64, u64) needs { Rt } {
+    let rep = write_verse(text)
+    let w = VERSE_W.to_u64()
+    let h = VERSE_H.to_u64()
+    let pixels: Vec<u8> = Vec.filled(w * h, 0)
+    Rt.copy_in(m(rep, c"bitmapData").raw, mut pixels.items.slice_mut(0, w * h))
+    let all: u64 = 0
+    let edge: u64 = 0
+    for y in 0..h { for x in 0..w { if pixels[y * w + x] > 127u8 {
+        all += 1
+        if x < 8 || x >= w - 8 || y < 8 || y >= h - 8 { edge += 1 }
+    } } }
+    (all, edge)
+}
+
+test "any line fits, whatever its length" {
+    provide { Rt } {
+        assert lit(k(c"")).0 == 0
+        for text in [k(c"I"), k(c"Slow lightning, take your time"), k(c"Llanfairpwllgwyngyllgogerychwyrndrobwllllantysiliogogogoch"), k(c"  two  spaces "), ns("夜の街を歩いて、君のことを考えていた"), k(c"And every word that anybody ever sang to somebody in a very long line that never seems to come to its end until it does")] {
+            let is = lit(text)
+            assert is.0 > 1000
+            assert is.1 == 0
+        }
+    }
+}

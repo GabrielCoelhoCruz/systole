@@ -15,10 +15,29 @@ shot flow
 press Next look
 expect Heart
 shot heart
+press Next look
+expect Groove
+shot groove
+press Next look
+expect Veins
+shot veins
+press Next look
+expect Ridges
+# Two seconds of the drum are behind it by then.
+wait 2
+shot ridges
+# Without lyrics the words are the song's name.
+press Next look
+expect Words
+wait 1
+shot words
+press Show lyrics
+refuse "Show lyrics"
+press Next look
+expect Flow
 press Look before
 press Look before
 expect Ridges
-shot ridges
 # Another song: silent, so the picture comes to rest.
 press Next
 wait 2
@@ -26,3 +45,6 @@ hears 1000 -180 -180
 shot rest
 menu Search
 refuse "Close the visualizer"
+# What the picture covered is back.
+expect "Visualizer"
+expect Copper Sky
