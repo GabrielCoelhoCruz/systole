@@ -1159,9 +1159,6 @@ fn build_window(me: Obj) needs { Rt } {
     add(middle, titles)
     let _ = Rt.send_of(middle, Rt.sel(c"setCustomSpacing:afterView:"), titles, 4.0)
     add(middle, songs)
-    let home = home_page(me)
-    add(middle, home)
-    track_width(home, middle, 24.0)
     track_width(find, middle, 24.0)
     track_width(songs, middle, 24.0)
     track_width(titles, middle, 24.0)
@@ -1184,17 +1181,14 @@ fn build_window(me: Obj) needs { Rt } {
     add(whole, bar)
     track_width(root, whole, 0.0)
     track_width(bar, whole, 0.0)
-    build_stage(me, whole)
-    build_words(me, whole)
     let _ = mo(w, c"setContentView:", whole)
     let _ = Rt.send_ff(w, Rt.sel(c"setContentSize:"), 1240.0, 780.0)
     let _ = m(w, c"center")
-    let _ = mo(w, c"setDelegate:", me)
-    fit_shelves(me)
     if !is_demo() { let _ = mo(w, c"setFrameAutosaveName:", k(c"main")) }
-    let _ = mo(w, c"makeKeyAndOrderFront:", nil())
-    fit_shelves(me)
+    // Last, or each change of size above would lay out all of it.
+    let _ = mo(w, c"setDelegate:", me)
 }
+fn show_window(me: Obj) needs { Rt } { let _ = mo(my(me, c"window"), c"makeKeyAndOrderFront:", nil()) }
 
 fn build_popover(me: Obj) needs { Rt } {
     let all = stack(true, 12.0)
@@ -1334,6 +1328,16 @@ fn say_briefly(me: Obj, text: Obj) needs { Rt } {
 fn note(me: Obj, text: Obj) needs { Rt } { if my_n(me, c"brief") > 1 { let _ = keep(me, c"nextNote", text) } else { status(me, text) } }
 
 fn show_track(me: Obj) needs { Rt } {
+    show_names(me)
+    underline(me, nil())
+    show_source(me)
+    if is_spotify(current(me)) { check_saved(me, at(current(me), c"id")) }
+    refresh(me)
+    show_in_bar(me)
+    announce(me)
+}
+/// The song's words and cover, in every place that has them.
+fn show_names(me: Obj) needs { Rt } {
     let track = current(me)
     let titles = my(me, c"titles")
     for i in 0..count(titles) {
@@ -1349,12 +1353,6 @@ fn show_track(me: Obj) needs { Rt } {
         let _ = mb(key, c"setHidden:", !leads(me, track, artist))
         let _ = mo(key, c"setAccessibilityLabel:", join(k(c"Go to "), if at(track, c"showId").ok() { at(track, c"showName") } else if artist { before_text(at(track, c"artist"), c" · Spotify") } else { k(c"the album") }))
     }
-    underline(me, nil())
-    show_source(me)
-    if is_spotify(track) { check_saved(me, at(track, c"id")) }
-    refresh(me)
-    show_in_bar(me)
-    announce(me)
 }
 
 /// Gives these buttons their symbol and colour, unless they have them already: it is asked twice a second.

@@ -219,8 +219,6 @@ fn build_menu(me: Obj) needs { Rt } {
 
 @c_fn("systole_ready")
 pub fn on_ready(this: Obj, cmd: Sel, note: Obj) needs { Rt } {
-    let player = keep(this, c"player", m(new(c"AVQueuePlayer"), c"autorelease"))
-    let _ = mi(player, c"setActionAtItemEnd:", 1)
     let line = keep(this, c"clock", m(new(c"NSOperationQueue"), c"autorelease"))
     let _ = mi(line, c"setMaxConcurrentOperationCount:", 1)
     // Work you wait for.
@@ -241,43 +239,78 @@ pub fn on_ready(this: Obj, cmd: Sel, note: Obj) needs { Rt } {
     if mixed.ok() { keep_n(this, c"shuffle", gi(mixed, c"integerValue")) }
     let again = saved(c"repeat")
     if again.ok() { keep_n(this, c"repeat", gi(again, c"integerValue") % 3) }
-    let volume = loudness()
-    let _ = Rt.send_f32(player, Rt.sel(c"setVolume:"), (volume * volume).to_f32())
-
-    let _ = mo(player, c"setAudioOutputDeviceUniqueID:", output())
     let _ = keep(this, c"savedIds", dict())
-    // The mask is for keys going down.
-    let _ = keep(this, c"space", Rt.send_io(cls(c"NSEvent"), Rt.sel(c"addLocalMonitorForEventsMatchingMask:handler:"), 1024, make_block(Rt.press_cb().raw())))
-    // And the mask for the other buttons of a mouse.
-    let _ = keep(this, c"sides", Rt.send_io(cls(c"NSEvent"), Rt.sel(c"addLocalMonitorForEventsMatchingMask:handler:"), 33554432, make_block(Rt.side_cb().raw())))
-    build_menu(this)
     build_window(this)
-    build_popover(this)
     if saved(c"textSize").ok() { keep_n(this, c"textSize", std.num.clamp(gi(saved(c"textSize"), c"integerValue"), -1, 3)) }
-    if my_n(this, c"textSize") != 0 { fit_text(this) }
-    if !is_demo() { use_shape(this) }
     let _ = mo(my(this, c"shapeKey"), c"setContentTintColor:", if shapes() && !is_demo() { red() } else { mist() })
-    let volumes = my(this, c"volumes")
-    for i in 0..count(volumes) { let _ = mf(item(volumes, i), c"setDoubleValue:", volume) }
-
-    let _ = Rt.send_osoo(m(cls(c"NSNotificationCenter"), c"defaultCenter"), Rt.sel(c"addObserver:selector:name:object:"), this, Rt.sel(c"ended:"), k(c"AVPlayerItemDidPlayToEndTimeNotification"), nil())
-    let _ = Rt.send_osoo(m(cls(c"NSNotificationCenter"), c"defaultCenter"), Rt.sel(c"addObserver:selector:name:object:"), this, Rt.sel(c"scrolled:"), k(c"NSViewBoundsDidChangeNotification"), m(my(this, c"homePage"), c"contentView"))
-    let _ = Rt.send_timer(cls(c"NSTimer"), Rt.sel(c"scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:"), 0.5, this, Rt.sel(c"tick:"), nil(), true)
+    show_volume(this, loudness())
     if is_demo() {
+        finish_start(this)
+        fit_shelves(this)
         start_demo(this)
         show_track(this)
+        show_window(this)
         return
     }
-    // The demo leaves these keys to the app that plays music.
-    let keys = m(cls(c"MPRemoteCommandCenter"), c"sharedCommandCenter")
-    for name in [c"togglePlayPauseCommand", c"playCommand", c"pauseCommand", c"nextTrackCommand", c"previousTrackCommand"] {
-        let _ = Rt.send_os(m(keys, name), Rt.sel(c"addTarget:action:"), this, Rt.sel(c"key:"))
-    }
-    start_scan(this)
+    keep_n(this, c"starting", 1)
     start_spotify(this)
-    show_section(this, if my(this, c"refresh").ok() { 10 } else { 0 })
+    // Home's cards need to know how wide the page is. The other page finds out once it is shown.
+    let home = my(this, c"refresh").ok()
+    if home {
+        add_home(this)
+        fit_shelves(this)
+    }
+    show_section(this, if home { 10 } else { 0 })
     show_lyrics(this, saved(c"lyrics").ok() && gi(saved(c"lyrics"), c"integerValue") == 1)
     show_track(this)
+    // It is there at once, instead of growing into place.
+    let _ = mi(my(this, c"window"), c"setAnimationBehavior:", 2)
+    show_window(this)
+    // No time at all, but only once this turn has put the window on screen.
+    let _ = Rt.send_timer(cls(c"NSTimer"), Rt.sel(c"scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:"), 0.0, this, Rt.sel(c"finish:"), nil(), false)
+}
+@c_fn("systole_finish")
+pub fn on_finish(this: Obj, cmd: Sel, timer: Obj) needs { Rt } {
+    finish_start(this)
+    let _ = mi(my(this, c"window"), c"setAnimationBehavior:", 0)
+    keep_n(this, c"starting", 0)
+    if my_n(this, c"section") == 0 { trending(this) }
+    start_scan(this)
+    // The parts that came later say what the window already does.
+    for name in [c"shuffles", c"repeats", c"hearts"] { let _ = keep(my(this, name), c"shows", nil()) }
+    keep_n(this, c"wasPlaying", -1)
+    show_names(this)
+    refresh(this)
+}
+/// The rest of the start: all that the first picture of the window doesn't show. The window comes sooner without it.
+fn finish_start(me: Obj) needs { Rt } {
+    let player = keep(me, c"player", m(new(c"AVQueuePlayer"), c"autorelease"))
+    let _ = mi(player, c"setActionAtItemEnd:", 1)
+    let _ = mo(player, c"setAudioOutputDeviceUniqueID:", output())
+    let _ = Rt.send_f32(player, Rt.sel(c"setVolume:"), (loudness() * loudness()).to_f32())
+    let _ = Rt.send_timer(cls(c"NSTimer"), Rt.sel(c"scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:"), 0.5, me, Rt.sel(c"tick:"), nil(), true)
+    add_home(me)
+    build_menu(me)
+    build_stage(me)
+    build_words(me, m(my(me, c"window"), c"contentView"))
+    build_popover(me)
+    // The mask is for keys going down.
+    let _ = keep(me, c"space", Rt.send_io(cls(c"NSEvent"), Rt.sel(c"addLocalMonitorForEventsMatchingMask:handler:"), 1024, make_block(Rt.press_cb().raw())))
+    // And the mask for the other buttons of a mouse.
+    let _ = keep(me, c"sides", Rt.send_io(cls(c"NSEvent"), Rt.sel(c"addLocalMonitorForEventsMatchingMask:handler:"), 33554432, make_block(Rt.side_cb().raw())))
+    // A text size of its own comes once the mini player is there too.
+    if my_n(me, c"textSize") != 0 { fit_text(me) }
+    show_volume(me, loudness())
+    let middle = m(cls(c"NSNotificationCenter"), c"defaultCenter")
+    let _ = Rt.send_osoo(middle, Rt.sel(c"addObserver:selector:name:object:"), me, Rt.sel(c"ended:"), k(c"AVPlayerItemDidPlayToEndTimeNotification"), nil())
+    let _ = Rt.send_osoo(middle, Rt.sel(c"addObserver:selector:name:object:"), me, Rt.sel(c"scrolled:"), k(c"NSViewBoundsDidChangeNotification"), m(my(me, c"homePage"), c"contentView"))
+    // The demo leaves the sound and these keys to the app that plays music.
+    if is_demo() { return }
+    use_shape(me)
+    let keys = m(cls(c"MPRemoteCommandCenter"), c"sharedCommandCenter")
+    for name in [c"togglePlayPauseCommand", c"playCommand", c"pauseCommand", c"nextTrackCommand", c"previousTrackCommand"] {
+        let _ = Rt.send_os(m(keys, name), Rt.sel(c"addTarget:action:"), me, Rt.sel(c"key:"))
+    }
 }
 
 /// What was changed last is written, and Soloist must not outlive the app that started it.
@@ -298,6 +331,7 @@ pub fn on_reopen(this: Obj, cmd: Sel, app: Obj, visible: bool) -> bool needs { R
 fn delegate() -> Obj needs { Rt } {
     let c = Rt.pair(cls(c"NSObject"), c"SystoleDelegate", 0)
     let _ = Rt.method_o(c, Rt.sel(c"applicationDidFinishLaunching:"), Rt.ready_cb(), c"v@:@")
+    let _ = Rt.method_o(c, Rt.sel(c"finish:"), Rt.finish_cb(), c"v@:@")
     let _ = Rt.method_o(c, Rt.sel(c"act:"), Rt.act_cb(), c"v@:@")
     let _ = Rt.method_o(c, Rt.sel(c"tick:"), Rt.tick_cb(), c"v@:@")
     let _ = Rt.method_o(c, Rt.sel(c"drawInMTKView:"), Rt.draw_cb(), c"v@:@")

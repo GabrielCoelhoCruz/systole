@@ -329,8 +329,8 @@ fn stage_button(me: Obj, icon: std.ffi.CStr, name: std.ffi.CStr, tag: i64) -> Ob
     let _ = mo(b, c"setContentTintColor:", foam())
     b
 }
-/// Built with the window, so that its names and controls are kept up to date with the others. The picture comes when it is opened.
-fn build_stage(me: Obj, whole: Obj) needs { Rt } {
+/// Built right after the window shows, so that its names and controls are kept up to date with the others. The picture comes when it is opened.
+fn build_stage(me: Obj) needs { Rt } {
     let stage = keep(me, c"stage", m(new(c"NSView"), c"autorelease"))
     paint(stage, ink(), 0.0)
     let sheet = keep(me, c"stageStill", m(new(c"NSView"), c"autorelease"))
@@ -360,7 +360,7 @@ fn build_stage(me: Obj, whole: Obj) needs { Rt } {
     let _ = mb(mo(m(word, c"centerXAnchor"), c"constraintEqualToAnchor:", m(stage, c"centerXAnchor")), c"setActive:", true)
     let _ = mb(Rt.send_of(m(word, c"topAnchor"), Rt.sel(c"constraintEqualToAnchor:constant:"), m(stage, c"topAnchor"), 44.0), c"setActive:", true)
     let _ = mb(stage, c"setHidden:", true)
-    fill(stage, whole)
+    fill(stage, m(my(me, c"window"), c"contentView"))
 }
 
 fn show_look(me: Obj, n: i64) needs { Rt } {

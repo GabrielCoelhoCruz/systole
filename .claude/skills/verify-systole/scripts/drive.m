@@ -292,9 +292,9 @@ __attribute__((constructor)) static void start(void) {
     Method delegate = class_getInstanceMethod(NSApplication.class, @selector(setDelegate:));
     void (*setDelegate)(id, SEL, id) = (void *)method_getImplementation(delegate);
     method_setImplementation(delegate, imp_implementationWithBlock(^(id s, id d) {
-        Method began = class_getInstanceMethod([d class], @selector(applicationDidFinishLaunching:));
+        Method began = class_getInstanceMethod([d class], NSSelectorFromString(@"finish:"));
         void (*begin)(id, SEL, id) = (void *)method_getImplementation(began);
-        method_setImplementation(began, imp_implementationWithBlock(^(id me, id note) { begin(me, @selector(applicationDidFinishLaunching:), note); listen_for_commands(); }));
+        method_setImplementation(began, imp_implementationWithBlock(^(id me, id note) { begin(me, NSSelectorFromString(@"finish:"), note); listen_for_commands(); }));
         setDelegate(s, @selector(setDelegate:), d);
     }));
 }

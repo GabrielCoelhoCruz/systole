@@ -558,6 +558,15 @@ fn home_page(me: Obj) -> Obj needs { Rt } {
     scroll
 }
 
+/// Puts Home into the window, once. It has the most views of all pages, so the window doesn't wait for it when another page shows first.
+fn add_home(me: Obj) needs { Rt } {
+    if my(me, c"homePage").ok() { return }
+    let home = home_page(me)
+    let _ = mb(home, c"setHidden:", my_n(me, c"section") != 10)
+    add(my(me, c"middle"), home)
+    track_width(home, my(me, c"middle"), 24.0)
+}
+
 // ---- Pages you open, and the way back.
 
 fn here(me: Obj) -> Obj needs { Rt } {
