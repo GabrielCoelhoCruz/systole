@@ -28,5 +28,5 @@ Preconditions: `--spotify` for the menu, as it needs playlists.
 ## Gotchas
 
 - The copy is never in front, so AppKit turns its menu bar off. `drive.m` looks up a key with ⌘ in the menu bar itself, asks the app whether the line works, and runs it. Everything else goes through AppKit.
-- A click on a row of the menu isn't covered, only Return.
+- `click` sends the mouse's down and up, and AppKit finds what is under it. A list only takes it in a window that counts as in front, so the copy says it is during a click.
 - That VoiceOver speaks the lit row isn't covered. `focus` proves the name of the field.

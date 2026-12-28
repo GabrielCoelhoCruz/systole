@@ -53,6 +53,7 @@ E
 | `play WORDS` | double-clicks the first song on screen whose row has these words |
 | `type TEXT` | types in the search field; `type` alone clears it |
 | `key ⌥⌘F`, `keys TEXT`, `side 3` | presses a key, types letter by letter, presses a side button of a mouse (3 back, 4 forward) |
+| `click WORDS`, `click at 40 700` | a click of the mouse on those words, or on a point from the top left of the window |
 | `expect TEXT`, `refuse TEXT` | wants the text on screen, or gone, within 5 seconds. Buttons are in quotes: `expect "Pause"` |
 | `rows`, `text`, `controls` | list the songs, all words and all controls on screen. Start here when a name isn't found |
 | `remember X`, `same X`, `differs X` | keep the order of the songs on screen and compare it later, also after a relaunch |

@@ -102,6 +102,23 @@ static void pressKey(NSString *word) {
     while ((next = [NSApp nextEventMatchingMask:NSEventMaskKeyDown untilDate:NSDate.distantPast inMode:NSDefaultRunLoopMode dequeue:YES])) [NSApp sendEvent:next];
     keyboard = NO;
 }
+// A click as the mouse sends it: down and up through the app's own queue. AppKit finds what is in front at that point, in the window's points.
+static NSString *clickAt(NSPoint spot) {
+    NSView *whole = roots().firstObject;
+    NSWindow *w = whole.window;
+    NSView *hit = [whole hitTest:[whole.superview convertPoint:spot fromView:nil]];
+    NSString *name = hit ? [NSString stringWithFormat:@"%@ \"%@\"", hit.className, nameOf(hit) ?: words(hit)] : nil;
+    keyboard = YES;
+    // A finger holds the button for a moment, and what a list listens with needs that. A button looks for the up itself meanwhile.
+    NSEvent *(^make)(NSEventType) = ^(NSEventType kind) { return [NSEvent mouseEventWithType:kind location:spot modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:w.windowNumber context:nil eventNumber:0 clickCount:1 pressure:kind == NSEventTypeLeftMouseDown]; };
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 60 * NSEC_PER_MSEC), dispatch_get_global_queue(0, 0), ^{ [NSApp postEvent:make(NSEventTypeLeftMouseUp) atStart:NO]; });
+    [NSApp sendEvent:make(NSEventTypeLeftMouseDown)];
+    NSDate *end = [NSDate dateWithTimeIntervalSinceNow:0.25];
+    NSEvent *next;
+    while ((next = [NSApp nextEventMatchingMask:NSEventMaskLeftMouseUp untilDate:end inMode:NSDefaultRunLoopMode dequeue:YES])) [NSApp sendEvent:next];
+    keyboard = NO;
+    return name;
+}
 // A press of a button at the side of a mouse: 3 is back, 4 is forward.
 static void pressSide(int64_t which) {
     NSWindow *w = roots().firstObject.window;
@@ -209,6 +226,19 @@ static void run(NSString *line) {
             return;
         }
         say([@"FAILED play: no row with " stringByAppendingString:rest]);
+    } else if ([verb isEqual:@"click"]) {
+        // "click Volume up" clicks on those words, the ones in front if they are there twice. "click at 40 700" is a point from the top left.
+        NSView *whole = roots().firstObject;
+        __block NSView *there = nil;
+        if (![rest hasPrefix:@"at "]) walk(whole, ^(NSView *v) { if ([v isKindOfClass:NSTextField.class] && [trim([(NSTextField *)v stringValue]) isEqual:rest]) there = v; });
+        NSArray *at = [rest componentsSeparatedByString:@" "];
+        NSRect seen = there.visibleRect;
+        NSPoint spot = there ? [there convertPoint:NSMakePoint(NSMidX(seen), NSMidY(seen)) toView:nil] : NSMakePoint([at[1 % at.count] doubleValue], whole.bounds.size.height - [at.lastObject doubleValue]);
+        if (!there && ![rest hasPrefix:@"at "]) { say([@"FAILED click: no words " stringByAppendingString:rest]); return; }
+        NSView *front = [whole hitTest:[whole.superview convertPoint:spot fromView:nil]];
+        if (there && ![there isDescendantOf:front]) { say([NSString stringWithFormat:@"FAILED click: something is over %@", rest]); return; }
+        NSString *hit = clickAt(spot);
+        say([NSString stringWithFormat:@"%@ click %@: %.0f %.0f on %@", hit ? @"ok" : @"FAILED", rest, spot.x, whole.bounds.size.height - spot.y, hit]);
     } else if ([verb isEqual:@"side"]) {
         pressSide(rest.integerValue);
         say([@"ok side " stringByAppendingString:rest]);
@@ -342,6 +372,11 @@ __attribute__((constructor)) static void start(void) {
     Method clicked = class_getInstanceMethod(NSTableView.class, @selector(clickedRow));
     NSInteger (*row)(id, SEL) = (void *)method_getImplementation(clicked);
     method_setImplementation(clicked, imp_implementationWithBlock(^NSInteger(id s) { return clickedRow >= 0 ? clickedRow : row(s, @selector(clickedRow)); }));
+    // A click on a window that isn't in front only brings it there, and the copy never is. So a click counts as one on the window in front.
+    SWAP(NSView.class, @selector(acceptsFirstMouse:), ^BOOL(id s, NSEvent *e) { return YES; });
+    Method key = class_getInstanceMethod(NSWindow.class, @selector(isKeyWindow));
+    BOOL (*isKey)(id, SEL) = (void *)method_getImplementation(key);
+    method_setImplementation(key, imp_implementationWithBlock(^BOOL(NSWindow *w) { return keyboard ? w == roots().firstObject.window : isKey(w, @selector(isKeyWindow)); }));
     // Requests go to a port of this Mac where nobody answers. Soloist's socket is another kind of task and isn't touched.
     Class net = [[NSURLSession sessionWithConfiguration:NSURLSessionConfiguration.ephemeralSessionConfiguration] class];
     Method ask = class_getInstanceMethod(net, @selector(dataTaskWithRequest:));

@@ -50,6 +50,57 @@ key ⌘K
 key ⌘3
 refuse "Command menu"
 expect 7 songs
+# With the mouse: the first row, and one that the wheel brings.
+press On this Mac
+key ⌘K
+expect Play or pause | Space
+click Play or pause
+refuse "Command menu"
+key ⌘K
+expect Play or pause | Space
+scroll -800
+expect Queue | Q
+click Favourites
+refuse "Command menu"
+expect Songs you like will be here
+# Beside the words of a row is still the row. Between the rows and the edge is neither a row nor outside.
+key ⌘K
+expect Play or pause | Space
+click at 354 187
+refuse "Command menu"
+key ⌘K
+expect Play or pause | Space
+click at 620 483
+expect "Command menu" has ""
+keys vol
+expect "Command menu" has "vol"
+click at 40 700
+refuse "Command menu"
+# The same with the largest text.
+key ⌘+
+key ⌘+
+key ⌘+
+key ⌘K
+shot large
+expect Play or pause | Space
+click Play or pause
+refuse "Command menu"
+key ⌘K
+expect Play or pause | Space
+scroll -800
+shot large-scrolled
+expect On this Mac | ⌘3
+click On this Mac
+refuse "Command menu"
+expect 7 songs
+key ⌘K
+click at 40 700
+refuse "Command menu"
+key ?
+shot large-keys
+# Cmd-0 closes the list and gives the text its first size back.
+key ⌘0
+refuse "All keys" has
 # The list of keys.
 menu All keys
 expect "All keys" has ""

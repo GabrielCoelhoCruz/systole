@@ -143,3 +143,14 @@ fn mute_and_back() needs { Rt } {
     save(c"beforeMute", nil())
     empty_player(me)
 }
+test "the command menu is as high as its rows, and never higher than the window" {
+    assert menu_height(3, 10, 34.0, 780.0) == 102.0
+    assert menu_height(40, 10, 34.0, 780.0) == 340.0
+    assert menu_height(0, 10, 34.0, 780.0) == 34.0
+    // The list of keys, with the largest text, in the smallest window.
+    for one in [(34.0f64, 780.0f64), (44.0, 780.0), (34.0, 680.0), (44.0, 680.0)] {
+        let high = menu_height(40, 14, one.0, one.1)
+        assert high + MENU_AROUND <= one.1
+        assert high + MENU_AROUND + one.0 > one.1 || high == 14.0 * one.0
+    }
+}
