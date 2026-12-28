@@ -53,7 +53,7 @@ press On this Mac
 key V
 expect Ridges
 key ↓
-expect Flow
+expect Words
 key Escape
 refuse "Close the visualizer"
 key V
