@@ -31,12 +31,6 @@ fn remember(mut past: Vec<f32>, parts: Vec<f32>, dt: f32) {
 const VERSE_W: i64 = 1536
 const VERSE_H: i64 = 768
 
-/// Which line is sung at `now`, or -1 before the first.
-fn line_at(starts: Vec<f64>, now: f64) -> i64 {
-    let line: i64 = -1
-    for i in 0..starts.len() { if starts[i] <= now { line = i.to_i64() } }
-    line
-}
 /// Where each of at most `n` rows begins, so that the longest is as short as can be. The words have these widths.
 fn row_starts(widths: Vec<u64>, n: u64) -> Vec<u64> {
     let low: u64 = 0

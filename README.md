@@ -6,7 +6,7 @@ It plays Spotify through Spotify's own engine, so it doesn't need librespot, whi
 
 ![The visualizer, in the colours of the cover, with invented music](docs/visualizer.jpg)
 
-Five looks that move with the music, in the colours of the cover. Press V.
+Six looks that move with the music, in the colours of the cover. One of them, Words, draws the line being sung. Press V.
 
 ![Systole's Home, with invented music](docs/home.png)
 
@@ -22,9 +22,9 @@ Five looks that move with the music, in the colours of the cover. Press V.
 | Play on other devices | Yes | No |
 | Player in the menu bar | Yes | No |
 | Music without an account | Your files and Audius | Your files |
-| Visualizer | Five looks | Five looks, and your own |
+| Visualizer | Six looks, one of them the lyrics | Five looks, and your own |
 | Ten-band equalizer | Yes | Yes |
-| Lyrics in time | Yes, from LRCLIB | Yes, from Spotify |
+| Lyrics in time | Yes, from LRCLIB, on a page of their own | Yes, from Spotify |
 | Sleep timer | Yes | No |
 | Sort a list and find in it | Yes | Yes |
 | Undo, command menu | No | Yes |
