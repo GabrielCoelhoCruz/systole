@@ -1,0 +1,160 @@
+/// The five looks of the visualizer. Each is one small program for the graphics chip, in Metal's language, that says the colour of a
+/// point from the music. `stage.blood` hands them the numbers of `Look`.
+namespace systole
+
+const LOOKS: str = """
+#include <metal_stdlib>
+using namespace metal;
+
+struct Look {
+    float4 box;   // width and height, seconds, seconds that run with the music
+    float4 beat;  // bass, middle, high, kick
+    float4 more;  // level, which look, how far it has faded in, 1 to swap red and blue
+    float4 a, b, c; // the cover's colours
+    float4 parts[16];
+};
+struct Point { float4 at [[position]]; };
+vertex Point whole(uint i [[vertex_id]]) { return Point{float4(float2((i << 1) & 2, i & 2) * 2 - 1, 0, 1)}; }
+
+static float part(constant Look &s, float x) {
+    x = clamp(x, 0.0, 1.0) * 62.99;
+    uint i = uint(x);
+    return mix(s.parts[i / 4][i % 4], s.parts[(i + 1) / 4][(i + 1) % 4], smoothstep(0.0, 1.0, fract(x)));
+}
+static float3 tone(constant Look &s, float x) {
+    x = fract(x) * 3;
+    return x < 1 ? mix(s.a.rgb, s.b.rgb, x) : x < 2 ? mix(s.b.rgb, s.c.rgb, x - 1) : mix(s.c.rgb, s.a.rgb, x - 2);
+}
+static float hash(float2 p) { p = fract(p * float2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+static float2 hash2(float2 p) { return float2(hash(p), hash(p + 17.7)); }
+static float noise(float2 p) {
+    float2 i = floor(p), f = fract(p);
+    f = f * f * (3 - 2 * f);
+    return mix(mix(hash(i), hash(i + float2(1, 0)), f.x), mix(hash(i + float2(0, 1)), hash(i + float2(1, 1)), f.x), f.y);
+}
+
+// ---- Flow: a thick liquid under a lamp, with a cell in the middle that takes the shape of the sound.
+static float cell(constant Look &s, float2 p) {
+    float way = abs(atan2(p.x, p.y)) / M_PI_F;
+    return length(p) - (0.36 + 0.10 * s.beat.x + 0.05 * s.beat.w + 0.13 * (part(s, way * 0.85) - 0.3));
+}
+static float liquid(constant Look &s, float2 p) {
+    float t = s.box.w * 0.55, d = cell(s, p);
+    float2 q = p * 1.25 + p / (0.5 + dot(p, p)) * 0.35;
+    for (float k = 1; k < 6; k++) {
+        q.x += (0.62 + 0.12 * s.beat.y) / k * sin(k * 1.75 * q.y + t * 0.9 + 0.7 * k);
+        q.y += 0.58 / k * cos(k * 1.55 * q.x - t * 0.7 + 1.9 * k);
+    }
+    float h = 0.5 + 0.5 * sin(1.6 * q.x + 1.2 * q.y);
+    return h * smoothstep(-0.02, 0.35, d) + 0.75 * exp(-140 * d * d);
+}
+static float3 flow(constant Look &s, float2 p) {
+    float e = 0.004, h = liquid(s, p);
+    float3 n = normalize(float3(h - liquid(s, p + float2(e, 0)), h - liquid(s, p + float2(0, e)), e * 2.6));
+    float3 lamp = normalize(float3(-0.45, 0.7, 0.62));
+    float light = max(dot(n, lamp), 0.0), shine = pow(max(dot(reflect(-lamp, n), float3(0, 0, 1)), 0.0), 26.0);
+    float d = cell(s, p);
+    float3 body = tone(s, h * 0.45 + 0.12 * length(p) + s.box.w * 0.012);
+    float3 out = body * (0.03 + 0.95 * light * smoothstep(0.10, 0.85, h)) + shine * mix(body, float3(1), 0.72) * 0.85;
+    out += s.a.rgb * exp(-abs(d) * 26) * (0.35 + 0.9 * s.beat.w);
+    return out * smoothstep(-0.16, 0.05, d) + s.b.rgb * 0.16 * s.beat.x * smoothstep(0.0, -0.3, d);
+}
+
+// ---- Heart: it beats with the bass and sends rings out, one for each part of the sound.
+static float heart(float2 p) {
+    p.x = abs(p.x);
+    if (p.x + p.y > 1) return length(p - float2(0.25, 0.75)) - 0.35355;
+    float2 q = p - float2(0, 1), r = p - 0.5 * max(p.x + p.y, 0.0);
+    return sqrt(min(dot(q, q), dot(r, r))) * sign(p.x - p.y);
+}
+static float3 hearts(constant Look &s, float2 p) {
+    float big = 0.84 + 0.10 * s.beat.x + 0.10 * s.beat.w;
+    float2 q = (p + float2(0, 0.06)) / big + float2(0, 0.55);
+    float d = heart(q);
+    float ring = fract(d * 9 - s.box.w * 0.5), which = floor(d * 9 - s.box.w * 0.5);
+    float line = smoothstep(0.5, 0.5 - fwidth(d * 9) * 1.5 - 0.06, abs(ring - 0.5) * (1.1 + 1.9 * (1 - part(s, d * 0.62))));
+    float3 out = tone(s, which * 0.07) * line * part(s, d * 0.62) * exp(-d * 0.9) * 0.85 * step(0.0, d);
+    float2 e = float2(0.02, 0);
+    float in = smoothstep(0.0, -0.30, d);
+    float3 n = normalize(float3(heart(q + e.xy) - heart(q - e.xy), heart(q + e.yx) - heart(q - e.yx), 0.012 + 0.10 * in));
+    float light = max(dot(n, normalize(float3(-0.5, 0.75, 0.55))), 0.0);
+    float veins = pow(1 - abs(2 * noise(q * 5 + noise(q * 9 + s.box.w * 0.3) * 1.6) - 1), 9.0);
+    float3 meat = s.a.rgb * (0.16 + 0.85 * light) + s.b.rgb * veins * (0.10 + 0.55 * s.beat.y) + pow(light, 22.0) * 0.75;
+    out = mix(out, meat, smoothstep(fwidth(d), -fwidth(d), d));
+    return out + s.a.rgb * exp(-abs(d) * 9) * (0.12 + 0.55 * s.beat.w);
+}
+
+// ---- Groove: a record seen from its edge, lit by what is cut into it.
+static float3 groove(constant Look &s, float2 p) {
+    float3 eye = float3(0, 1.35 + 0.05 * s.beat.w, -1.85), way = normalize(float3(p.x, p.y - 1.08, 1.55));
+    float3 back = tone(s, p.x * 0.18 + s.box.w * 0.02) * exp(-abs(p.y - 0.95) * 2.2) * (0.08 + 0.30 * s.more.x);
+    if (way.y > -0.02) return back;
+    float2 q = (eye - way * (eye.y / way.y)).xz;
+    float r = length(q), turn = atan2(q.y, q.x) + s.box.z * 0.55, edge = 1.42;
+    if (r > edge) return back + tone(s, 0.1) * exp(-(r - edge) * 7) * (0.16 + 0.5 * s.beat.w);
+    float x = (r - 0.46) / (edge - 0.46), hot = part(s, 1 - x);
+    float fine = r * 150, wide = fwidth(fine), cut = mix(0.5 + 0.5 * cos(fine * 6.2831), 0.5, smoothstep(0.25, 0.8, wide));
+    float sheen = pow(abs(cos(atan2(q.y, q.x) - 1.15)), 26.0) + 0.5 * pow(abs(cos(atan2(q.y, q.x) - 2.35 + 0.05 * sin(turn))), 60.0);
+    float wave = 0.5 + 0.5 * sin(turn * 9 + r * 40 + noise(float2(cos(turn), sin(turn)) * 4 + r * 9) * 5);
+    float3 out = float3(0.012) + tone(s, x * 0.6 + 0.05) * hot * hot * (0.18 + 0.95 * wave) * (0.35 + 0.65 * cut) + (0.10 + 0.25 * cut) * sheen * mix(float3(1), s.b.rgb, 0.45);
+    if (r < 0.46) {
+        out = s.a.rgb * (0.42 + 0.25 * sheen + 0.35 * s.beat.w) * (0.9 + 0.1 * step(0.02, abs(r - 0.40)));
+        out = mix(out, s.c.rgb, smoothstep(0.012, 0.0, abs(r - 0.30 - 0.05 * (part(s, abs(fract(turn / 6.2831) * 2 - 1)) - 0.2))));
+        out *= smoothstep(0.045, 0.06, r);
+    }
+    return out * smoothstep(edge, edge - 0.02, r);
+}
+
+// ---- Veins: a flight through a vessel. Its walls light up where the pulse passes.
+static float3 veins(constant Look &s, float2 p) {
+    p += 0.13 * float2(sin(s.box.w * 0.31), cos(s.box.w * 0.23));
+    float r = length(p) * (1 + 0.10 * sin(3 * atan2(p.y, p.x) + s.box.w * 0.4)), z = 0.42 / max(r, 0.02) + s.box.w * 1.5;
+    float2 q = float2(atan2(p.y, p.x) / 6.28318 * 7, z), home = floor(q);
+    float one = 9, two = 9, id = 0;
+    for (int i = -1; i < 2; i++) for (int j = -1; j < 2; j++) {
+        float2 c = home + float2(i, j), k = float2(c.x - 7 * floor(c.x / 7), c.y);
+        float2 at = c + 0.5 + 0.38 * sin(6.2831 * hash2(k) + s.box.w * 0.5) - q;
+        float d = dot(at, at);
+        if (d < one) { two = one; one = d; id = hash(k); } else if (d < two) two = d;
+    }
+    float edge = sqrt(two) - sqrt(one), far = smoothstep(0.02, 0.55, r);
+    float wave = pow(0.5 + 0.5 * cos((z - s.box.w * 4.2) * 1.05), 7.0);
+    float wall = exp(-edge * 11), mine = part(s, id);
+    float3 out = tone(s, id * 0.5 + z * 0.02) * (wall * (0.35 + 1.5 * wave * (0.3 + s.beat.x)) + smoothstep(0.1, 0.9, edge) * mine * mine * 0.55);
+    out += pow(wall, 5.0) * wave * 0.5 * (0.4 + s.beat.w);
+    out = out * far * exp(-0.10 / max(r, 0.05)) * 1.5;
+    return out + s.b.rgb * exp(-r * 9) * (0.12 + 0.75 * s.beat.w + 0.3 * s.beat.x);
+}
+
+// ---- Ridges: line behind line, each a cut through the sound.
+static float3 ridges(constant Look &s, float2 p) {
+    float3 out = tone(s, 0.15) * exp(-length(p - float2(0, 0.45)) * 2.4) * (0.05 + 0.3 * s.beat.x);
+    const int rows = 30;
+    for (int i = 0; i < rows; i++) { // from the back to the front
+        float near = float(i) / (rows - 1), wide = mix(0.62, 1.12, near), x = p.x / wide;
+        float base = mix(0.52, -0.80, pow(near, 1.15)), old = floor(s.box.w * 3) - (rows - i), slide = fract(s.box.w * 3);
+        float hill = exp(-x * x * 4.2);
+        float rough = mix(noise(float2(x * 9 + 40, old * 1.7)), noise(float2(x * 9 + 40, (old + 1) * 1.7)), slide);
+        float fine = noise(float2(x * 34, old + slide));
+        float y = base + hill * (0.035 + 0.62 * part(s, abs(x) * 0.8 + 0.12 * rough) * (0.25 + 0.75 * rough) + 0.05 * fine * s.beat.z) * mix(0.75, 1.15, near) + 0.004 * fine;
+        float d = p.y - y, thin = fwidth(p.y) * 1.3 + 0.0012;
+        float slope = 1 / sqrt(1 + pow(dfdx(y) / max(fwidth(p.x), 1e-5), 2.0));
+        if (d < 0) out = float3(0.006) + tone(s, near * 0.4) * 0.10 * hill * exp(d * 9);
+        float line = smoothstep(thin * 1.6, 0.0, abs(d) * slope), glow = exp(-abs(d) * slope * 60) * 0.22;
+        out += mix(tone(s, 0.05 + near * 0.5), float3(1), 0.25) * (line + glow) * (0.22 + 0.78 * near) * (0.30 + 0.9 * hill) * smoothstep(1.05, 0.9, abs(x));
+    }
+    return out;
+}
+
+fragment float4 colour(Point in [[stage_in]], constant Look &s [[buffer(0)]]) {
+    float2 size = s.box.xy, p = (in.at.xy * 2 - size) / min(size.x, size.y);
+    p.y = -p.y;
+    int which = int(s.more.y + 0.5);
+    float3 out = which == 0 ? flow(s, p) : which == 1 ? hearts(s, p) : which == 2 ? groove(s, p) : which == 3 ? veins(s, p) : ridges(s, p);
+    float2 v = in.at.xy / size - 0.5;
+    out *= (1 - 0.75 * dot(v, v)) * s.more.z;
+    out = (out * (2.51 * out + 0.03)) / (out * (2.43 * out + 0.59) + 0.14); // film's soft shoulder: bright spots keep their colour
+    out = pow(clamp(out, 0.0, 1.0), float3(0.90)) + (hash(in.at.xy + fract(s.box.z)) - 0.5) / 180; // a little grain hides the steps in dark colours
+    return float4(s.more.w > 0.5 ? out.bgr : out, 1);
+}
+"""

@@ -793,6 +793,7 @@ pub fn on_tick(this: Obj, cmd: Sel, timer: Obj) needs { Rt } {
     tick_likes(this)
     tick_missed(this)
     tick_sleep(this)
+    tick_stage(this)
     tick_finder(this)
     ask_clock(this)
     note_heard(this)

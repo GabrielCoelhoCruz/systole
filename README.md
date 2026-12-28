@@ -16,6 +16,10 @@ A full window, a small player in the menu bar, and no web page inside.
 
 The whole player again, one click away in the menu bar.
 
+![The visualizer, in the colours of the cover, with invented music](docs/visualizer.jpg)
+
+Five looks that move with the music, in the colours of the cover. Press V.
+
 ## The numbers
 
 | | Systole | Spotify 1.3.14 |
@@ -55,6 +59,9 @@ check on your own Mac.
 - **Forgotten music.** Home brings back songs you used to love and likes you forgot.
 - **Your top music.** The songs and artists you played most in the last 4 weeks, 6 months or year.
 - **Where it plays from.** Under the song, the playlist, album or artist it was started from, one click away.
+- **A visualizer** (V) that fills the window: Flow, Heart, Groove, Veins and Ridges. Up and down change the look. With Reduce
+  Motion on, it moves slowly and without flashes.
+- **An equalizer** (E) with ten bands and ready-made curves, for Spotify's songs too.
 - **Lyrics in time** (Cmd-L), with the line being sung in the menu bar.
 - **A sleep timer**: 15, 30 or 60 minutes with a fade, or after this song.
 - **Your playlists, all of them yours to change.** Drag songs into a new order, or onto a playlist in the sidebar. The pencil
@@ -89,12 +96,19 @@ keychain. The Client ID isn't a secret.
 
 ## What it can't do
 
-Spotify's public tools for other apps leave these out: downloads for offline, crossfade, the equalizer,
+Spotify's public tools for other apps leave these out: downloads for offline, crossfade,
 music videos, DJ, Blend, Jam, friends' activity, radio and podcast speed.
 They also can't make a playlist private, and a search stops at about 20 songs.
 
 Spotify also keeps Discover Weekly, Daily Mix, its recommendations and related artists from personal
 apps, so Home works its suggestions out from your recent plays, top songs and top artists.
+
+## Letting Systole hear Spotify's songs
+
+Spotify's player is a program of its own, so the visualizer and the equalizer need macOS's permission to hear it. macOS asks
+the first time you use one of them with a Spotify song. If you said no, allow it in System Settings, Privacy & Security, under
+System Audio Recording. Systole hears only that player, only while one of the two is on, and keeps and sends nothing. Your
+own files and Audius need no permission.
 
 ## What leaves this Mac
 
@@ -118,12 +132,12 @@ can't touch those of the Systole you use.
 
 ## How it works
 
-`cocoa.blood` calls the Objective-C runtime directly, with no Swift, and no C but the names in `names.c`. `player.blood` has the
+`cocoa.blood` calls the Objective-C runtime directly, with no Swift. The only C is the names in `names.c`, and `ear.m`, which runs on macOS's sound threads. `player.blood` has the
 catalogue and playback, `net.blood` asks again when a server goes silent, `stuck.blood` does that for a song that plays, `scan.blood` the music on this Mac, `saves.blood` the files that keep the queue, Favourites, the songs heard and Liked songs, `spotify.blood` runs Soloist and talks to the Web API, `lists.blood`
 keeps the lists you opened in memory and checks them when you open them again, `home.blood`
 has Home and the album and artist pages, `extras.blood` the listening memory, lyrics and sleep timer, `library.blood`
 everything that changes your Spotify library, `edit.blood` picking songs and editing a playlist, `sound.blood` this Mac's
-outputs and loudness, `view.blood` the window and the popover, and `queue.blood`
+outputs and loudness, `ear.blood` what the music does, `shape.blood` the equalizer, `stage.blood` and `looks.blood` the visualizer, `view.blood` the window and the popover, and `queue.blood`
 the queue rules, which `blood test` checks.
 
 The idea of a tiny native player in the menu bar comes from [busic](https://github.com/maria-rcks/busic).

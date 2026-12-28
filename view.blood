@@ -825,6 +825,11 @@ fn player_bar(me: Obj) -> Obj needs { Rt } {
     let moon = keep(me, c"moon", button(me, c"moon.zzz", c"Sleep timer", 13.0, 53, 26.0))
     let _ = mo(moon, c"setContentTintColor:", mist())
     add(right, moon)
+    for one in [(c"shapeKey", c"slider.vertical.3", c"Equalizer", 203i64), (c"stageKey", c"waveform", c"Visualizer", 200i64)] {
+        let b = keep(me, one.0, button(me, one.1, one.2, 13.0, one.3, 26.0))
+        let _ = mo(b, c"setContentTintColor:", mist())
+        add(right, b)
+    }
     let speaker = mo(cls(c"NSImageView"), c"imageViewWithImage:", symbol(c"speaker.wave.2.fill", c"Volume", 11.0))
     let _ = mo(speaker, c"setContentTintColor:", mist())
     add(right, speaker)
@@ -1145,6 +1150,7 @@ fn build_window(me: Obj) needs { Rt } {
     add(whole, bar)
     track_width(root, whole, 0.0)
     track_width(bar, whole, 0.0)
+    build_stage(me, whole)
     let _ = mo(w, c"setContentView:", whole)
     let _ = Rt.send_ff(w, Rt.sel(c"setContentSize:"), 1240.0, 780.0)
     let _ = m(w, c"center")

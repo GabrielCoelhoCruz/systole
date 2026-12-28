@@ -21,7 +21,8 @@ You don't need Spotify: the demo runs with invented music and no network.
    ./build.sh && Systole.app/Contents/MacOS/systole --demo home
    ```
 
-   The other scenes are `forgotten`, `likes`, `artist`, `podcasts`, `top` and `tiny`, the menu bar player.
+   The other scenes are `forgotten`, `likes`, `artist`, `podcasts`, `top`, `tiny`, the menu bar player, and the
+   visualizer's `flow`, `heart`, `groove`, `veins` and `ridges`.
 3. Make your change. [How it works](README.md#how-it-works) says which file does what.
 4. Run the checks. All three should pass:
 
@@ -36,7 +37,7 @@ For something large, open an issue first so we can agree on the direction.
 
 ## What fits
 
-- Systole stays small and native: no web view, and no Swift or C in the app.
+- Systole stays small and native: no web view, no Swift, and no C beyond what macOS's sound threads need (`ear.m`).
 - It uses only Spotify's public tools: Soloist and the Web API. Changes that call Spotify's private APIs, download songs or
   get around Premium won't be merged.
 - What you listen to stays on your Mac. Anything new that sends data out needs to be off by default and explained in the README.

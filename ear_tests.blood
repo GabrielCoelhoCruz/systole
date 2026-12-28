@@ -1,0 +1,154 @@
+/// What the visualizer makes of a sound, the colours it takes from a cover, and what the equalizer does to samples.
+namespace systole
+
+fn still_sense() -> Sense { Sense { parts: Vec.filled(PARTS, 0.0) } }
+fn hum(hz: f64, strong: f64, n: u64) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for i in 0..n { out.push((strong * (6.283185307179586 * hz * i.to_f64() / 44100.0).sin()).to_f32()) }
+    out
+}
+/// The same on the left and on the right.
+fn both(one: Vec<f32>) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for x in one {
+        out.push(x)
+        out.push(x)
+    }
+    out
+}
+fn strongest(v: Vec<f32>) -> u64 {
+    let best: u64 = 0
+    for i in 0..v.len() { if v[i] > v[best] { best = i } }
+    best
+}
+fn peak(v: Vec<f32>, from: u64) -> f64 {
+    let most: f32 = 0.0
+    for i in from..v.len() { most = std.num.max(most, std.num.max(v[i], -v[i])) }
+    most.to_f64()
+}
+
+test "a tone shows where it is, as strong as it is" {
+    let all = spectrum(hum(1000.0, 0.5, LOOK))
+    // 1000 Hz lies between the places for 990.5 and 1012 Hz.
+    assert strongest(all) == 46
+    assert all[46] > 0.4 && all[46] < 0.52
+    assert all[200] < 0.001
+}
+
+test "low, middle and high sounds move parts of their own" {
+    for one in [(80.0f64, 0u64), (700.0, 1), (6000.0, 2)] {
+        let s = still_sense()
+        for _i in 0..30 { s.take(hum(one.0, 0.3, LOOK), 44100, 0.016) }
+        let three: Vec<f32> = [s.bass, s.mid, s.high]
+        assert strongest(three) == one.1
+    }
+}
+
+test "a quiet song moves as much as a loud one, and silence comes to rest" {
+    let loud = still_sense()
+    let quiet = still_sense()
+    for _i in 0..60 {
+        loud.take(hum(100.0, 0.9, LOOK), 44100, 0.016)
+        quiet.take(hum(100.0, 0.05, LOOK), 44100, 0.016)
+    }
+    assert loud.bass - quiet.bass < 0.02 && quiet.bass - loud.bass < 0.02
+    let before = loud.flow
+    for _i in 0..120 { loud.take([], 0, 0.016) }
+    assert loud.level < 0.01 && loud.kick < 0.01
+    // It never stands quite still.
+    assert loud.flow > before
+}
+
+test "the drum of a song of 120 beats is felt twice a second" {
+    let s = still_sense()
+    let felt: i64 = 0
+    for i in 0..240 {
+        s.take(made_up(i.to_f64() / 60.0), 44100, 0.0166)
+        if i >= 60 && s.kick > 0.999 { felt += 1 }
+    }
+    // Three seconds: the first is for getting used to how loud it is.
+    assert felt >= 5 && felt <= 7
+}
+
+test "a look at the sound survives being kept as numbers" {
+    let s = still_sense()
+    s.take(made_up(1.0), 44100, 0.016)
+    let kept = s.numbers()
+    assert kept.len() == KEPT
+    let again = sense_of(kept)
+    assert again.parts[3] == s.parts[3] && again.flow == s.flow && again.loudest == s.loudest && again.kick == s.kick
+}
+
+/// So many pixels of one colour.
+fn dots(n: u64, r: u8, g: u8, b: u8) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for _i in 0..n { for x in [r, g, b, 255u8] { out.push(x) } }
+    out
+}
+
+test "the colours are those there is most of, bright enough to light a dark picture" {
+    let px = dots(900, 10, 20, 90)
+    for x in dots(400, 200, 120, 20) { px.push(x) }
+    for x in dots(3000, 128, 128, 128) { px.push(x) }
+    let c = main_colours(px)
+    assert c.len() == 9
+    // The dark blue is brighter now, and both are there.
+    let blue = if c[2] > c[0] { 0u64 } else { 3u64 }
+    assert c[blue + 2] > 0.9 && c[blue] < 0.2
+    assert c[3 - blue] > 0.9 && c[3 - blue + 2] < 0.2
+}
+
+test "a cover without colour, or none at all, gets red" {
+    for px in [dots(5000, 90, 90, 90), dots(0, 0, 0, 0)] {
+        let c = main_colours(px)
+        assert c.len() == 9 && c[0] > 0.9 && c[1] < 0.3
+    }
+}
+
+test "a flat equalizer changes no bit" {
+    provide { Rt } {
+        let was = both(hum(440.0, 0.7, 4096))
+        let now = was.clone()
+        Rt.ear_curve(Vec.filled<f32>(10, 0.0), true)
+        Rt.ear_try(mut now, 44100.0, false)
+        let alike = true
+        for i in 0..was.len() { if was[i] != now[i] { alike = false } }
+        assert alike
+        // Turned off, a bent curve changes nothing either.
+        Rt.ear_curve(Vec.filled<f32>(10, 9.0), false)
+        Rt.ear_try(mut now, 44100.0, false)
+        for i in 0..was.len() { if was[i] != now[i] { alike = false } }
+        assert alike
+    }
+}
+
+test "a band lifts its own tones against the others, and nothing clips" {
+    provide { Rt } {
+        // 1K up by 12: the tones there keep their strength, as all is made quieter by 12 first.
+        Rt.ear_curve([0.0, 0.0, 0.0, 0.0, 0.0, 12.0, 0.0, 0.0, 0.0, 0.0], true)
+        let near = both(hum(1000.0, 0.5, 44100))
+        Rt.ear_try(mut near, 44100.0, false)
+        assert peak(near, 60000) > 0.46 && peak(near, 60000) < 0.54
+        let far = both(hum(60.0, 0.5, 44100))
+        Rt.ear_try(mut far, 44100.0, false)
+        assert peak(far, 60000) > 0.11 && peak(far, 60000) < 0.15
+        // Everything up, and a song as loud as can be.
+        Rt.ear_curve(Vec.filled<f32>(10, 12.0), true)
+        let loud = both(made_up(0.0))
+        for x in loud.clone() { loud.push(x) }
+        for i in 0..loud.len() { loud[i] = std.num.clamp(loud[i] * 4.0, -1.0, 1.0) }
+        Rt.ear_try(mut loud, 44100.0, false)
+        assert peak(loud, 0) <= 0.981
+        Rt.ear_curve(Vec.filled<f32>(10, 0.0), false)
+    }
+}
+
+test "each ready-made curve is known by its values" {
+    for n in 0..curve_names().len() {
+        assert curve(n).len() == 10
+        assert curve_of(curve(n)) == n.to_i64()
+    }
+    let own = curve(1)
+    own[9] = 3.0
+    assert curve_of(own) == -1
+}

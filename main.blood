@@ -5,7 +5,7 @@ namespace systole
 @c_fn("systole_act")
 pub fn on_act(this: Obj, cmd: Sel, sender: Obj) needs { Rt } {
     let tag = gi(sender, c"tag")
-    if tag >= 90 { library_act(this, tag, sender) }
+    if tag >= 200 { stage_act(this, tag, sender) } else if tag >= 90 { library_act(this, tag, sender) }
     if tag == 1 { toggle(this) }
     if tag == 2 { advance(this, false) }
     if tag == 3 { back(this) }
@@ -192,9 +192,13 @@ fn build_menu(me: Obj) needs { Rt } {
     wire(me, menu_item(play, c"Same loudness for every Spotify song", c"act:", c""), 120)
     wire(me, menu_item(play, c"Mini player", c"act:", c"j"), 26)
     wire(me, menu_item(play, c"Lyrics", c"act:", c"l"), 52)
+    wire(me, menu_item(play, c"Visualizer", c"act:", c""), 200)
+    wire(me, menu_item(play, c"Equalizer", c"act:", c""), 203)
     let window = m(mo(m(cls(c"NSMenu"), c"alloc"), c"initWithTitle:", k(c"Window")), c"autorelease")
     let _ = menu_item(window, c"Close", c"performClose:", c"w")
     let _ = menu_item(window, c"Minimize", c"performMiniaturize:", c"m")
+    // Control and command.
+    let _ = mi(menu_item(window, c"Full Screen", c"toggleFullScreen:", c"f"), c"setKeyEquivalentModifierMask:", 1310720)
     for sub in [app, edit, play, window] { let _ = mo(menu_item(bar, c"", c"", c""), c"setSubmenu:", sub) }
     let _ = mo(m(cls(c"NSApplication"), c"sharedApplication"), c"setMainMenu:", bar)
 }
@@ -233,6 +237,8 @@ pub fn on_ready(this: Obj, cmd: Sel, note: Obj) needs { Rt } {
     build_menu(this)
     build_window(this)
     build_popover(this)
+    if !is_demo() { use_shape(this) }
+    let _ = mo(my(this, c"shapeKey"), c"setContentTintColor:", if shapes() && !is_demo() { red() } else { mist() })
     let volumes = my(this, c"volumes")
     for i in 0..count(volumes) { let _ = mf(item(volumes, i), c"setDoubleValue:", volume) }
 
@@ -276,6 +282,9 @@ fn delegate() -> Obj needs { Rt } {
     let _ = Rt.method_o(c, Rt.sel(c"applicationDidFinishLaunching:"), Rt.ready_cb(), c"v@:@")
     let _ = Rt.method_o(c, Rt.sel(c"act:"), Rt.act_cb(), c"v@:@")
     let _ = Rt.method_o(c, Rt.sel(c"tick:"), Rt.tick_cb(), c"v@:@")
+    let _ = Rt.method_o(c, Rt.sel(c"drawInMTKView:"), Rt.draw_cb(), c"v@:@")
+    let _ = Rt.method_o(c, Rt.sel(c"mtkView:drawableSizeWillChange:"), Rt.still_cb(), c"v@:@{CGSize=dd}")
+    let _ = Rt.method_o(c, Rt.sel(c"still:"), Rt.still_cb(), c"v@:@")
     let _ = Rt.method_o(c, Rt.sel(c"look:"), Rt.look_cb(), c"v@:@")
     let _ = Rt.method_o(c, Rt.sel(c"windowDidResize:"), Rt.resized_cb(), c"v@:@")
     let _ = Rt.method_o(c, Rt.sel(c"scrolled:"), Rt.scrolled_cb(), c"v@:@")

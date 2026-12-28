@@ -1,0 +1,21 @@
+# Needs --tones: Copper Sky has 125 Hz and 1 kHz, equally strong.
+press On this Mac
+play Copper Sky
+expect "Pause"
+press Equalizer
+expect "Equalizer on"
+shot sliders
+# 1 kHz up by 12: it stays as strong as it was, and the rest is 12 lower.
+slide 1K hertz 12
+wait 1
+hears 1000 -26 -16
+hears 125 -40 -28
+shot bent
+slide 1K hertz 0
+wait 1
+menu Equalizer
+press Visualizer
+wait 1
+# Flat again: both as they were.
+hears 1000 -26 -14
+hears 125 -26 -14

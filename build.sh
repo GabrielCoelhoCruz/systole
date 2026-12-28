@@ -29,6 +29,7 @@ cat > $app/Info.plist <<P
 <key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSLocalNetworkUsageDescription</key><string>Spotify apps on your network find Systole, so you can pick it as a device.</string>
+<key>NSAudioCaptureUsageDescription</key><string>Systole hears the Spotify songs it plays, for its visualizer and equalizer. Nothing is recorded or sent anywhere.</string>
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 </dict></plist>
 P
