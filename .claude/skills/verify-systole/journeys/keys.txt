@@ -30,9 +30,19 @@ key Q
 expect Playing from On this Mac
 expect 7 songs
 shot queue
+# The lyrics page. The command menu is over it, and a place closes it.
 key L
-expect "Lyrics" on
+expect "Close the lyrics"
+key ⌘K
+expect "Command menu" has ""
+shot over-lyrics
+key Escape
+expect "Close the lyrics"
 key L
+refuse "Close the lyrics"
+key L
+key ⌘3
+refuse "Close the lyrics"
 key ⌘1
 expect Choose Connect Spotify
 key ⌘2
