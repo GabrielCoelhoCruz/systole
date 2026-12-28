@@ -118,28 +118,28 @@ test "the list of keys has only what has a key" {
     }
 }
 
-test "mute goes to silence and back to how loud it was" {
-    provide { Rt } {
-        let me = line_app()
-        let before = saved(c"volume")
-        set_volume(me, 0.6)
-        mute(me)
-        assert loudness() == 0.0
-        mute(me)
-        assert loudness() == 0.6
-        // Turned up by hand meanwhile, it is that loudness that comes back.
-        mute(me)
-        set_volume(me, 0.3)
-        mute(me)
-        assert loudness() == 0.0
-        mute(me)
-        assert loudness() == 0.3
-        louder(me, 0.9)
-        assert loudness() == 1.0
-        louder(me, -2.0)
-        assert loudness() == 0.0
-        save(c"volume", before)
-        save(c"beforeMute", nil())
-        empty_player(me)
-    }
+/// Mute goes to silence and back to how loud it was. Tests run side by side and share the saved volume, so the one that reads it
+/// calls this too.
+fn mute_and_back() needs { Rt } {
+    let me = line_app()
+    let before = saved(c"volume")
+    set_volume(me, 0.6)
+    mute(me)
+    assert loudness() == 0.0
+    mute(me)
+    assert loudness() == 0.6
+    // Turned up by hand meanwhile, it is that loudness that comes back.
+    mute(me)
+    set_volume(me, 0.3)
+    mute(me)
+    assert loudness() == 0.0
+    mute(me)
+    assert loudness() == 0.3
+    louder(me, 0.9)
+    assert loudness() == 1.0
+    louder(me, -2.0)
+    assert loudness() == 0.0
+    save(c"volume", before)
+    save(c"beforeMute", nil())
+    empty_player(me)
 }

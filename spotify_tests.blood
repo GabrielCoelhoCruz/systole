@@ -52,7 +52,7 @@ test "nothing is asked of Soloist before it has signed in, since it would only r
     }
 }
 
-test "a volume changed before the sign-in is told once after it, and one that wasn't changed isn't" {
+test "a volume changed before the sign-in is told once after it, and one that wasn't changed isn't; mute goes back to the volume before" {
     provide { Rt, KeysRt } {
         let me = line_app()
         recorded(me)
@@ -69,6 +69,7 @@ test "a volume changed before the sign-in is told once after it, and one that wa
         volume_after_sign_in(me)
         assert Rt.get_bo(said(me), Rt.sel(c"hasSuffix:"), k(c",set_volume,30,"))
         empty_player(me)
+        mute_and_back()
     }
 }
 
