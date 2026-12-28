@@ -342,13 +342,6 @@ __attribute__((constructor)) static void start(void) {
     Method clicked = class_getInstanceMethod(NSTableView.class, @selector(clickedRow));
     NSInteger (*row)(id, SEL) = (void *)method_getImplementation(clicked);
     method_setImplementation(clicked, imp_implementationWithBlock(^NSInteger(id s) { return clickedRow >= 0 ? clickedRow : row(s, @selector(clickedRow)); }));
-    Method front = class_getInstanceMethod(NSApplication.class, @selector(keyWindow));
-    id (*keyWindow)(id, SEL) = (void *)method_getImplementation(front);
-    method_setImplementation(front, imp_implementationWithBlock(^id(id s) { return keyboard ? [roots().firstObject window] : keyWindow(s, @selector(keyWindow)); }));
-    SWAP(NSMenu.class, @selector(performKeyEquivalent:), ^BOOL(NSMenu *menu, NSEvent *e) { return menu == NSApp.mainMenu && menuTakes(menu, e); });
-    Method active = class_getInstanceMethod(NSApplication.class, @selector(isActive));
-    BOOL (*isActive)(id, SEL) = (void *)method_getImplementation(active);
-    method_setImplementation(active, imp_implementationWithBlock(^BOOL(id s) { return keyboard || isActive(s, @selector(isActive)); }));
     // Requests go to a port of this Mac where nobody answers. Soloist's socket is another kind of task and isn't touched.
     Class net = [[NSURLSession sessionWithConfiguration:NSURLSessionConfiguration.ephemeralSessionConfiguration] class];
     Method ask = class_getInstanceMethod(net, @selector(dataTaskWithRequest:));

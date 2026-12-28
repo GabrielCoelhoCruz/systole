@@ -27,7 +27,7 @@ Six looks that move with the music, in the colours of the cover. One of them, Wo
 | Lyrics in time | Yes, from LRCLIB, on a page of their own | Yes, from Spotify |
 | Sleep timer | Yes | No |
 | Sort a list and find in it | Yes | Yes |
-| Undo, command menu | No | Yes |
+| Undo, command menu | Yes | Yes |
 | Memory, no account, window open | 42 MB | 51 MB |
 | App on disk | 1.2 MB, and 25 MB for Soloist | 7.2 MB, and 25 MB if you use Soloist |
 | Start to first window | 957 ms beside Bloodify, 727 ms after a faster start, [see bench](bench/2026-12-28.md#start) | 600 ms |
