@@ -1,5 +1,7 @@
 # Needs --tones: Copper Sky has 125 Hz and 1 kHz, equally strong.
 press On this Mac
+# The window is there before the songs are.
+expect 7 songs
 play Copper Sky
 expect "Pause"
 press Equalizer

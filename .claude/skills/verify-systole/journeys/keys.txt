@@ -1,4 +1,6 @@
 press On this Mac
+# The window is there before the songs are.
+expect 7 songs
 play Copper Sky
 expect "Pause"
 # Space, the arrows, and the words that they are in while somebody types.

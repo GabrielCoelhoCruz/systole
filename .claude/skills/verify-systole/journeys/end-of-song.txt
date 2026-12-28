@@ -1,4 +1,6 @@
 press On this Mac
+# The window is there before the songs are.
+expect 7 songs
 play Short One
 expect "Pause"
 wait 4
