@@ -34,6 +34,7 @@ expect 2. Phone Song 5401
 soloist
 # Refused: the song plays alone, and it is said.
 phone radio refused
+wait 1
 key ⌘K
 keys night drive
 key Return
@@ -45,6 +46,7 @@ shot refused
 expect "Pause"
 # Songs queued here come after the song, and the radio after them.
 phone radio yes
+wait 1
 row Tune 1 > Add to queue
 row Tune 2 > Start radio
 expect The radio starts after your queue

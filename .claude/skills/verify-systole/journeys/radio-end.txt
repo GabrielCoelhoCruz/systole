@@ -18,6 +18,7 @@ expect 50 songs
 shot radio
 # Refused: what Home suggests follows, as before.
 phone radio refused
+wait 1
 key ⌘K
 keys friday
 key Return
@@ -35,6 +36,7 @@ shot fallback
 # Switched off: nothing follows.
 menu Keep playing when the queue ends
 phone radio yes
+wait 1
 key ⌘K
 keys friday
 key Return

@@ -145,7 +145,7 @@ fn start_demo(me: Obj) needs { Rt } {
     if same(scene, k(c"forgotten")) {
         let _ = m(m(my(me, c"window"), c"contentView"), c"layoutSubtreeIfNeeded")
         let clip = m(my(me, c"homePage"), c"contentView")
-        let _ = Rt.send_ff(clip, Rt.sel(c"scrollToPoint:"), 0.0, 474.0)
+        let _ = Rt.send_ff(clip, Rt.sel(c"scrollToPoint:"), 0.0, 732.0)
         let _ = mo(my(me, c"homePage"), c"reflectScrolledClipView:", clip)
     }
     show_lyrics(me, !same(scene, k(c"likes")))
