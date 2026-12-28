@@ -30,7 +30,7 @@ Six looks that move with the music, in the colours of the cover. One of them, Wo
 | Undo, command menu | No | Yes |
 | Memory, no account, window open | 42 MB | 51 MB |
 | App on disk | 1.2 MB, and 25 MB for Soloist | 7.2 MB, and 25 MB if you use Soloist |
-| Start to first window | 957 ms, [see bench](bench/2026-12-28.md#start) | 600 ms |
+| Start to first window | 957 ms beside Bloodify, 727 ms after a faster start, [see bench](bench/2026-12-28.md#start) | 600 ms |
 
 Both were built from source and measured on the same busy Mac on 28 December 2026. [The runs, and the source of every row](bench/2026-12-28.md).
 
