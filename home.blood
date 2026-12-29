@@ -5,7 +5,7 @@ namespace systole
 /// How many of your top artists the suggestions start from.
 const SEEDS: i64 = 6
 
-fn shelf_names() -> [std.ffi.CStr; 9] { [c"recent", c"fresh", c"loved", c"faded", c"tops", c"more", c"singers", c"follows", c"albums"] }
+fn shelf_names() -> [std.ffi.CStr; 10] { [c"mixes", c"recent", c"fresh", c"loved", c"faded", c"tops", c"more", c"singers", c"follows", c"albums"] }
 
 // ---- What Spotify sends, as rows. A row opens an album or an artist when it has that key.
 
@@ -55,12 +55,13 @@ fn each_row(from: Obj, inner: std.ffi.CStr, artists: bool) -> Obj needs { Rt } {
     out
 }
 /// A row that opens a page instead of playing.
-fn opens(row: Obj) -> bool needs { Rt } { at(row, c"list").ok() || at(row, c"album").ok() || at(row, c"singer").ok() || at(row, c"show").ok() }
+/// A mix has no page: it plays as a whole.
+fn opens(row: Obj) -> bool needs { Rt } { at(row, c"mix").ok() || at(row, c"list").ok() || at(row, c"album").ok() || at(row, c"singer").ok() || at(row, c"show").ok() }
 
 // ---- Home.
 
 /// The sidebar's playlists, and every shelf but "loved" and "faded", which `show_home` works out from "always" and "oldest".
-fn kept_names() -> [std.ffi.CStr; 10] { [c"recent", c"tops", c"always", c"oldest", c"singers", c"fresh", c"more", c"follows", c"albums", c"lists"] }
+fn kept_names() -> [std.ffi.CStr; 11] { [c"mixes", c"recent", c"tops", c"always", c"oldest", c"singers", c"fresh", c"more", c"follows", c"albums", c"lists"] }
 /// Goes up when the rows in the file change shape, so a file from another version is left alone.
 const HOME_FORMAT: i64 = 1
 /// How long the shelves worked out from what you play most are left alone. They hardly change within a day, and take
@@ -109,6 +110,7 @@ fn forget_home(me: Obj) needs { Rt } {
     let _ = keep(me, c"homeAt", nil())
     keep_n(me, c"homeLikes", 0)
     let _ = keep(me, c"home", dict())
+    forget_mixes(me)
     forget_rail(me)
     keep_n(me, c"homeRound", my_n(me, c"homeRound") + 1)
     show_home(me)
@@ -225,6 +227,7 @@ fn take_home(me: Obj, part: Obj, json: Obj) needs { Rt } {
     if same(part, k(c"recent")) {
         put(home, c"recentRaw", copy_list(if is_a(at(json, c"items"), c"NSArray") { at(json, c"items") } else { nil() }))
         put(home, c"recent", recent_rows(me, at(json, c"items")))
+        mixes_played(me, at(json, c"items"))
     } else if same(part, k(c"tops")) {
         put(home, c"tops", spotify_tracks(at(json, c"items")))
     } else if same(part, k(c"always")) {
@@ -355,6 +358,19 @@ fn shelf(me: Obj, name: std.ffi.CStr, title: std.ffi.CStr) -> Obj needs { Rt } {
     let _ = mi(cards, c"setDistribution:", -1)
     add(s, cards)
     track_width(cards, s, 0.0)
+    if same(k(name), k(c"mixes")) {
+        // What to do while there is nothing.
+        let hint = keep(s, c"hint", label(13.0, 0.0, mist()))
+        let _ = mb(hint, c"setUsesSingleLineMode:", false)
+        let _ = mi(hint, c"setLineBreakMode:", 0)
+        let _ = mi(hint, c"setMaximumNumberOfLines:", 3)
+        let _ = mf(hint, c"setPreferredMaxLayoutWidth:", 480.0)
+        write(hint, k(c"Play Discover Weekly once in Spotify, or paste its link, and it stays here."))
+        let under = stack(false, 0.0)
+        pad(under, 0.0, 8.0)
+        add(under, hint)
+        add(s, keep(s, c"hintRow", under))
+    }
     let _ = mb(s, c"setHidden:", true)
     s
 }
@@ -366,8 +382,11 @@ fn same_card(old: Obj, new: Obj) -> bool needs { Rt } {
 }
 fn fill_shelf(me: Obj, s: Obj, rows: Obj) needs { Rt } {
     let _ = keep(s, c"rows", rows)
-    let _ = mb(s, c"setHidden:", count(rows) == 0)
+    let bare = my(s, c"hint").ok() && count(rows) == 0 && my(me, c"refresh").ok()
+    let _ = mb(s, c"setHidden:", count(rows) == 0 && !bare)
     let cards = my(s, c"cards")
+    let _ = mb(my(s, c"hintRow"), c"setHidden:", !bare)
+    let _ = mb(cards, c"setHidden:", bare)
     let old = copy_list(m(cards, c"views"))
     let n = std.num.min(count(rows), cards_across(me))
     // Only the cards that fit; `refill` adds more to a wider window. A row that looks the same in the same place keeps its card, so covers don't blink as shelves fill.
@@ -499,6 +518,7 @@ fn card(me: Obj, s: Obj, row: Obj, i: i64) -> Obj needs { Rt } {
     let _ = keep(b, c"shelf", s)
     let _ = keep(b, c"n", num(i))
     fill(b, c)
+    radio_menu(me, b, row)
     if names_artist(me, row) {
         let to = link_name(me, under, 57, c, std.num.min(part(mo(under, c"valueForKey:", k(c"intrinsicContentSize")), 0), side))
         let _ = keep(to, c"track", row)
@@ -535,7 +555,7 @@ fn top_down() -> Obj needs { Rt } {
 fn home_page(me: Obj) -> Obj needs { Rt } {
     let page = stack(true, 22.0)
     pad(page, 4.0, 0.0)
-    let titles = [c"Jump back in", c"New from artists you play", c"You used to love these", c"Likes you forgot", c"Your top songs this month", c"More from artists you love", c"Your top artists", c"Artists you follow", c"Your albums"]
+    let titles = [c"Made for you", c"Jump back in", c"New from artists you play", c"You used to love these", c"Likes you forgot", c"Your top songs this month", c"More from artists you love", c"Your top artists", c"Artists you follow", c"Your albums"]
     let i: u64 = 0
     for name in shelf_names() {
         let s = shelf(me, name, titles[i])
@@ -623,6 +643,10 @@ fn open_page(me: Obj, section: i64, id: Obj, title: Obj, art: Obj) needs { Rt } 
     show_section(me, section)
 }
 fn open_row(me: Obj, row: Obj) needs { Rt } {
+    if at(row, c"mix").ok() {
+        play_mix(me, row)
+        return
+    }
     let title = at(row, c"title")
     if at(row, c"list").ok() { open_page(me, 7, at(row, c"list"), title, at(row, c"art")) } else if at(row, c"album").ok() { open_page(me, 8, at(row, c"album"), title, at(row, c"art")) } else if at(row, c"singer").ok() { open_page(me, 9, at(row, c"singer"), title, nil()) } else if at(row, c"show").ok() { open_page(me, 13, at(row, c"show"), title, at(row, c"art")) }
 }

@@ -26,6 +26,7 @@ One paragraph, then `Sub-features`, `How to get to it (user POV)`, `Driving it w
 - [Lists, pages and text size](lists.md): sorting, the filter, back and forward, larger text.
 - [Search](search.md): songs on this Mac, clearing, no network.
 - [Spotify's player](spotify-player.md): following a phone, what comes next, the button that connects.
+- [Made for you, and radio](mixes-and-radio.md): Spotify's mixes on Home, Start radio, the end of the queue.
 - [Mini player](mini-player.md): the player in the menu bar.
 - [Visualizer and equalizer](visualizer-and-equalizer.md): what is heard, what is changed, and Spotify's player.
 - [Lyrics](lyrics.md): the page that follows the song, and going to a line.
@@ -33,4 +34,4 @@ One paragraph, then `Sub-features`, `How to get to it (user POV)`, `Driving it w
 - [Command menu and keys](commands-and-keys.md): ⌘K, the keys of the window, the list of keys.
 - [Undo and redo](undo.md): playlists, likes, typing.
 
-Not mapped yet: Home, artist and album pages, playlists, likes, the sleep timer and outputs. `$v demo home` takes a picture of Home with invented music, and `likes`, `artist`, `podcasts`, `top`, `forgotten` and `lyrics` of others. A picture shows the looks, not that anything works.
+Not mapped yet: the rest of Home, artist and album pages, playlists, likes, the sleep timer and outputs. `$v demo home` takes a picture of Home with invented music, and `likes`, `artist`, `podcasts`, `top`, `forgotten` and `lyrics` of others. A picture shows the looks, not that anything works.

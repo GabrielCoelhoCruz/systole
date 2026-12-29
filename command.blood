@@ -29,7 +29,7 @@ fn match_rank(title: Obj, typed: Obj) -> i64 needs { Rt } {
     rank
 }
 /// Whether a command has nothing to do now: it is about a song, or a timer, that isn't there.
-fn is_idle(me: Obj, tag: i64) -> bool needs { Rt } { (tag == 6 || tag >= 57 && tag <= 59 || tag == 83) && !current(me).ok() || tag == 84 && !is_sleepy(me) }
+fn is_idle(me: Obj, tag: i64) -> bool needs { Rt } { (tag == 6 || tag >= 57 && tag <= 59 || tag == 83) && !current(me).ok() || tag == 84 && !is_sleepy(me) || tag == 104 && !radio_of(current(me)).ok() || tag == 105 && my_n(me, c"section") != 9 }
 
 /// What the menu shows for these words, the best first. `keys` is for the list of keys.
 fn menu_rows(me: Obj, text: Obj, keys: bool) -> Obj needs { Rt } {

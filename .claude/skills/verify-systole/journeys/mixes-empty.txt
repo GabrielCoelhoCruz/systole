@@ -1,0 +1,35 @@
+# Run with --spotify --soloist.
+expect Made for you
+expect Spotify ready
+expect Play Discover Weekly once in Spotify, or paste its link, and it stays here.
+shot empty
+menu Larger text
+menu Larger text
+menu Larger text
+wait 1
+shot empty-largest
+menu Normal text size
+# A slow answer: the mix is there at once, and its name comes later.
+oembed slow
+type https://open.spotify.com/playlist/37i9dQZEVXcVerify00001
+expect Kept in Made for you
+press Home
+expect Spotify mix, By Spotify
+refuse Play Discover Weekly once
+shot unnamed
+wait 6
+expect Discover Weekly, By Spotify
+# No answer: it can be played, and the name is asked for again.
+oembed failing
+type https://open.spotify.com/playlist/37i9dQZF1E3Verify00002
+press Home
+expect Spotify mix, By Spotify
+press Spotify mix, By Spotify
+ordered play spotify:playlist:37i9dQZF1E3Verify00002
+oembed yes
+wait 12
+expect Daily Mix 1, By Spotify
+# Links that are no mix do what they did.
+type https://open.spotify.com/album/37i9dQZEVXbVerify00003
+wait 2
+refuse Release Radar

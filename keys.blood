@@ -50,6 +50,8 @@ fn commands() -> Vec<Command> {
         Command { name: c"Sleep in 1 hour", tag: 82, keys: c"" },
         Command { name: c"Sleep after this song", tag: 83, keys: c"" },
         Command { name: c"Turn the sleep timer off", tag: 84, keys: c"" },
+        Command { name: c"Start radio", tag: 104, keys: c"" },
+        Command { name: c"Start this artist's radio", tag: 105, keys: c"" },
         Command { name: c"Keep playing when the queue ends", tag: 101, keys: c"" },
         Command { name: c"Same loudness for every Spotify song", tag: 120, keys: c"" },
         Command { name: c"Connect Spotify…", tag: 27, keys: c"" },

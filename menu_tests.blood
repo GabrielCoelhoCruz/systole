@@ -68,7 +68,7 @@ fn line_before(me: Obj, line: Obj) -> Obj needs { Rt } {
     let song = is_song(row)
     let spotify = is_spotify(row)
     let some = count(picked(me, line)) > 1
-    let fits = if tag == 31 || tag == 32 || tag == 93 { song } else if tag == 94 || tag == 99 { spotify } else if tag == 95 { spotify && is_table(me, my(line, c"table"), c"tableLarge") && my_n(me, c"section") == 7 && is_mine(me, my(me, c"openList")) } else if tag == 50 { !some && at(row, c"singerId").ok() } else if tag == 51 { !some && at(row, c"albumId").ok() } else if tag == 96 { !some && (spotify || opens(row)) } else if tag == 97 { at(row, c"list").ok() && is_mine(me, at(row, c"list")) } else if tag == 98 { at(row, c"list").ok() } else { true }
+    let fits = if tag == 31 || tag == 32 || tag == 93 { song } else if tag == 94 || tag == 99 { spotify } else if tag == 95 { spotify && is_table(me, my(line, c"table"), c"tableLarge") && my_n(me, c"section") == 7 && is_mine(me, my(me, c"openList")) } else if tag == 50 { !some && at(row, c"singerId").ok() } else if tag == 51 { !some && at(row, c"albumId").ok() } else if tag == 96 { !some && (spotify || opens(row)) } else if tag == 104 { !some && (at(row, c"singer").ok() || starts(at(row, c"id"), c"spotify:track:")) } else if tag == 97 { at(row, c"list").ok() && is_mine(me, at(row, c"list")) } else if tag == 98 { at(row, c"list").ok() } else { true }
     let title = if tag == 31 { if is_liked(me, row) { k(c"Unlike") } else { k(c"Like") } } else { m(line, c"title") }
     line_words(tag, title, !fits, fits, gi(line, c"state"))
 }

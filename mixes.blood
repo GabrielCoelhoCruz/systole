@@ -1,0 +1,156 @@
+/// The playlists that Spotify makes for one person, such as Discover Weekly. Spotify doesn't list them for personal apps, so
+/// Systole keeps those it sees: in what was played lately, in what Spotify's player tells, and in links that are pasted.
+/// They are part of the kept Home, so they belong to one account and go at sign-out.
+namespace systole
+
+/// More than Spotify makes for anybody at once. When another one comes, the one that was found first goes.
+const MOST_MIXES: i64 = 30
+/// How long a name and a cover count. Spotify changes both as the mix changes.
+const NAME_LASTS: f64 = 86400.0
+/// How often a name is asked for in one launch when no answer comes.
+const NAME_TRIES: i64 = 5
+
+/// Whether this can be a playlist that Spotify made for one person. Spotify doesn't document its IDs. All of its own begin with
+/// 37i9dQZ, and those that are the same for everybody, as Today's Top Hits and This Is, go on with F1D. The charts can't be told
+/// from Release Radar by the ID; `mix_named` knows them by their cover.
+fn is_mix(id: Obj) -> bool needs { Rt } {
+    has_start(id, c"37i9dQZ") && !has_start(id, c"37i9dQZF1D") && gi(id, c"length") == 22 && !has_any(id, m(m(cls(c"NSCharacterSet"), c"alphanumericCharacterSet"), c"invertedSet"))
+}
+fn mix_page(id: Obj) -> Obj needs { Rt } { join(k(c"https://open.spotify.com/playlist/"), id) }
+fn mixes(me: Obj) -> Obj needs { Rt } { at(my(me, c"home"), c"mixes") }
+fn mix_place(me: Obj, id: Obj) -> i64 needs { Rt } { place(mixes(me), join(k(c"mix:"), id)) }
+fn unnamed_mix() -> Obj needs { Rt } { k(c"Spotify mix") }
+
+/// Keeps a mix, a new one in front. One that is there stays where it is, so nothing moves under the pointer. `name` can be nil.
+fn see_mix(me: Obj, id: Obj, name: Obj) needs { Rt } {
+    if !is_mix(id) || !my(me, c"refresh").ok() || has_word(my(me, c"noMixes"), id) { return }
+    recall_home(me)
+    if mix_place(me, id) >= 0 { return }
+    let row = json_of(c"id", join(k(c"mix:"), id))
+    put(row, c"mix", id)
+    put(row, c"title", if text_of(name) && gi(name, c"length") > 0 { name } else { unnamed_mix() })
+    put(row, c"artist", k(c"By Spotify"))
+    put(row, c"art", k(c""))
+    let rows = copy_list(mixes(me))
+    let _ = Rt.send_oi(rows, Rt.sel(c"insertObject:atIndex:"), row, 0)
+    show_mixes(me, some_of(rows, 0, MOST_MIXES))
+}
+fn has_word(all: Obj, word: Obj) -> bool needs { Rt } { all.ok() && Rt.get_bo(all, Rt.sel(c"containsObject:"), word) }
+/// Rows are replaced and never changed in place, as a card compares the new row with the one it shows.
+fn show_mixes(me: Obj, rows: Obj) needs { Rt } {
+    put(my(me, c"home"), c"mixes", rows)
+    save_home_soon(me)
+    if my(me, c"mixes").ok() { fill_shelf(me, my(me, c"mixes"), rows) }
+    note_home(me)
+}
+/// The mixes among what was played lately, the newest play first.
+fn mixes_played(me: Obj, plays: Obj) needs { Rt } {
+    let i = count(plays) - 1
+    while i >= 0 {
+        see_mix(me, id_in(at(at(item(plays, i), c"context"), c"uri"), c"playlist"), nil())
+        i -= 1
+    }
+}
+/// The mix that Spotify's player plays from. The one that went on while the account changed is of the account before.
+fn mix_heard(me: Obj, context: Obj) needs { Rt } {
+    let id = id_in(at(context, c"uri"), c"playlist")
+    if !is_mix(id) || same(id, my(me, c"othersMix")) { return }
+    let _ = keep(me, c"othersMix", nil())
+    see_mix(me, id, at(at(at(context, c"decorations"), c"identity"), c"name"))
+}
+/// A link to a mix was pasted. Its page opens as that of any playlist.
+fn mix_pasted(me: Obj, id: Obj) needs { Rt } {
+    if !is_mix(id) || !my(me, c"refresh").ok() { return }
+    // Whoever pastes it again wants to know again whether it is there.
+    let _ = mo(my(me, c"noMixes"), c"removeObject:", id)
+    let _ = mo(my(me, c"mixAsks"), c"removeObjectForKey:", id)
+    see_mix(me, id, nil())
+    say_briefly(me, k(c"Kept in Made for you, on Home."))
+}
+
+/// Plays all of it, in Spotify's player.
+fn play_mix(me: Obj, row: Obj) needs { Rt } {
+    let id = at(row, c"mix")
+    play_whole(me, uri_of(c"playlist", id), false)
+    if my_n(me, c"follow") == 0 { return }
+    let _ = keep(me, c"spFrom", own_source(me, source(7, id, at(row, c"title"), at(row, c"art"))))
+    let _ = keep(me, c"mixAsked", id)
+}
+/// Spotify's player refused something. When that was a mix, it may be gone, so its name is asked for again.
+fn mix_refused(me: Obj) needs { Rt } {
+    let id = my(me, c"mixAsked")
+    if !id.ok() { return }
+    let _ = keep(me, c"mixAsked", nil())
+    let where = mix_place(me, id)
+    if where >= 0 {
+        let row = m(m(item(mixes(me), where), c"mutableCopy"), c"autorelease")
+        let _ = mo(row, c"removeObjectForKey:", k(c"namedAt"))
+        let rows = copy_list(mixes(me))
+        let _ = Rt.send_io(rows, Rt.sel(c"replaceObjectAtIndex:withObject:"), where, row)
+        show_mixes(me, rows)
+    }
+    say(me, c"get_state")
+}
+
+// ---- Names and covers, from Spotify's public oEmbed. It takes the link of the mix and no sign-in.
+
+/// Twice a second: asks for the names that are missing or old.
+fn tick_mixes(me: Obj) needs { Rt } {
+    if !my(me, c"refresh").ok() { return }
+    let rows = mixes(me)
+    for i in 0..count(rows) {
+        let row = item(rows, i)
+        let age = Rt.now() - number(at(row, c"namedAt"))
+        if age >= 0.0 && age < NAME_LASTS { continue }
+        if !my(me, c"mixAsks").ok() { let _ = keep(me, c"mixAsks", dict()) }
+        let id = at(row, c"mix")
+        let one = mo(my(me, c"mixAsks"), c"objectForKey:", id)
+        if one.ok() && !(due(one) && my_n(one, c"tries") < NAME_TRIES) { continue }
+        if one.ok() { let _ = keep(one, c"askAt", nil()) } else { let _ = moo(my(me, c"mixAsks"), c"setObject:forKey:", m(new(c"NSObject"), c"autorelease"), id) }
+        let address = join(join(site(c"spotifyPages", c"https://open.spotify.com"), k(c"/oembed?url=")), escaped(mix_page(id)))
+        let r = mo(cls(c"NSMutableURLRequest"), c"requestWithURL:", mo(cls(c"NSURL"), c"URLWithString:", address))
+        // Nothing that could tell Spotify's pages who asks.
+        let _ = mb(r, c"setHTTPShouldHandleCookies:", false)
+        fetch_request(me, r, mix_question(me, id))
+    }
+}
+/// Each account has a number, so an answer that comes after a sign-out finds nobody.
+fn mix_question(me: Obj, id: Obj) -> Obj needs { Rt } { join(join(join(k(c"mix "), number_word(my_n(me, c"mixRound"))), k(c" ")), id) }
+fn mix_named(me: Obj, what: Obj, json: Obj, code: i64) needs { Rt } {
+    let id = item(mo(what, c"componentsSeparatedByString:", k(c" ")), 2)
+    let where = if same(what, mix_question(me, id)) { mix_place(me, id) } else { -1 }
+    if where < 0 { return }
+    let title = at(json, c"title")
+    let art = at(json, c"thumbnail_url")
+    let ended = how_it_ended(code, text_of(title) && gi(title, c"length") > 0)
+    let gone = code == 404
+    if ended != Ended.Answered && !gone {
+        // It can be played without its name.
+        put_off(mo(my(me, c"mixAsks"), c"objectForKey:", id))
+        return
+    }
+    let _ = mo(my(me, c"mixAsks"), c"removeObjectForKey:", id)
+    let rows = copy_list(mixes(me))
+    if gone || has_text(art, c"charts-images") {
+        // Spotify has it no more, or it is a chart, the same for everybody.
+        if !my(me, c"noMixes").ok() { let _ = keep(me, c"noMixes", m(cls(c"NSMutableSet"), c"set")) }
+        let _ = mo(my(me, c"noMixes"), c"addObject:", id)
+        let _ = mi(rows, c"removeObjectAtIndex:", where)
+    } else {
+        let row = m(m(item(rows, where), c"mutableCopy"), c"autorelease")
+        put(row, c"title", title)
+        if has_start(art, c"https://") || has_start(art, c"http://127.0.0.1:") { put(row, c"art", art) }
+        put(row, c"namedAt", amount(Rt.now()))
+        let _ = Rt.send_io(rows, Rt.sel(c"replaceObjectAtIndex:withObject:"), where, row)
+    }
+    show_mixes(me, rows)
+}
+
+/// Another account may come next. The rows went with Home; what is still asked about them ends too.
+fn forget_mixes(me: Obj) needs { Rt } {
+    keep_n(me, c"mixRound", my_n(me, c"mixRound") + 1)
+    let _ = keep(me, c"othersMix", id_in(my(me, c"spContext"), c"playlist"))
+    for name in [c"mixAsks", c"noMixes", c"mixAsked"] { let _ = keep(me, name, nil()) }
+    let all = copy_list(my(me, c"flying"))
+    for i in 0..count(all) { if has_start(my(item(all, i), c"what"), c"mix ") { end_question(me, item(all, i)) } }
+}

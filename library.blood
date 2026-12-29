@@ -323,11 +323,14 @@ fn drop_list(me: Obj, row: Obj) needs { Rt } {
 /// Spotify keeps some playlists' songs from other apps, its own above all. Its player can still play all of them.
 fn play_whole(me: Obj, uri: Obj, mixed: bool) needs { Rt } {
     drop_early(me)
+    drop_radio(me)
+    let _ = keep(me, c"radioAfter", nil())
     if my_n(me, c"linked") == 0 || !my(me, c"wire").ok() {
         status(me, k(c"Spotify's player isn't ready yet. Try again in a moment."))
         return
     }
     follow_spotify(me)
+    let _ = keep(me, c"wholeAsked", uri)
     keep_n(me, c"spAsked", 0)
     keep_n(me, c"spNear", 0)
     keep_n(me, c"spQueued", 0)
@@ -348,18 +351,23 @@ fn open_link(me: Obj, text: Obj) -> bool needs { Rt } {
     for known in [c"playlist", c"album", c"artist", c"show"] {
         if same(kind, k(known)) {
             write(my(me, c"searchLarge"), k(c""))
-            api(me, join(join(join(k(c"/"), kind), k(c"s/")), id), join(join(join(k(c"link "), kind), k(c" ")), id))
+            if same(kind, k(c"playlist")) { mix_pasted(me, id) }
+            api(me, join(join(join(k(c"/"), kind), k(c"s/")), id), keep(me, c"wantLink", join(join(join(k(c"link "), kind), k(c" ")), id)))
             return true
         }
     }
     false
 }
 fn link_arrived(me: Obj, what: Obj, json: Obj) needs { Rt } {
+    // Whoever went to another page meanwhile stays there.
+    if !same(what, my(me, c"wantLink")) { return }
+    let _ = keep(me, c"wantLink", nil())
     let words = mo(what, c"componentsSeparatedByString:", k(c" "))
     let kind = item(words, 1)
     let id = item(words, 2)
     let name = at(json, c"name")
-    if same(kind, k(c"playlist")) { open_page(me, 7, id, if text_of(name) { name } else { k(c"Playlist from Spotify") }, nil()) } else if text_of(name) {
+    if same(kind, k(c"playlist")) { let mix = item(mixes(me), mix_place(me, id))
+        open_page(me, 7, id, if text_of(name) { name } else if mix.ok() { at(mix, c"title") } else { k(c"Playlist from Spotify") }, nil()) } else if text_of(name) {
         open_page(me, if same(kind, k(c"album")) { 8 } else if same(kind, k(c"artist")) { 9 } else { 13 }, id, name, small_art(at(json, c"images")))
     } else { say_briefly(me, k(c"Spotify didn't open that link.")) }
 }
@@ -578,7 +586,7 @@ fn order_menu(me: Obj, from: Obj) needs { Rt } {
 
 /// Adds the lines every list's menu has, after like and play next.
 fn row_menu(me: Obj, menu: Obj, t: Obj) needs { Rt } {
-    for pair in [(c"Add to queue", 93i64), (c"Add to playlist", 94i64), (c"Remove from this playlist", 95i64), (c"Go to artist", 50i64), (c"Go to album", 51i64), (c"Copy Spotify link", 96i64), (c"Edit playlist…", 97i64), (c"Remove from your library…", 98i64)] {
+    for pair in [(c"Add to queue", 93i64), (c"Add to playlist", 94i64), (c"Start radio", 104i64), (c"Remove from this playlist", 95i64), (c"Go to artist", 50i64), (c"Go to album", 51i64), (c"Copy Spotify link", 96i64), (c"Edit playlist…", 97i64), (c"Remove from your library…", 98i64)] {
         let line = menu_item(menu, pair.0, c"act:", c"")
         wire(me, line, pair.1)
         let _ = keep(line, c"table", t)
@@ -627,20 +635,21 @@ pub fn on_fits(this: Obj, cmd: Sel, line: Obj) -> bool needs { Rt } {
     if tag == 101 { let _ = mi(line, c"setState:", if is_endless() { 1 } else { 0 }) }
     if tag == 120 { let _ = mi(line, c"setState:", if is_even() { 1 } else { 0 }) }
     if tag == 147 || tag == 148 { return undo_line(this, line) }
+    if my(line, c"row").ok() { return radio_of(my(line, c"row")).ok() }
     // A dialog in front waits for its answer first.
     if !my(line, c"table").ok() { return !is_dialog_open() && list_fits(this, tag) }
     let row = clicked(this, line)
     let song = is_song(row)
     let spotify = is_spotify(row)
-    let some = (tag == 50 || tag == 51 || tag == 96) && count(first_picked(this, line, 2)) > 1
-    let fits = if tag == 31 || tag == 32 || tag == 93 { song } else if tag == 94 || tag == 99 { spotify } else if tag == 95 { spotify && is_table(this, my(line, c"table"), c"tableLarge") && my_n(this, c"section") == 7 && is_mine(this, my(this, c"openList")) } else if tag == 50 { !some && at(row, c"singerId").ok() } else if tag == 51 { !some && at(row, c"albumId").ok() } else if tag == 96 { !some && (spotify || opens(row)) } else if tag == 97 { at(row, c"list").ok() && is_mine(this, at(row, c"list")) } else if tag == 98 { at(row, c"list").ok() } else { true }
+    let some = (tag == 50 || tag == 51 || tag == 96 || tag == 104) && count(first_picked(this, line, 2)) > 1
+    let fits = if tag == 31 || tag == 32 || tag == 93 { song } else if tag == 94 || tag == 99 { spotify } else if tag == 95 { spotify && is_table(this, my(line, c"table"), c"tableLarge") && my_n(this, c"section") == 7 && is_mine(this, my(this, c"openList")) } else if tag == 50 { !some && at(row, c"singerId").ok() } else if tag == 51 { !some && at(row, c"albumId").ok() } else if tag == 96 { !some && (spotify || opens(row)) } else if tag == 104 { !some && radio_of(row).ok() } else if tag == 97 { at(row, c"list").ok() && is_mine(this, at(row, c"list")) } else if tag == 98 { at(row, c"list").ok() } else { true }
     let _ = mb(line, c"setHidden:", !fits)
     if tag == 31 { let _ = mo(line, c"setTitle:", if is_liked(this, row) { k(c"Unlike") } else { k(c"Like") }) }
     fits
 }
 
 fn copy_link(me: Obj, row: Obj) needs { Rt } {
-    let uri = if at(row, c"list").ok() { uri_of(c"playlist", at(row, c"list")) } else if at(row, c"album").ok() { uri_of(c"album", at(row, c"album")) } else if at(row, c"singer").ok() { uri_of(c"artist", at(row, c"singer")) } else if at(row, c"show").ok() { uri_of(c"show", at(row, c"show")) } else { at(row, c"id") }
+    let uri = if at(row, c"list").ok() { uri_of(c"playlist", at(row, c"list")) } else if at(row, c"mix").ok() { uri_of(c"playlist", at(row, c"mix")) } else if at(row, c"album").ok() { uri_of(c"album", at(row, c"album")) } else if at(row, c"singer").ok() { uri_of(c"artist", at(row, c"singer")) } else if at(row, c"show").ok() { uri_of(c"show", at(row, c"show")) } else { at(row, c"id") }
     let parts = mo(uri, c"componentsSeparatedByString:", k(c":"))
     if count(parts) != 3 { return }
     let board = m(cls(c"NSPasteboard"), c"generalPasteboard")
@@ -682,7 +691,7 @@ fn not_added(me: Obj) needs { Rt } {
     say_briefly(me, k(c"Couldn't add to Spotify's queue. Try again in a moment."))
 }
 fn queue_last(me: Obj, songs: Obj) needs { Rt } {
-    if count(songs) == 0 { return }
+    if count(songs) == 0 || radio_starting(me) { return }
     if my_n(me, c"follow") == 1 {
         queue_there(me, songs)
         return
@@ -717,6 +726,7 @@ fn library_act(me: Obj, tag: i64, sender: Obj) needs { Rt } {
     if tag == 101 { save(c"endless", num(if is_endless() { 0 } else { 1 })) }
     if tag == 102 { seek(me, std.num.max(position(me) - 15.0, 0.0)) }
     if tag == 103 { seek(me, position(me) + 15.0) }
+    if tag == 104 || tag == 105 { radio_act(me, tag, sender) }
     if tag == 110 { order_menu(me, sender) }
     if tag >= 111 && tag < 115 { set_order(me, tag - 111) }
     if tag == 115 { tidy(me) }

@@ -1,0 +1,38 @@
+# Run with --spotify --soloist. The first line is what was played lately, before the app starts.
+plays weekly editorial chart daily weekly gone
+expect Made for you
+expect Spotify ready
+expect Discover Weekly, By Spotify
+expect Daily Mix 1, By Spotify
+# Playlists for everyone aren't among them, and one that Spotify doesn't know goes.
+refuse Today's Top Hits
+refuse Top 50
+refuse Spotify mix
+shot seen
+# The names are asked for without the sign-in.
+named
+press Discover Weekly, By Spotify
+ordered play spotify:playlist:37i9dQZEVXcVerify00001
+expect Phone Song 2000
+expect "Pause"
+expect Playing from Discover Weekly
+shot playing
+# One that the player tells of, played from a phone.
+phone mix 37i9dQZEVXbVerify00003
+expect Release Radar, By Spotify
+# A link that somebody pastes.
+type https://open.spotify.com/playlist/37i9dQZF1E3Verify00002?si=abc
+expect Kept in Made for you
+type https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M
+expect Playlist from Spotify
+press Home
+expect Release Radar, By Spotify
+refuse Top Hits
+wait 3
+file home.plist
+menu Larger text
+menu Larger text
+menu Larger text
+wait 1
+shot largest
+menu Normal text size

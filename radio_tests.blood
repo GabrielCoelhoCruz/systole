@@ -1,0 +1,363 @@
+/// Radios: what is asked of Spotify's player, step by step, and what plays when a step fails or something else is picked.
+namespace systole
+
+/// Song 3 plays from Systole's queue of five, and what is said to the player is written down.
+fn radio_app() -> Obj needs { Rt, KeysRt } {
+    let me = asked_app()
+    recorded(me)
+    ours_plays(me)
+    some_time_later(me)
+    let _ = said_now(me)
+    me
+}
+fn a_song(n: i64) -> Obj needs { Rt } {
+    let t = spotify_tune(n)
+    put(t, c"title", join(k(c"Song "), number_word(n)))
+    t
+}
+fn station_of(n: i64) -> Obj needs { Rt } { join(k(c"spotify:station:track:"), number_word(n)) }
+/// The player's state: song `n` plays from this address.
+fn plays_in(n: i64, context: Obj) -> Obj needs { Rt } {
+    let d = state_of(n, c"Other", c"playing", true, 0)
+    put(d, c"context", json_of(c"uri", context))
+    d
+}
+/// What comes next: these from the queue, then two of the radio's own.
+fn there_are(queued: Vec<i64>) -> Obj needs { Rt } {
+    let ahead = list()
+    for n in queued {
+        let one = json_of(c"item", song_entity(n, c"Queued"))
+        put(one, c"source", k(c"queue"))
+        let _ = mo(ahead, c"addObject:", one)
+    }
+    for n in [901i64, 902] {
+        let one = json_of(c"item", song_entity(n, c"Radio"))
+        put(one, c"source", k(c"context"))
+        let _ = mo(ahead, c"addObject:", one)
+    }
+    let d = json_of(c"type", k(c"queue_changed"))
+    put(d, c"upcoming", ahead)
+    d
+}
+/// The addresses that the player was given since the last look, by number.
+fn given(me: Obj) -> Vec<i64> needs { Rt } {
+    let out: Vec<i64> = []
+    for i in 0..count(my(me, c"wire")) {
+        let json = Rt.send_oio(cls(c"NSJSONSerialization"), Rt.sel(c"JSONObjectWithData:options:error:"), mi(m(item(my(me, c"wire"), i), c"string"), c"dataUsingEncoding:", 4), 0, nil())
+        if at(json, c"uri").ok() { out.push(gi(m(mo(at(json, c"uri"), c"componentsSeparatedByString:", k(c":")), c"lastObject"), c"integerValue")) }
+    }
+    out
+}
+fn too_late(me: Obj) needs { Rt } {
+    let _ = keep(my(me, c"radio"), c"until", amount(Rt.media_time() - 1.0))
+    tick_radio(me)
+}
+
+test "songs and artists on Spotify have a radio, and nothing else has" {
+    provide { Rt } {
+        assert same(radio_of(a_song(7)), station_of(7))
+        assert same(radio_of(json_of(c"singer", k(c"abc"))), k(c"spotify:station:artist:abc"))
+        for id in [c"spotify:episode:1", c"audius:1", c"/Music/a.mp3", c"album:1"] { assert !radio_of(json_of(c"id", k(id))).ok() }
+        assert !radio_of(nil()).ok()
+    }
+}
+
+test "the song comes first, and each step waits for the one before" {
+    provide { Rt, KeysRt } {
+        let me = radio_app()
+        defer empty_player(me)
+        start_radio(me, a_song(7))
+        assert same(at(current(me), c"id"), song_uri(7))
+        assert same(said_now(me), k(c"set_volume,0,set_shuffle,set_repeat_track,set_repeat_context,play,"))
+        // Word of the song before is no word of the radio.
+        soloist_says(me, state_of(3, c"Song 3", c"playing", true, 1000))
+        let _ = said_now(me)
+        soloist_says(me, plays_in(900, station_of(7)))
+        assert same(said_now(me), k(c"get_queue,"))
+        soloist_says(me, there_are([]))
+        assert given(me) == [7]
+        let _ = said_now(me)
+        // The queue as it was isn't enough.
+        soloist_says(me, there_are([]))
+        assert same(said_now(me), k(c""))
+        soloist_says(me, there_are([7]))
+        assert same(said_now(me), k(c"skip_next,"))
+        soloist_says(me, plays_in(900, station_of(7)))
+        soloist_says(me, there_are([7]))
+        assert my(me, c"radio").ok()
+        let _ = said_now(me)
+        soloist_says(me, is_changed_to(7, c"Song 7"))
+        assert same(said_now(me), k(c"get_queue,"))
+        soloist_says(me, there_are([]))
+        assert !my(me, c"radio").ok()
+        assert my_n(me, c"follow") == 1
+        soloist_says(me, plays_in(7, station_of(7)))
+        soloist_says(me, there_are([]))
+        assert same(at(current(me), c"id"), song_uri(7))
+        assert count(my(me, c"queue")) == 3
+    }
+}
+
+test "songs in the player's queue come right after the song, in their order" {
+    provide { Rt, KeysRt } {
+        let me = radio_app()
+        defer empty_player(me)
+        // Another app's list, with two songs that somebody queued.
+        follow_spotify(me)
+        soloist_says(me, there_are([41, 42]))
+        assert count(queued_by_hand(me)) == 2
+        start_radio(me, a_song(7))
+        soloist_says(me, plays_in(900, station_of(7)))
+        let _ = said_now(me)
+        soloist_says(me, there_are([41, 42]))
+        assert given(me) == [7, 41, 42]
+        let _ = said_now(me)
+        soloist_says(me, there_are([41, 42, 7, 41, 42]))
+        let left: Vec<Vec<i64>> = [[42, 7, 41, 42], [7, 41, 42], [41, 42]]
+        for some in left {
+            assert has_text(said_now(me), c"skip_next,")
+            // Each skip is told twice, and that counts once.
+            soloist_says(me, plays_in(41, station_of(7)))
+            soloist_says(me, is_changed_to(41, c"Any"))
+            assert my(me, c"radio").ok() && !has_text(said_now(me), c"skip_next")
+            soloist_says(me, there_are(some))
+        }
+        assert !my(me, c"radio").ok()
+    }
+}
+
+test "songs that the player dropped when the radio started come back" {
+    provide { Rt, KeysRt } {
+        let me = radio_app()
+        defer empty_player(me)
+        follow_spotify(me)
+        soloist_says(me, there_are([41, 42]))
+        start_radio(me, a_song(7))
+        soloist_says(me, plays_in(900, station_of(7)))
+        let _ = said_now(me)
+        soloist_says(me, there_are([42]))
+        assert given(me) == [7, 42, 41]
+    }
+}
+
+test "songs queued here, from anywhere, play before the radio" {
+    provide { Rt, KeysRt } {
+        let me = radio_app()
+        defer empty_player(me)
+        play_next(me, songs_of(1))
+        let mine = at(item(songs_of(1), 0), c"id")
+        start_radio(me, a_song(7))
+        assert !my(me, c"radio").ok()
+        assert count(my(me, c"queue")) == 2
+        assert same(at(current(me), c"id"), song_uri(7))
+        assert same(at(item(my(me, c"queue"), 1), c"id"), mine)
+        advance(me, false)
+        let _ = said_now(me)
+        // Also when all repeats, and with the switch for the end of the queue off or on: this one was asked for.
+        keep_n(me, c"repeat", 1)
+        advance(me, true)
+        assert same(my(my(me, c"radio"), c"station"), station_of(7))
+        soloist_says(me, plays_in(900, station_of(7)))
+        assert my_n(me, c"follow") == 1
+    }
+}
+
+test "refused or silent, the song plays by itself and the sound is back" {
+    provide { Rt, KeysRt } {
+        for silent in [false, true] {
+            let me = radio_app()
+            let _ = keep(me, c"status", m(new(c"NSTextField"), c"autorelease"))
+            start_radio(me, a_song(7))
+            let _ = said_now(me)
+            if silent { too_late(me) } else { soloist_says(me, json_of(c"type", k(c"error"))) }
+            assert given(me) == [7]
+            assert has_text(said(me), c"set_volume,") && !has_text(said(me), c"set_volume,0,")
+            assert starts(m(my(me, c"status"), c"stringValue"), c"Spotify didn't start this radio")
+            assert my_n(me, c"follow") == 0 && count(my(me, c"queue")) == 1
+            empty_player(me)
+        }
+    }
+}
+
+test "a radio that comes after something else was picked is stopped" {
+    provide { Rt, KeysRt } {
+        let me = radio_app()
+        defer empty_player(me)
+        start_radio(me, a_song(7))
+        // A song of Spotify, which the player has by now.
+        choose(me, rows_for([4]), 0)
+        soloist_says(me, is_changed_to(4, c"4"))
+        soloist_says(me, state_of(4, c"4", c"playing", true, 0))
+        some_time_later(me)
+        let _ = said_now(me)
+        soloist_says(me, is_changed_to(900, c"Other"))
+        assert same(said_now(me), k(c"get_state,"))
+        soloist_says(me, plays_in(900, station_of(7)))
+        assert given(me) == [4]
+        assert same(at(current(me), c"id"), song_uri(4)) && my_n(me, c"follow") == 0
+        // A song of this Mac.
+        start_radio(me, a_song(8))
+        choose(me, songs_of(1), 0)
+        let _ = said_now(me)
+        soloist_says(me, plays_in(900, station_of(8)))
+        assert same(said_now(me), k(c"pause,"))
+        assert !is_spotify(current(me)) && my_n(me, c"follow") == 0
+        // Something played on a phone is no late radio.
+        soloist_says(me, plays_in(55, k(c"spotify:playlist:theirs")))
+        soloist_says(me, plays_in(55, k(c"spotify:playlist:theirs")))
+        assert my_n(me, c"follow") == 1
+    }
+}
+
+test "pause while the radio is on its way keeps it quiet" {
+    provide { Rt, KeysRt } {
+        let me = radio_app()
+        defer empty_player(me)
+        start_radio(me, a_song(7))
+        toggle(me)
+        assert my_n(me, c"spPlaying") == 0 && !my(me, c"radio").ok()
+        let _ = said_now(me)
+        soloist_says(me, plays_in(900, station_of(7)))
+        assert same(said_now(me), k(c"pause,"))
+    }
+}
+
+test "when the queue ends the radio of the last song follows, or Home's songs, or nothing" {
+    provide { Rt, KeysRt } {
+        for how in 0..4i64 {
+            let me = radio_app()
+            keep_n(me, c"index", 4)
+            if how != 2 { let _ = keep(me, c"home", json_of(c"more", rows_for([11, 12]))) }
+            if how == 3 { save(c"endless", num(0)) }
+            advance(me, true)
+            let _ = mo(defaults(), c"removeObjectForKey:", k(c"endless"))
+            if how == 3 {
+                assert !my(me, c"radio").ok() && same(said(me), k(c""))
+            } else {
+                assert given(me) == [4]
+                if how == 0 { soloist_says(me, plays_in(900, station_of(4))) } else { too_late(me) }
+            }
+            assert my_n(me, c"follow") == if how == 0 { 1 } else { 0 }
+            assert my_n(me, c"index") == if how == 1 { 5 } else { 4 }
+            empty_player(me)
+        }
+    }
+}
+
+test "after a song of this Mac or without Spotify's player the end is as it was" {
+    provide { Rt, KeysRt } {
+        let me = radio_app()
+        defer empty_player(me)
+        let _ = keep(me, c"home", json_of(c"more", rows_for([11, 12])))
+        keep_n(me, c"linked", 0)
+        keep_n(me, c"index", 4)
+        advance(me, true)
+        assert !my(me, c"radio").ok() && my_n(me, c"index") == 5
+        keep_n(me, c"linked", 1)
+        let _ = keep(me, c"queue", songs_of(1))
+        keep_n(me, c"index", 0)
+        advance(me, true)
+        assert !my(me, c"radio").ok() && count(my(me, c"queue")) == 1
+    }
+}
+
+test "when the player stops, a radio on its way is over" {
+    provide { Rt, KeysRt } {
+        let me = radio_app()
+        defer empty_player(me)
+        start_radio(me, a_song(7))
+        stop_soloist(me)
+        assert !my(me, c"radio").ok()
+        // The song that was asked for starts when the player is back.
+        assert my(me, c"goOnAt").ok()
+        assert my_n(me, c"volumeUntold") == 1
+    }
+}
+
+test "refused, the songs in the player's queue still follow the song" {
+    provide { Rt, KeysRt } {
+        let me = radio_app()
+        defer empty_player(me)
+        follow_spotify(me)
+        soloist_says(me, there_are([41, 42]))
+        start_radio(me, a_song(7))
+        soloist_says(me, json_of(c"type", k(c"error")))
+        assert count(my(me, c"queue")) == 3
+        assert same(at(item(my(me, c"queue"), 2), c"id"), song_uri(42))
+    }
+}
+
+test "a song can't be queued while a radio starts, and that is said" {
+    provide { Rt, KeysRt } {
+        for next in [true, false] {
+            let me = radio_app()
+            let _ = keep(me, c"status", m(new(c"NSTextField"), c"autorelease"))
+            start_radio(me, a_song(7))
+            if next { play_next(me, songs_of(1)) } else { queue_last(me, songs_of(1)) }
+            assert count(my(me, c"queue")) == 1
+            assert same(m(my(me, c"status"), c"stringValue"), k(c"A radio is starting. Try again in a moment."))
+            empty_player(me)
+        }
+    }
+}
+
+test "a report of ten songs that are all queued by hand says nothing about the rest" {
+    provide { Rt, KeysRt } {
+        let me = radio_app()
+        defer empty_player(me)
+        start_radio(me, a_song(7))
+        soloist_says(me, plays_in(900, station_of(7)))
+        let _ = said_now(me)
+        let ten = there_are(from_to(40, 50))
+        put(ten, c"upcoming", some_of(at(ten, c"upcoming"), 0, 10))
+        soloist_says(me, ten)
+        assert given(me).len() == 0
+        soloist_says(me, there_are(from_to(40, 51)))
+        // The song, and all eleven once more.
+        assert given(me).len() == 12
+    }
+}
+
+test "of two radios the last one plays, also when the first comes late" {
+    provide { Rt, KeysRt } {
+        let me = radio_app()
+        defer empty_player(me)
+        start_radio(me, a_song(7))
+        start_radio(me, a_song(8))
+        let _ = said_now(me)
+        soloist_says(me, plays_in(700, station_of(7)))
+        assert same(said_now(me), k(c""))
+        soloist_says(me, plays_in(8, station_of(8)))
+        soloist_says(me, there_are([]))
+        assert !my(me, c"radio").ok() && my_n(me, c"follow") == 1
+        let _ = said_now(me)
+        // Only now the first one: the second is asked for again.
+        soloist_says(me, plays_in(700, station_of(7)))
+        assert given(me) == [8]
+    }
+}
+
+test "a radio that comes late gives way to the mix that was picked since" {
+    provide { Rt, KeysRt } {
+        let me = radio_app()
+        defer empty_player(me)
+        start_radio(me, a_song(7))
+        play_whole(me, k(c"spotify:playlist:55"), false)
+        soloist_says(me, plays_in(60, k(c"spotify:playlist:55")))
+        let _ = said_now(me)
+        for _ in 0..2 { soloist_says(me, plays_in(700, station_of(7))) }
+        assert given(me) == [55]
+        assert !has_text(said(me), c"pause")
+    }
+}
+
+test "a card's own line works whatever plays" {
+    provide { Rt } {
+        let me = page_app()
+        let line = m(new(c"NSMenuItem"), c"autorelease")
+        let _ = mi(line, c"setTag:", 104)
+        assert !on_fits(me, Rt.sel(c"validateMenuItem:"), line)
+        let _ = keep(line, c"row", json_of(c"singer", k(c"abc")))
+        assert on_fits(me, Rt.sel(c"validateMenuItem:"), line)
+    }
+}

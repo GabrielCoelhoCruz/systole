@@ -69,6 +69,7 @@ E
 | `row WORDS > TITLE` | chooses a line of the menu that a right click on this song opens |
 | `drag WORDS > N` | drops this song before row N |
 | `list NAME 1 2 3`, `likes 1 2`, `elsewhere NAME 1 2`, `asked` | with `--spotify`: want this at Spotify, change it as another device, and show what was asked. See [undo](features/undo.md) |
+| `plays …`, `oembed …`, `account …`, `named`, `ordered …`, `never …` | with `--spotify --soloist`: what Spotify has, how oEmbed answers, who is signed in, and any order to the player. See [mixes and radio](features/mixes-and-radio.md) |
 | `copy`, `clipboard`, `away`, `back`, `opened`, `agree`, `disagree` | with `--spotify --new`: the clipboard, the browser and the sign-in. See [Connect Spotify](features/connect-spotify.md) |
 | `phone …`, `told ORDER`, `soloist` | with `--soloist`: what somebody does on a phone, the last order the app gave Spotify's player, and all of them. See [the Spotify player](features/spotify-player.md) |
 

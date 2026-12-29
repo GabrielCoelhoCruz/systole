@@ -113,6 +113,7 @@ fn stop_soloist(me: Obj) needs { Rt } {
     let _ = keep(me, c"wire", nil())
     if my_n(me, c"linked") == 1 { let _ = keep(me, c"lostAt", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.now())) }
     keep_n(me, c"linked", 0)
+    stop_radio(me)
     not_added(me)
     hold_song(me)
     if task.ok() && gb(task, c"isRunning") {
@@ -293,6 +294,7 @@ fn entity_track(e: Obj) -> Obj needs { Rt } {
 
 fn soloist_says(me: Obj, json: Obj) needs { Rt } {
     let kind = at(json, c"type")
+    if radio_hears(me, json) { return }
     if is_old_news(me, json) {
         put_in_doubt(me, json)
         return
@@ -354,6 +356,11 @@ fn soloist_says(me: Obj, json: Obj) needs { Rt } {
         refresh(me)
     }
     if text_of(at(at(json, c"context"), c"uri")) {
+        let _ = keep(me, c"spContext", at(at(json, c"context"), c"uri"))
+        // Somebody picked another list on a phone.
+        if !same(my(me, c"spContext"), my(me, c"wholeAsked")) { let _ = keep(me, c"wholeAsked", nil()) }
+        if same(at(json, c"status"), k(c"playing")) { let _ = keep(me, c"mixAsked", nil()) }
+        mix_heard(me, at(json, c"context"))
         let _ = keep(me, c"spFrom", context_source(me, at(json, c"context")))
         show_source(me)
     }
@@ -363,7 +370,7 @@ fn soloist_says(me: Obj, json: Obj) needs { Rt } {
         // The next can be the same song again: it is twice in the queue, or the only one, and all repeats.
         if my_n(me, c"follow") == 0 && is_spotify(current(me)) && my_n(me, c"spNear") == 1 && my_n(me, c"spQueued") == 1 && same(at(at(json, c"item"), c"uri"), before) && same(before, my(me, c"spNext")) {
             keep_n(me, c"spNear", 0)
-            let next = next_index(my_n(me, c"index"), count(my(me, c"queue")), Repeat.from_i64(my_n(me, c"repeat")), true)
+            let next = next_index(my_n(me, c"index"), count(my(me, c"queue")), repeats(me), true)
             if same(at(item(my(me, c"queue"), next), c"id"), before) {
                 move_on(me, next)
                 from_the_top(me)
@@ -394,6 +401,7 @@ fn soloist_says(me: Obj, json: Obj) needs { Rt } {
     if same(kind, k(c"command_result")) && same(at(json, c"command"), k(c"add_to_queue")) { added_one(me) }
     // The message below says why a song wasn't added.
     if same(kind, k(c"error")) {
+        mix_refused(me)
         keep_n(me, c"adding", 0)
         // It can be the song asked for that won't play, so what does play is asked, once.
         if my_n(me, c"spAsked") == 1 && my_n(me, c"refused") == 0 {
@@ -420,10 +428,17 @@ fn goes_on_with(me: Obj, ahead: Obj) -> bool needs { Rt } {
 fn show_ahead(me: Obj, ahead: Obj) needs { Rt } {
     let queue = list()
     let _ = mo(queue, c"addObject:", current(me))
-    for i in 0..count(ahead) { let _ = mo(queue, c"addObject:", entity_track(at(item(ahead, i), c"item"))) }
+    for i in 0..count(ahead) { let _ = mo(queue, c"addObject:", ahead_track(item(ahead, i))) }
     swap_queue(me, queue)
     keep_n(me, c"index", 0)
     reload(me)
+}
+
+/// A song that the player tells of as coming next, and whether somebody put it in the queue.
+fn ahead_track(one: Obj) -> Obj needs { Rt } {
+    let song = entity_track(at(one, c"item"))
+    if same(at(one, c"source"), k(c"queue")) { put(song, c"byHand", num(1)) }
+    song
 }
 
 /// Shuffle and repeat belong to whoever's queue plays; when it isn't Systole's, the buttons show that one's.
@@ -491,7 +506,7 @@ fn spotify_item(me: Obj, entity: Obj) needs { Rt } {
     let played = same(uri, my(me, c"doubted")) && my_n(me, c"doubtedPlays") == 1
     if !played && my_n(me, c"spAsked") == 0 && my_n(me, c"spPlaying") == 0 && my_n(me, c"follow") == 0 { return }
     let ends = my_n(me, c"spAsked") == 0 && my_n(me, c"follow") == 0 && is_spotify(current(me)) && my_n(me, c"spNear") == 1
-    let next = next_index(my_n(me, c"index"), count(my(me, c"queue")), Repeat.from_i64(my_n(me, c"repeat")), true)
+    let next = next_index(my_n(me, c"index"), count(my(me, c"queue")), repeats(me), true)
     let song = item(my(me, c"queue"), next)
     let handed = my_n(me, c"spQueued") == 1 && same(at(song, c"id"), my(me, c"spNext"))
     // Spotify can play another release of the song it was handed. Stopping that to ask for the song again would be heard.
@@ -652,6 +667,7 @@ fn follow_spotify(me: Obj) needs { Rt } {
     let _ = m(my(me, c"player"), c"pause")
     empty_player(me)
     keep_n(me, c"follow", 1)
+    let _ = keep(me, c"radioAfter", nil())
 }
 
 fn play_spotify(me: Obj, track: Obj) needs { Rt } {
@@ -706,7 +722,7 @@ fn tick_spotify(me: Obj) needs { Rt } {
     let left = number(at(track, c"secs")) - spotify_position(me)
     if left < 4.0 && number(my(me, c"spSpeed")) > 0.0 { keep_n(me, c"spNear", 1) }
     if left < 10.0 && my_n(me, c"spQueued") == 0 && my_n(me, c"repeat") != 2 {
-        let next = item(my(me, c"queue"), next_index(my_n(me, c"index"), count(my(me, c"queue")), Repeat.from_i64(my_n(me, c"repeat")), true))
+        let next = item(my(me, c"queue"), next_index(my_n(me, c"index"), count(my(me, c"queue")), repeats(me), true))
         // Soloist's queue takes songs only; an episode is asked for when this one ends.
         if Rt.get_bo(at(next, c"id"), Rt.sel(c"hasPrefix:"), k(c"spotify:track:")) {
             keep_n(me, c"spQueued", 1)

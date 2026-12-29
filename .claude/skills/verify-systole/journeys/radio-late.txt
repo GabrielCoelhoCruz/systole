@@ -1,0 +1,30 @@
+# Run with --spotify --soloist.
+expect Night drive
+expect Spotify ready
+key ⌘K
+keys night drive
+key Return
+expect Tune 6
+# Silent: after five seconds the song plays alone.
+phone radio silent
+wait 1
+row Tune 3 > Start radio
+expect Starting the radio
+wait 3
+expect Spotify didn't start this radio
+ordered play spotify:track:0000000000000000000003
+expect "Pause"
+# Something else is picked while the radio is on its way. The radio doesn't take over when it comes.
+phone radio late
+wait 1
+row Tune 4 > Start radio
+expect Starting the radio
+play Tune 6
+ordered play spotify:track:0000000000000000000006
+wait 9
+press Queue
+expect 6 songs
+expect Tune 6
+refuse Phone Song 5
+soloist
+shot picked-another

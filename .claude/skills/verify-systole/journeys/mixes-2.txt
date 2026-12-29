@@ -1,0 +1,6 @@
+# Run with --spotify --soloist --home mixes. Nothing was played lately, and oEmbed is out of order: the mixes are there from the last launch.
+oembed failing
+expect Discover Weekly, By Spotify
+expect Daily Mix 1, By Spotify
+expect Release Radar, By Spotify
+shot relaunched

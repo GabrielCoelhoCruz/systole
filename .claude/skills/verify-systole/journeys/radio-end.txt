@@ -1,0 +1,59 @@
+# Run with --spotify --soloist. The last song of the queue ends.
+expect Night drive
+expect Spotify ready
+key ⌘K
+keys friday
+key Return
+expect Tune 22
+play Tune 22
+expect "Pause"
+wait 4
+phone near
+wait 1
+phone finish
+ordered play spotify:station:track:0000000000000000000022
+expect Phone Song 7200
+press Queue
+expect 50 songs
+shot radio
+# Refused: what Home suggests follows, as before.
+phone radio refused
+wait 1
+key ⌘K
+keys friday
+key Return
+expect Tune 22
+play Tune 21
+expect "Pause"
+press Next
+wait 4
+phone near
+wait 1
+phone finish
+expect Tune 41
+expect "Pause"
+shot fallback
+# Switched off: nothing follows.
+menu Keep playing when the queue ends
+phone radio yes
+wait 1
+key ⌘K
+keys friday
+key Return
+expect Tune 20
+play Tune 22
+wait 4
+phone near
+wait 1
+phone finish
+expect "Play"
+told play spotify:track:0000000000000000000022
+# An artist's radio is asked for by hand, so the switch doesn't matter.
+row Tune 22 > Go to artist
+expect Band 2
+key ⌘K
+keys artist's radio
+key Return
+ordered play spotify:station:artist:artist2
+expect Phone Song 5200
+menu Keep playing when the queue ends

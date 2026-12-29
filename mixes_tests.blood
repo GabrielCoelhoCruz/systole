@@ -1,0 +1,174 @@
+/// The playlists that Spotify makes for one person: which count, where they are seen, whose they are, and answers that come late.
+namespace systole
+
+const WEEKLY: std.ffi.CStr = c"37i9dQZEVXcVerify00001"
+const DAILY: std.ffi.CStr = c"37i9dQZF1E3Verify00002"
+
+/// An app that is signed in, with a network that only notes what is asked.
+fn mixes_app() -> (Obj, Obj) needs { Rt, ShelfRt } {
+    let me = shelves_app()
+    let sent = fake_net(me)
+    let _ = keep(me, c"recentRaw", nil())
+    (me, sent)
+}
+fn play_from(list_id: std.ffi.CStr) -> Obj needs { Rt } { json_of(c"context", json_of(c"uri", uri_of(c"playlist", k(list_id)))) }
+fn mix_titles(me: Obj) -> Obj needs { Rt } {
+    let out = list()
+    for i in 0..count(mixes(me)) { let _ = mo(out, c"addObject:", at(item(mixes(me), i), c"title")) }
+    mo(out, c"componentsJoinedByString:", k(c","))
+}
+fn from_player(id: std.ffi.CStr, name: Obj) -> Obj needs { Rt } {
+    let context = json_of(c"uri", uri_of(c"playlist", k(id)))
+    if name.ok() { put(context, c"decorations", json_of(c"identity", json_of(c"name", name))) }
+    context
+}
+
+test "only what Spotify makes for one person counts" {
+    provide { Rt } {
+        for id in [WEEKLY, DAILY, c"37i9dQZEVXbVerify00003", c"37i9dQZF1EP6YuccBxUcC1"] { assert is_mix(k(id)) }
+        // Today's Top Hits, This Is, somebody's own playlist, one that is too short, one that would change the address, and nothing.
+        for id in [c"37i9dQZF1DXcBWIGoYBM5M", c"37i9dQZF1DZ06evO05tE88", c"2v3iNvBX8Ay1Gt2uXtUKUT", c"37i9dQZEVXc", c"37i9dQZEVXc&url=x/../..", c""] { assert !is_mix(k(id)) }
+        assert !is_mix(nil())
+    }
+}
+
+test "a mix from two sources is there once, and a new one goes in front" {
+    provide { Rt, ShelfRt } {
+        let (me, sent) = mixes_app()
+        let plays = list()
+        for id in [WEEKLY, c"37i9dQZF1DXcBWIGoYBM5M", WEEKLY] { let _ = mo(plays, c"addObject:", play_from(id)) }
+        let _ = mo(plays, c"addObject:", json_of(c"track", dict()))
+        mixes_played(me, plays)
+        assert count(mixes(me)) == 1
+        mix_heard(me, from_player(DAILY, k(c"Daily Mix 1")))
+        mix_heard(me, from_player(WEEKLY, k(c"Another name")))
+        mix_pasted(me, k(WEEKLY))
+        assert same(mix_titles(me), k(c"Daily Mix 1,Spotify mix"))
+        assert count(m(my(me, c"mixes"), c"views")) > 0 && !gb(my(me, c"mixes"), c"isHidden")
+        assert count(sent) >= 0
+    }
+}
+
+test "names come from oEmbed, asked without the sign-in, and a deleted mix and a chart go" {
+    provide { Rt, ShelfRt } {
+        let (me, sent) = mixes_app()
+        for id in [WEEKLY, DAILY, c"37i9dQZEVXbMDoHDwVN2tF"] { see_mix(me, k(id), nil()) }
+        tick_mixes(me)
+        tick_mixes(me)
+        assert times_asked(sent, c"mix ") == 3
+        let first = last_asked(sent, c"mix 0 37i9dQZEVXcVerify00001")
+        let request = m(first, c"originalRequest")
+        assert !mo(request, c"valueForHTTPHeaderField:", k(c"Authorization")).ok()
+        assert same(m(m(request, c"URL"), c"absoluteString"), k(c"https://open.spotify.com/oembed?url=https%3A%2F%2Fopen%2Espotify%2Ecom%2Fplaylist%2F37i9dQZEVXcVerify00001"))
+        net_says(me, first, 200, c"{\"title\":\"Discover Weekly\",\"thumbnail_url\":\"https://pickasso.spotifycdn.com/x\"}")
+        net_says(me, last_asked(sent, c"mix 0 37i9dQZEVXbMDo"), 200, c"{\"title\":\"Top 50 - Global\",\"thumbnail_url\":\"https://charts-images.scdn.co/x.jpg\"}")
+        net_says(me, last_asked(sent, c"mix 0 37i9dQZF1E3"), 404, c"")
+        assert same(mix_titles(me), k(c"Discover Weekly"))
+        assert same(at(item(mixes(me), 0), c"art"), k(c"https://pickasso.spotifycdn.com/x"))
+        // Seen again in what was played, those two don't come back.
+        for id in [DAILY, c"37i9dQZEVXbMDoHDwVN2tF"] { see_mix(me, k(id), nil()) }
+        assert count(mixes(me)) == 1
+        // The name counts for a day.
+        tick_mixes(me)
+        assert times_asked(sent, c"mix ") == 3
+    }
+}
+
+test "without an answer the mix stays, and its name is asked for later, but not without end" {
+    provide { Rt, ShelfRt } {
+        let (me, sent) = mixes_app()
+        see_mix(me, k(WEEKLY), nil())
+        for n in 1..10i64 {
+            tick_mixes(me)
+            assert times_asked(sent, c"mix ") == std.num.min(n, NAME_TRIES)
+            if n <= NAME_TRIES { net_says(me, last_asked(sent, c"mix "), if n % 3 == 0 { 504 } else if n % 3 == 1 { 429 } else { 0 }, c"upstream request timeout") }
+            tick_mixes(me)
+            assert times_asked(sent, c"mix ") == std.num.min(n, NAME_TRIES)
+            let _ = keep(mo(my(me, c"mixAsks"), c"objectForKey:", k(WEEKLY)), c"askAt", num(0))
+        }
+        assert same(mix_titles(me), k(c"Spotify mix"))
+    }
+}
+
+test "an answer that comes after the sign-out, or for the account before, names nothing" {
+    provide { Rt, ShelfRt } {
+        let (me, sent) = mixes_app()
+        see_mix(me, k(WEEKLY), nil())
+        tick_mixes(me)
+        let late = last_asked(sent, c"mix ")
+        signed_out(me)
+        assert count(mixes(me)) == 0
+        net_says(me, late, 200, c"{\"title\":\"Discover Weekly\"}")
+        assert count(mixes(me)) == 0
+        // Nobody is signed in, so nothing is kept.
+        see_mix(me, k(DAILY), nil())
+        mix_pasted(me, k(DAILY))
+        assert count(mixes(me)) == 0
+        // The next account has the same mix.
+        let _ = keep(me, c"refresh", k(c"other"))
+        see_mix(me, k(WEEKLY), nil())
+        mix_named(me, m(late, c"taskDescription"), from_json(c"{\"title\":\"Discover Weekly\"}"), 200)
+        assert same(mix_titles(me), k(c"Spotify mix"))
+    }
+}
+
+test "the mix that plays on while somebody else signs in isn't theirs" {
+    provide { Rt, ShelfRt } {
+        let (me, _) = mixes_app()
+        i_am(me, k(c"first"))
+        let _ = keep(me, c"spContext", uri_of(c"playlist", k(WEEKLY)))
+        mix_heard(me, from_player(WEEKLY, nil()))
+        assert count(mixes(me)) == 1
+        i_am(me, k(c"second"))
+        mix_heard(me, from_player(WEEKLY, nil()))
+        assert count(mixes(me)) == 0
+        mix_heard(me, from_player(DAILY, nil()))
+        mix_heard(me, from_player(WEEKLY, nil()))
+        assert count(mixes(me)) == 2
+    }
+}
+
+test "mixes come back at the next launch, with no more than thirty" {
+    provide { Rt, ShelfRt } {
+        let (me, _) = mixes_app()
+        for i in 10..50i64 { see_mix(me, join(k(c"37i9dQZF1E3Verify000"), number_word(i)), nil()) }
+        assert count(mixes(me)) == MOST_MIXES
+        let path = a_file(c"home.plist")
+        assert write_home(my(me, c"home"), path)
+        assert same(at(read_home(path), c"mixes"), mixes(me))
+        throw_away(path)
+    }
+}
+
+test "a refused mix is asked about again, and plays from its own name" {
+    provide { Rt, ShelfRt, KeysRt } {
+        let (me, sent) = mixes_app()
+        see_mix(me, k(WEEKLY), k(c"Discover Weekly"))
+        tick_mixes(me)
+        net_says(me, last_asked(sent, c"mix "), 200, c"{\"title\":\"Discover Weekly\"}")
+        recorded(me)
+        keep_n(me, c"linked", 1)
+        choose(me, mixes(me), 0)
+        assert same(said_now(me), k(c"set_shuffle,play,"))
+        assert same(at(my(me, c"spFrom"), c"title"), k(c"Discover Weekly"))
+        soloist_says(me, json_of(c"type", k(c"error")))
+        tick_mixes(me)
+        assert times_asked(sent, c"mix ") == 2
+        net_says(me, last_asked(sent, c"mix "), 404, c"")
+        assert count(mixes(me)) == 0
+    }
+}
+
+test "a link's page doesn't open once somebody went elsewhere" {
+    provide { Rt, ShelfRt } {
+        for leaves in [false, true] {
+            let (me, _) = mixes_app()
+            show_section(me, 2)
+            assert open_link(me, k(c"https://open.spotify.com/intl-pt/playlist/37i9dQZEVXcVerify00001?si=1"))
+            assert count(mixes(me)) == 1
+            if leaves { show_section(me, 3) }
+            link_arrived(me, k(c"link playlist 37i9dQZEVXcVerify00001"), nil())
+            assert my_n(me, c"section") == if leaves { 3 } else { 7 }
+        }
+    }
+}
