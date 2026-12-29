@@ -1,0 +1,55 @@
+# GitHub gives up on a job that waits 15 minutes for a Mac, and Check fails with nothing run. This puts it back in the queue.
+# A check that really ran and failed stays failed. It checks out nothing, so no pull request code meets the write permission.
+name: Retry
+on:
+  workflow_run:
+    workflows: [Check]
+    types: [completed]
+permissions: {}
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.workflow_run.id }}
+jobs:
+  retry:
+    if: contains(fromJSON('["failure", "cancelled"]'), github.event.workflow_run.conclusion)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write # to run it again
+      checks: read # why a job ended is an annotation
+    steps:
+      - name: Run Check again if it never got a Mac
+        shell: bash # stops at a failed pipe too
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.event.workflow_run.id }}
+          MAX_ATTEMPTS: 12 # about three hours
+        run: |
+          api="repos/$GITHUB_REPOSITORY"
+          skip() { echo "Left as it is: $1"; exit 0; }
+
+          run=$(gh api "$api/actions/runs/$RUN")
+          attempt=$(jq .run_attempt <<< "$run")
+          [ "$(jq -r .status <<< "$run")" = completed ] || skip "it is running again"
+          [ "$attempt" -lt "$MAX_ATTEMPTS" ] || skip "no Mac in $attempt attempts"
+
+          # Every job that didn't pass must have had no machine, no steps and GitHub's word for why.
+          jobs=$(gh api --paginate "$api/actions/runs/$RUN/attempts/$attempt/jobs?per_page=100")
+          unfinished=$(jq -s '[.[].jobs[] | select(.conclusion != "success" and .conclusion != "skipped")]' <<< "$jobs")
+          jq -e 'length > 0 and all(.[]; .conclusion == "cancelled" and (.runner_id // 0) == 0 and .steps == [])' <<< "$unfinished" > /dev/null ||
+            skip "a job ran and didn't pass"
+          for job in $(jq '.[].id' <<< "$unfinished"); do
+            why=$(gh api "$api/check-runs/$job/annotations" --jq '.[].message')
+            [[ "$why" == *"not acquired by Runner"* ]] || skip "it was cancelled for another reason"
+          done
+
+          # Checked last: running an older commit again would cancel the check of the newer one.
+          newest=$(gh api -X GET "$api/actions/workflows/$(jq .workflow_id <<< "$run")/runs" -F per_page=100 \
+            -f branch="$(jq -r .head_branch <<< "$run")" -f event="$(jq -r .event <<< "$run")" |
+            jq --argjson run "$run" 'first(.workflow_runs[] | select(.head_repository.id == $run.head_repository.id) | .id)')
+          [ "$newest" = "$RUN" ] || skip "there is a newer run, $newest"
+
+          now=$(gh api "$api/actions/runs/$RUN" --jq '"\(.run_attempt) \(.status)"')
+          [ "$now" = "$attempt completed" ] || skip "someone ran it again"
+
+          gh api -X POST "$api/actions/runs/$RUN/rerun-failed-jobs"
+          echo "::notice::Run $RUN got no Mac in attempt $attempt, so it is in the queue again"
