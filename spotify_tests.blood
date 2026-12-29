@@ -53,7 +53,7 @@ test "nothing is asked of Soloist before it has signed in, since it would only r
 }
 
 test "a volume changed before the sign-in is told once after it, and one that wasn't changed isn't; mute goes back to the volume before" {
-    provide { Rt, KeysRt } {
+    provide { Rt, KeysRt, StillRt } {
         let me = line_app()
         recorded(me)
         volume_after_sign_in(me)

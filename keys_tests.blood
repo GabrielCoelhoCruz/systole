@@ -6,14 +6,14 @@ pub extern service KeysRt {
 }
 
 /// Sends one of the system's commands the way macOS does.
-fn press(me: Obj, name: std.ffi.CStr) needs { Rt, KeysRt } {
-    // An event has its command. Here the command is its own event, so it answers `command` with itself.
-    let _ = Rt.method_o(cls(c"MPRemoteCommand"), Rt.sel(c"command"), KeysRt.body(cls(c"NSObject"), Rt.sel(c"self")), c"@@:")
-    let _ = on_key(me, Rt.sel(c"key:"), m(m(cls(c"MPRemoteCommandCenter"), c"sharedCommandCenter"), name))
+fn press(me: Obj, name: std.ffi.CStr) needs { Rt, StillRt } {
+    let event = keep(me, c"mediaKeys", still_keys())
+    let _ = keep(event, c"which", k(name))
+    let _ = on_key(me, Rt.sel(c"key:"), event)
 }
 
 test "pause keeps a paused song paused, and play keeps a playing one playing" {
-    provide { Rt, KeysRt } {
+    provide { Rt, StillRt } {
         let me = line_app()
         press(me, c"pauseCommand")
         assert !is_playing(me)
@@ -28,7 +28,7 @@ test "pause keeps a paused song paused, and play keeps a playing one playing" {
 }
 
 test "the key for both goes from one to the other" {
-    provide { Rt, KeysRt } {
+    provide { Rt, StillRt } {
         let me = line_app()
         press(me, c"togglePlayPauseCommand")
         assert is_playing(me)

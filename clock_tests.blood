@@ -24,7 +24,7 @@ fn quiet_song() -> Obj needs { Rt } {
     path
 }
 /// An app with that song at the front of its queue, not started.
-fn quiet_app() -> Obj needs { Rt } {
+fn quiet_app() -> Obj needs { Rt, StillRt } {
     let me = line_app()
     put(item(my(me, c"queue"), 0), c"url", quiet_song())
     put_on(me, at(current(me), c"url"))
@@ -66,7 +66,7 @@ test "between two answers the time goes on at the song's speed, and not for ever
 }
 
 test "an answer from before a seek never moves the song back" {
-    provide { Rt } {
+    provide { Rt, StillRt } {
         let me = quiet_app()
         hear_back(me, answered(me, 20.0))
         assert position(me) == 20.0
@@ -86,7 +86,7 @@ test "an answer from before a seek never moves the song back" {
 }
 
 test "an answer about the last song never counts for this one" {
-    provide { Rt } {
+    provide { Rt, StillRt } {
         let me = quiet_app()
         hear_back(me, answered(me, 40.0))
         let old = answered(me, 41.0)
@@ -116,7 +116,7 @@ test "an answer about the last song never counts for this one" {
 }
 
 test "an answer from before the player moved on by itself never counts for the next song" {
-    provide { Rt } {
+    provide { Rt, StillRt } {
         let me = quiet_app()
         hear_back(me, answered(me, 119.5))
         recheck_line(me)
@@ -134,7 +134,7 @@ test "an answer from before the player moved on by itself never counts for the n
 }
 
 test "the time stands still while paused, goes on after, and a seek while paused stays where it was put" {
-    provide { Rt } {
+    provide { Rt, StillRt } {
         let me = quiet_app()
         toggle(me)
         wait_for_sound(me)
@@ -163,7 +163,7 @@ test "the time stands still while paused, goes on after, and a seek while paused
 }
 
 test "the time never runs ahead of a song whose sound isn't there yet" {
-    provide { Rt } {
+    provide { Rt, StillRt } {
         let me = quiet_app()
         toggle(me)
         wait_for_sound(me)
@@ -185,7 +185,7 @@ test "the time never runs ahead of a song whose sound isn't there yet" {
 }
 
 test "the time follows the player's speed" {
-    provide { Rt } {
+    provide { Rt, StillRt } {
         let me = quiet_app()
         toggle(me)
         wait_for_sound(me)
@@ -200,7 +200,7 @@ test "the time follows the player's speed" {
 }
 
 test "the next song waits and joins the line at the same places as before" {
-    provide { Rt } {
+    provide { Rt, StillRt } {
         let me = quiet_app()
         hear_back(me, answered(me, 117.9))
         recheck_line(me)
@@ -228,7 +228,7 @@ test "the next song waits and joins the line at the same places as before" {
 }
 
 test "a song is heard once, after half a minute" {
-    provide { Rt } {
+    provide { Rt, StillRt } {
         let me = quiet_app()
         let _ = keep(me, c"heard", nil())
         toggle(me)
@@ -250,7 +250,7 @@ test "a song is heard once, after half a minute" {
 }
 
 test "the lyrics follow the time between two answers" {
-    provide { Rt } {
+    provide { Rt, StillRt } {
         let me = quiet_app()
         keep_n(me, c"lyrics", 1)
         let words = list()
@@ -276,7 +276,7 @@ test "the lyrics follow the time between two answers" {
 }
 
 test "an answer without a time changes nothing" {
-    provide { Rt } {
+    provide { Rt, StillRt } {
         let me = quiet_app()
         hear_back(me, answered(me, 20.0))
         // As for a song that can't play: not a number.
@@ -300,7 +300,7 @@ fn whole_app(me: Obj) -> Obj needs { Rt } {
 fn land(me: Obj, turn: i64) needs { Rt } { on_landed(me, Rt.sel(c"landed:"), num(turn)) }
 
 test "nothing is asked until the player says that the last jump is done" {
-    provide { Rt } {
+    provide { Rt, StillRt } {
         let me = quiet_app()
         let app = whole_app(me)
         put_on(app, at(current(app), c"url"))
@@ -323,7 +323,7 @@ test "nothing is asked until the player says that the last jump is done" {
 }
 
 test "the word of a jump in the last song never counts for a jump in this one" {
-    provide { Rt } {
+    provide { Rt, StillRt } {
         let me = quiet_app()
         let app = whole_app(me)
         put_on(app, at(current(app), c"url"))
@@ -347,7 +347,7 @@ test "the word of a jump in the last song never counts for a jump in this one" {
 }
 
 test "a song that isn't ready stands still and isn't asked" {
-    provide { Rt } {
+    provide { Rt, StillRt } {
         let me = line_app()
         put_on(me, k(c"/nowhere/gone.m4a"))
         let before = number(my(me, c"clockAt"))
@@ -366,7 +366,7 @@ fn wait_for_answer(me: Obj) needs { Rt } {
     assert my_n(me, c"clockAsked") == 0
 }
 test "one question at a time, a late answer is asked for again, and an empty player isn't asked" {
-    provide { Rt } {
+    provide { Rt, StillRt } {
         let me = quiet_app()
         // No `NSApplication` knows it: the word of a jump comes on any thread, where that can't be asked.
         let app = whole_app(me)

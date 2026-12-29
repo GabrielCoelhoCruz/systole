@@ -11,6 +11,16 @@
 static NSInteger clickedRow = -1;
 static void say(NSString *text) { fprintf(stdout, "%s\n", text.UTF8String); fflush(stdout); }
 static NSString *trim(NSString *s) { return [s stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]; }
+static __weak AVPlayer *sounding;
+// A program that ends in the middle of a song can stay behind in macOS's sound service, so the copy lets go of the Mac's sound first.
+static void close_sound(void) {
+    [sounding pause];
+    [sounding replaceCurrentItemWithPlayerItem:nil];
+    void (*want)(int32_t, bool, bool, bool, void *) = dlsym(RTLD_DEFAULT, "systole_ear_want");
+    int32_t (*state)(void) = dlsym(RTLD_DEFAULT, "systole_ear_state");
+    if (want) want(0, false, false, false, NULL);
+    for (int i = 0; state && state() && i < 50; i++) usleep(20000);
+}
 #define SWAP(C, S, BLOCK) method_setImplementation(class_getInstanceMethod(C, S), imp_implementationWithBlock(BLOCK))
 
 // Whether a mode's button is lit: Shuffle, Repeat, and the two names above "Up next".
@@ -395,7 +405,8 @@ __attribute__((constructor)) static void start(void) {
     SWAP(AVPlayer.class, @selector(setVolume:), ^(id s, float v) {});
     Method playing = class_getInstanceMethod(AVPlayer.class, @selector(play));
     void (*play)(id, SEL) = (void *)method_getImplementation(playing);
-    method_setImplementation(playing, imp_implementationWithBlock(^(AVPlayer *p) { p.muted = YES; play(p, @selector(play)); }));
+    method_setImplementation(playing, imp_implementationWithBlock(^(AVPlayer *p) { p.muted = YES; sounding = p; play(p, @selector(play)); }));
+    [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationWillTerminateNotification object:nil queue:nil usingBlock:^(NSNotification *n) { close_sound(); }];
     Method clicked = class_getInstanceMethod(NSTableView.class, @selector(clickedRow));
     NSInteger (*row)(id, SEL) = (void *)method_getImplementation(clicked);
     method_setImplementation(clicked, imp_implementationWithBlock(^NSInteger(id s) { return clickedRow >= 0 ? clickedRow : row(s, @selector(clickedRow)); }));

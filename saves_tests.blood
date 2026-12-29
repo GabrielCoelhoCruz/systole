@@ -260,7 +260,7 @@ test "trying again at quit leaves another app's queue out" {
 }
 
 test "every way to change a list saves it" {
-    provide { Rt } {
+    provide { Rt, StillRt } {
         let folder = own_folder()
         let me = lined_app()
         open_saves(me, folder)
@@ -290,7 +290,7 @@ test "every way to change a list saves it" {
 }
 
 test "a song that waited for the sign-in plays from the queue it was picked in, not from another app's" {
-    provide { Rt } {
+    provide { Rt, StillRt } {
         let folder = own_folder()
         let me = lined_app()
         keep_n(me, c"awaits", 1)
