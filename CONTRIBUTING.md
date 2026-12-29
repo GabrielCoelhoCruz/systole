@@ -11,7 +11,7 @@ If it could put someone's sign-in or key at risk, [report it in private](SECURIT
 
 ## Change the code
 
-You need an Apple Silicon Mac with macOS 15 or newer, [Blood](https://blood-lang.org) 0.0.25 and Apple's command line tools.
+You need an Apple Silicon Mac with macOS 15 or newer, [Blood](https://blood-lang.org) 0.0.26 and Apple's command line tools.
 You don't need Spotify: the demo runs with invented music and no network.
 
 1. Fork the repository, clone your fork and make a branch.
