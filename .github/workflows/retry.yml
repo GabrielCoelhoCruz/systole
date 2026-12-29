@@ -33,8 +33,8 @@ jobs:
           [ "$attempt" -lt "$MAX_ATTEMPTS" ] || skip "no Mac in $attempt attempts"
 
           # Every job that didn't pass must have had no machine, no steps and GitHub's word for why.
-          jobs=$(gh api "$api/actions/runs/$RUN/attempts/$attempt/jobs?per_page=100")
-          unfinished=$(jq '[.jobs[] | select(.conclusion != "success" and .conclusion != "skipped")]' <<< "$jobs")
+          jobs=$(gh api --paginate "$api/actions/runs/$RUN/attempts/$attempt/jobs?per_page=100")
+          unfinished=$(jq -s '[.[].jobs[] | select(.conclusion != "success" and .conclusion != "skipped")]' <<< "$jobs")
           jq -e 'length > 0 and all(.[]; .conclusion == "cancelled" and (.runner_id // 0) == 0 and .steps == [])' <<< "$unfinished" > /dev/null ||
             skip "a job ran and didn't pass"
           for job in $(jq '.[].id' <<< "$unfinished"); do
@@ -47,6 +47,9 @@ jobs:
             -f branch="$(jq -r .head_branch <<< "$run")" -f event="$(jq -r .event <<< "$run")" |
             jq --argjson run "$run" 'first(.workflow_runs[] | select(.head_repository.id == $run.head_repository.id) | .id)')
           [ "$newest" = "$RUN" ] || skip "there is a newer run, $newest"
+
+          now=$(gh api "$api/actions/runs/$RUN" --jq '"\(.run_attempt) \(.status)"')
+          [ "$now" = "$attempt completed" ] || skip "someone ran it again"
 
           gh api -X POST "$api/actions/runs/$RUN/rerun-failed-jobs"
           echo "::notice::Run $RUN got no Mac in attempt $attempt, so it is in the queue again"
