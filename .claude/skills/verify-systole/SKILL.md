@@ -26,6 +26,8 @@ $v build      # a few seconds; does nothing when the sources are the same
 
 One drive at a time in a checkout. Two checkouts can run side by side.
 
+A drive uses the Mac's real sound service, muted, and closes it before it quits. `blood test` never does: its player is the stand-in in `still_tests.blood`.
+
 ## Doctor
 
 ```sh

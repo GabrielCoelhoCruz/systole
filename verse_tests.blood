@@ -49,7 +49,7 @@ test "a long pause doesn't fill the past at once" {
 }
 
 /// A song at `seconds`, standing still, with lines at 10, 20 and 30 seconds.
-fn sung_app(seconds: i64) -> Obj needs { Rt } {
+fn sung_app(seconds: i64) -> Obj needs { Rt, StillRt } {
     let me = quiet_app()
     let song = json_of(c"id", k(c"spotify:track:verse"))
     put(song, c"title", k(c"The title"))
@@ -76,7 +76,7 @@ fn stand_at(me: Obj, seconds: i64) needs { Rt } {
 }
 
 test "Words shows the line of this moment" {
-    provide { Rt } {
+    provide { Rt, StillRt } {
         let me = sung_app(2)
         // Before the singing, the song's name.
         assert same(verse(me), k(c"The title"))

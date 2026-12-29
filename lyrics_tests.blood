@@ -26,7 +26,7 @@ test "cover and lines fit beside each other in the smallest window" {
     }
 }
 
-fn words_app() -> Obj needs { Rt } {
+fn words_app() -> Obj needs { Rt, StillRt } {
     let me = quiet_app()
     let words = list()
     for i in 0..4i64 {
@@ -40,7 +40,7 @@ fn words_app() -> Obj needs { Rt } {
 }
 
 test "a click on a line goes there in the song, and scrolling no longer holds the page" {
-    provide { Rt } {
+    provide { Rt, StillRt } {
         let me = words_app()
         let _ = keep(me, c"wordsLeftAt", decimal(Rt.media_time()))
         go_to_line(me, 2)
@@ -54,7 +54,7 @@ test "a click on a line goes there in the song, and scrolling no longer holds th
 }
 
 test "the lines of another song aren't shown or clicked" {
-    provide { Rt } {
+    provide { Rt, StillRt } {
         let me = words_app()
         let _ = keep(me, c"wordsFor", k(c"another"))
         assert !page_words(me).ok()
@@ -65,7 +65,7 @@ test "the lines of another song aren't shown or clicked" {
 }
 
 test "lyrics are wanted while the panel or the page shows them, and not otherwise" {
-    provide { Rt } {
+    provide { Rt, StillRt } {
         let me = quiet_app()
         assert !wants_words(me)
         keep_n(me, c"wordsOn", 1)

@@ -1,0 +1,107 @@
+/// Stand-ins for the parts of macOS that make sound or show what plays. A real `AVQueuePlayer` opens the Mac's sound service the moment
+/// it is made, also when it is silent, so no test makes one. Whatever a stand-in doesn't know stops the test.
+namespace systole
+
+pub extern service StillRt {
+    @c_symbol("systole_still_told") fn told_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> Obj>
+    @c_symbol("systole_still_insert") fn insert_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj, Obj) -> ()>
+    @c_symbol("systole_still_jump") fn jump_cb() -> std.ffi.CFn<fn(Obj, Sel, Time, Obj) -> ()>
+    @c_symbol("systole_still_status") fn status_cb() -> std.ffi.CFn<fn(Obj, Sel) -> i64>
+    @c_symbol("systole_still_time") fn time_cb() -> std.ffi.CFn<fn(Obj, Sel) -> Time>
+    @c_symbol("systole_still_key") fn key_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> Obj>
+    fn add_told(c: Obj, s: Sel, f: std.ffi.CFn<fn(Obj, Sel, Obj) -> Obj>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    fn add_insert(c: Obj, s: Sel, f: std.ffi.CFn<fn(Obj, Sel, Obj, Obj) -> ()>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    fn add_jump(c: Obj, s: Sel, f: std.ffi.CFn<fn(Obj, Sel, Time, Obj) -> ()>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    fn swap_status(c: Obj, s: Sel, f: std.ffi.CFn<fn(Obj, Sel) -> i64>, types: std.ffi.CStr) -> u64 = "class_replaceMethod"
+    fn swap_time(c: Obj, s: Sel, f: std.ffi.CFn<fn(Obj, Sel) -> Time>, types: std.ffi.CStr) -> u64 = "class_replaceMethod"
+}
+
+// ---- The player. It keeps its songs in line and says whether it plays, but its time only moves when it is sent somewhere.
+
+fn is_named(cmd: Sel, name: std.ffi.CStr) -> bool needs { Rt } { cmd.raw == Rt.sel(name).raw }
+/// A whole number comes and goes in the same place as an object.
+@c_fn("systole_still_told")
+pub fn still_told(this: Obj, cmd: Sel, value: Obj) -> Obj needs { Rt } {
+    let songs = my(this, c"line")
+    if is_named(cmd, c"items") { return m(m(songs, c"copy"), c"autorelease") }
+    if is_named(cmd, c"currentItem") { return item(songs, 0) }
+    if is_named(cmd, c"play") { keep_n(this, c"going", 1) }
+    if is_named(cmd, c"pause") { keep_n(this, c"going", 0) }
+    if is_named(cmd, c"advanceToNextItem") && count(songs) > 0 { let _ = mi(songs, c"removeObjectAtIndex:", 0) }
+    if is_named(cmd, c"removeItem:") { let _ = mo(songs, c"removeObject:", value) }
+    if is_named(cmd, c"removeAllItems") { let _ = m(songs, c"removeAllObjects") }
+    if is_named(cmd, c"setActionAtItemEnd:") { keep_n(this, c"atEnd", value.raw.to_i64()) }
+    if is_named(cmd, c"actionAtItemEnd") { return Obj { raw: my_n(this, c"atEnd").to_u64() } }
+    // Ready to play.
+    if is_named(cmd, c"status") { return Obj { raw: 1 } }
+    // 0 paused, 1 waiting for its song, 2 playing.
+    if is_named(cmd, c"timeControlStatus") { return Obj { raw: if my_n(this, c"going") == 0 { 0 } else if gi(item(songs, 0), c"status") == 1 { 2 } else { 1 } } }
+    nil()
+}
+@c_fn("systole_still_insert")
+pub fn still_insert(this: Obj, cmd: Sel, one: Obj, after: Obj) needs { Rt } {
+    let songs = my(this, c"line")
+    // The real one refuses this too.
+    if Rt.get_bo(songs, Rt.sel(c"containsObject:"), one) { let _ = m(Rt.send_ooo(cls(c"NSException"), Rt.sel(c"exceptionWithName:reason:userInfo:"), k(c"SystoleTwice"), k(c"This song is in the player already."), nil()), c"raise") }
+    let spot = if after.ok() { Rt.get_io(songs, Rt.sel(c"indexOfObject:"), after) + 1 } else { count(songs) }
+    let _ = Rt.send_oi(songs, Rt.sel(c"insertObject:atIndex:"), one, spot)
+    keep_n(one, c"inPlayer", 1)
+    load_ahead(one)
+}
+@c_fn("systole_still_jump")
+pub fn still_jump(this: Obj, cmd: Sel, to: Time, done: Obj) needs { Rt } {
+    let _ = keep(item(my(this, c"line"), 0), c"stillAt", amount(Rt.seconds(to)))
+    if is_named(cmd, c"seekToTime:completionHandler:") { on_seeked(done, true) }
+}
+/// What a song says once it was in this player: its file is read for real, so a lost one fails and one from a silent server never comes.
+@c_fn("systole_still_status")
+pub fn still_status(this: Obj, cmd: Sel) -> i64 needs { Rt } {
+    if my_n(this, c"inPlayer") == 0 { return 0 }
+    let asset = m(this, c"asset")
+    let read = moo(asset, c"statusOfValueForKey:error:", k(c"playable"), nil()).raw
+    if read == 3 { 2 } else if read != 2 { 0 } else if gb(asset, c"isPlayable") { 1 } else { 2 }
+}
+@c_fn("systole_still_time")
+pub fn still_time(this: Obj, cmd: Sel) -> Time needs { Rt } {
+    if is_named(cmd, c"duration") { Rt.get_time(m(this, c"asset"), Rt.sel(c"duration")) } else { Rt.time_make(number(my(this, c"stillAt")), 600) }
+}
+fn still_player() -> Obj needs { Rt, StillRt } {
+    if !cls(c"SystoleStillPlayer").ok() {
+        let c = Rt.pair(cls(c"NSObject"), c"SystoleStillPlayer", 0)
+        for name in [c"items", c"currentItem", c"play", c"pause", c"advanceToNextItem", c"removeAllItems", c"actionAtItemEnd", c"status", c"timeControlStatus"] {
+            let _ = StillRt.add_told(c, Rt.sel(name), StillRt.told_cb(), c"@@:")
+        }
+        for name in [c"removeItem:", c"setActionAtItemEnd:", c"setVolume:"] { let _ = StillRt.add_told(c, Rt.sel(name), StillRt.told_cb(), c"@@:@") }
+        let _ = StillRt.add_insert(c, Rt.sel(c"insertItem:afterItem:"), StillRt.insert_cb(), c"v@:@@")
+        for name in [c"seekToTime:", c"seekToTime:completionHandler:"] { let _ = StillRt.add_jump(c, Rt.sel(name), StillRt.jump_cb(), c"v@:{?=qiIq}@?") }
+        Rt.register(c)
+        let song = cls(c"AVPlayerItem")
+        let _ = StillRt.swap_status(song, Rt.sel(c"status"), StillRt.status_cb(), c"q@:")
+        for name in [c"currentTime", c"duration"] { let _ = StillRt.swap_time(song, Rt.sel(name), StillRt.time_cb(), c"{?=qiIq}@:") }
+    }
+    let player = m(new(c"SystoleStillPlayer"), c"autorelease")
+    let _ = keep(player, c"line", list())
+    player
+}
+
+// ---- The media keys and the Now Playing panel.
+
+/// Each command is its own name, and an event has the one it was made with. The panel keeps what it was told.
+@c_fn("systole_still_key")
+pub fn still_key(this: Obj, cmd: Sel, value: Obj) -> Obj needs { Rt } {
+    if is_named(cmd, c"setNowPlayingInfo:") { return keep(this, c"told", value) }
+    if is_named(cmd, c"command") { return my(this, c"which") }
+    for name in [c"togglePlayPauseCommand", c"playCommand", c"pauseCommand", c"nextTrackCommand", c"previousTrackCommand"] { if is_named(cmd, name) { return k(name) } }
+    nil()
+}
+fn still_keys() -> Obj needs { Rt, StillRt } {
+    if !cls(c"SystoleStillKeys").ok() {
+        let c = Rt.pair(cls(c"NSObject"), c"SystoleStillKeys", 0)
+        for name in [c"command", c"togglePlayPauseCommand", c"playCommand", c"pauseCommand", c"nextTrackCommand", c"previousTrackCommand"] {
+            let _ = StillRt.add_told(c, Rt.sel(name), StillRt.key_cb(), c"@@:")
+        }
+        for name in [c"setNowPlayingInfo:", c"setPlaybackState:"] { let _ = StillRt.add_told(c, Rt.sel(name), StillRt.key_cb(), c"@@:@") }
+        Rt.register(c)
+    }
+    m(new(c"SystoleStillKeys"), c"autorelease")
+}

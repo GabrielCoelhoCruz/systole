@@ -2,7 +2,7 @@
 namespace systole
 
 /// Song 3 plays from Systole's queue of five, and what is said to the player is written down.
-fn radio_app() -> Obj needs { Rt, KeysRt } {
+fn radio_app() -> Obj needs { Rt, KeysRt, StillRt } {
     let me = asked_app()
     recorded(me)
     ours_plays(me)
@@ -63,7 +63,7 @@ test "songs and artists on Spotify have a radio, and nothing else has" {
 }
 
 test "the song comes first, and each step waits for the one before" {
-    provide { Rt, KeysRt } {
+    provide { Rt, KeysRt, StillRt } {
         let me = radio_app()
         defer empty_player(me)
         start_radio(me, a_song(7))
@@ -99,7 +99,7 @@ test "the song comes first, and each step waits for the one before" {
 }
 
 test "songs in the player's queue come right after the song, in their order" {
-    provide { Rt, KeysRt } {
+    provide { Rt, KeysRt, StillRt } {
         let me = radio_app()
         defer empty_player(me)
         // Another app's list, with two songs that somebody queued.
@@ -127,7 +127,7 @@ test "songs in the player's queue come right after the song, in their order" {
 }
 
 test "songs that the player dropped when the radio started come back" {
-    provide { Rt, KeysRt } {
+    provide { Rt, KeysRt, StillRt } {
         let me = radio_app()
         defer empty_player(me)
         follow_spotify(me)
@@ -141,7 +141,7 @@ test "songs that the player dropped when the radio started come back" {
 }
 
 test "songs queued here, from anywhere, play before the radio" {
-    provide { Rt, KeysRt } {
+    provide { Rt, KeysRt, StillRt } {
         let me = radio_app()
         defer empty_player(me)
         play_next(me, songs_of(1))
@@ -163,7 +163,7 @@ test "songs queued here, from anywhere, play before the radio" {
 }
 
 test "refused or silent, the song plays by itself and the sound is back" {
-    provide { Rt, KeysRt } {
+    provide { Rt, KeysRt, StillRt } {
         for silent in [false, true] {
             let me = radio_app()
             let _ = keep(me, c"status", m(new(c"NSTextField"), c"autorelease"))
@@ -180,7 +180,7 @@ test "refused or silent, the song plays by itself and the sound is back" {
 }
 
 test "a radio that comes after something else was picked is stopped" {
-    provide { Rt, KeysRt } {
+    provide { Rt, KeysRt, StillRt } {
         let me = radio_app()
         defer empty_player(me)
         start_radio(me, a_song(7))
@@ -210,7 +210,7 @@ test "a radio that comes after something else was picked is stopped" {
 }
 
 test "pause while the radio is on its way keeps it quiet" {
-    provide { Rt, KeysRt } {
+    provide { Rt, KeysRt, StillRt } {
         let me = radio_app()
         defer empty_player(me)
         start_radio(me, a_song(7))
@@ -223,7 +223,7 @@ test "pause while the radio is on its way keeps it quiet" {
 }
 
 test "when the queue ends the radio of the last song follows, or Home's songs, or nothing" {
-    provide { Rt, KeysRt } {
+    provide { Rt, KeysRt, StillRt } {
         for how in 0..4i64 {
             let me = radio_app()
             keep_n(me, c"index", 4)
@@ -245,7 +245,7 @@ test "when the queue ends the radio of the last song follows, or Home's songs, o
 }
 
 test "after a song of this Mac or without Spotify's player the end is as it was" {
-    provide { Rt, KeysRt } {
+    provide { Rt, KeysRt, StillRt } {
         let me = radio_app()
         defer empty_player(me)
         let _ = keep(me, c"home", json_of(c"more", rows_for([11, 12])))
@@ -262,7 +262,7 @@ test "after a song of this Mac or without Spotify's player the end is as it was"
 }
 
 test "when the player stops, a radio on its way is over" {
-    provide { Rt, KeysRt } {
+    provide { Rt, KeysRt, StillRt } {
         let me = radio_app()
         defer empty_player(me)
         start_radio(me, a_song(7))
@@ -275,7 +275,7 @@ test "when the player stops, a radio on its way is over" {
 }
 
 test "refused, the songs in the player's queue still follow the song" {
-    provide { Rt, KeysRt } {
+    provide { Rt, KeysRt, StillRt } {
         let me = radio_app()
         defer empty_player(me)
         follow_spotify(me)
@@ -288,7 +288,7 @@ test "refused, the songs in the player's queue still follow the song" {
 }
 
 test "a song can't be queued while a radio starts, and that is said" {
-    provide { Rt, KeysRt } {
+    provide { Rt, KeysRt, StillRt } {
         for next in [true, false] {
             let me = radio_app()
             let _ = keep(me, c"status", m(new(c"NSTextField"), c"autorelease"))
@@ -302,7 +302,7 @@ test "a song can't be queued while a radio starts, and that is said" {
 }
 
 test "a report of ten songs that are all queued by hand says nothing about the rest" {
-    provide { Rt, KeysRt } {
+    provide { Rt, KeysRt, StillRt } {
         let me = radio_app()
         defer empty_player(me)
         start_radio(me, a_song(7))
@@ -319,7 +319,7 @@ test "a report of ten songs that are all queued by hand says nothing about the r
 }
 
 test "of two radios the last one plays, also when the first comes late" {
-    provide { Rt, KeysRt } {
+    provide { Rt, KeysRt, StillRt } {
         let me = radio_app()
         defer empty_player(me)
         start_radio(me, a_song(7))
@@ -338,7 +338,7 @@ test "of two radios the last one plays, also when the first comes late" {
 }
 
 test "a radio that comes late gives way to the mix that was picked since" {
-    provide { Rt, KeysRt } {
+    provide { Rt, KeysRt, StillRt } {
         let me = radio_app()
         defer empty_player(me)
         start_radio(me, a_song(7))

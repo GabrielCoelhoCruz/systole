@@ -771,7 +771,7 @@ pub fn on_ended(this: Obj, cmd: Sel, note: Obj) needs { Rt } {
 /// Media keys and the system's Now Playing panel.
 @c_fn("systole_key")
 pub fn on_key(this: Obj, cmd: Sel, event: Obj) -> i64 needs { Rt } {
-    let keys = m(cls(c"MPRemoteCommandCenter"), c"sharedCommandCenter")
+    let keys = my(this, c"mediaKeys")
     let which = m(event, c"command")
     if same(which, m(keys, c"nextTrackCommand")) {
         advance(this, false)
@@ -798,7 +798,7 @@ fn announce(me: Obj) needs { Rt } {
     put(info, c"MPNowPlayingInfoPropertyElapsedPlaybackTime", mf(cls(c"NSNumber"), c"numberWithDouble:", position(me)))
     let playing = is_playing(me)
     put(info, c"MPNowPlayingInfoPropertyPlaybackRate", num(if playing { 1 } else { 0 }))
-    let center = m(cls(c"MPNowPlayingInfoCenter"), c"defaultCenter")
+    let center = my(me, c"nowPlaying")
     let _ = mo(center, c"setNowPlayingInfo:", info)
     let _ = mi(center, c"setPlaybackState:", if playing { 1 } else { 2 })
 }

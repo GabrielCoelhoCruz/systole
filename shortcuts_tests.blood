@@ -120,7 +120,7 @@ test "the list of keys has only what has a key" {
 
 /// Mute goes to silence and back to how loud it was. Tests run side by side and share the saved volume, so the one that reads it
 /// calls this too.
-fn mute_and_back() needs { Rt } {
+fn mute_and_back() needs { Rt, StillRt } {
     let me = line_app()
     let before = saved(c"volume")
     set_volume(me, 0.6)

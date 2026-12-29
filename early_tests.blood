@@ -68,7 +68,7 @@ test "when Soloist restarts right after the sign-in, the wait for its first word
 }
 
 test "the button shows Pause as soon as a song waits" {
-    provide { Rt } {
+    provide { Rt, StillRt } {
         let me = line_app()
         let button = m(new(c"NSButton"), c"autorelease")
         let _ = keep(me, c"plays", list())
@@ -84,7 +84,7 @@ test "the button shows Pause as soon as a song waits" {
 }
 
 test "the system's play command leaves a song that waits alone, and its pause command drops it" {
-    provide { Rt, KeysRt } {
+    provide { Rt, KeysRt, StillRt } {
         let me = line_app()
         let _ = keep(me, c"pickBy", mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.now() + 60.0))
         press(me, c"playCommand")
@@ -99,7 +99,7 @@ test "the system's play command leaves a song that waits alone, and its pause co
 // ---- Old news from another device, just after a song was asked for.
 
 /// An app that has just asked Soloist for song 3 of its five Spotify songs.
-fn asked_app() -> Obj needs { Rt } {
+fn asked_app() -> Obj needs { Rt, StillRt } {
     let me = line_app()
     let songs = list()
     for i in 0..5i64 {
@@ -145,7 +145,7 @@ fn some_time_later(me: Obj) needs { Rt } { let _ = keep(me, c"askedAt", mf(cls(c
 fn is_ours(me: Obj) -> bool needs { Rt } { my_n(me, c"follow") == 0 && count(my(me, c"queue")) == 5 && my_n(me, c"index") == 3 && my_n(me, c"spPlaying") == 1 }
 
 test "another device's song that is told late doesn't take the place of the one just asked for" {
-    provide { Rt } {
+    provide { Rt, StillRt } {
         for status in [c"playing", c"paused"] {
             let me = asked_app()
             ours_plays(me)
@@ -160,7 +160,7 @@ test "another device's song that is told late doesn't take the place of the one 
 }
 
 test "another device's song that is told before the one asked for isn't taken for its answer" {
-    provide { Rt } {
+    provide { Rt, StillRt } {
         for status in [c"playing", c"paused"] {
             let me = asked_app()
             soloist_says(me, state_of(42, c"Theirs", status, false, 60000))
@@ -175,7 +175,7 @@ test "another device's song that is told before the one asked for isn't taken fo
 }
 
 test "a song that starts long after it was asked for keeps the queue, whatever was told before it" {
-    provide { Rt } {
+    provide { Rt, StillRt } {
         let me = asked_app()
         some_time_later(me)
         soloist_says(me, state_of(42, c"Theirs", c"playing", false, 60000))
@@ -186,7 +186,7 @@ test "a song that starts long after it was asked for keeps the queue, whatever w
 }
 
 test "another release of the song asked for counts at once when it has the same name, and later when not" {
-    provide { Rt } {
+    provide { Rt, StillRt } {
         let me = asked_app()
         soloist_says(me, state_of(77, c"Song 3", c"playing", true, 0))
         assert my_n(me, c"spAsked") == 0
@@ -209,7 +209,7 @@ test "another release of the song asked for counts at once when it has the same 
 }
 
 test "a song picked on the phone just after one here is asked about again, and then followed" {
-    provide { Rt } {
+    provide { Rt, StillRt } {
         let me = asked_app()
         ours_plays(me)
         soloist_says(me, state_of(42, c"Theirs", c"playing", false, 1000))
@@ -227,7 +227,7 @@ test "a song picked on the phone just after one here is asked about again, and t
 }
 
 test "what is asked again waits for the sign-in, and a new song starts the doubt over" {
-    provide { Rt } {
+    provide { Rt, StillRt } {
         let me = asked_app()
         soloist_says(me, state_of(42, c"Theirs", c"playing", false, 1000))
         some_time_later(me)
@@ -242,7 +242,7 @@ test "what is asked again waits for the sign-in, and a new song starts the doubt
 }
 
 test "while another app's queue plays, its next song counts at once" {
-    provide { Rt } {
+    provide { Rt, StillRt } {
         let me = asked_app()
         ours_plays(me)
         follow_spotify(me)
@@ -253,7 +253,7 @@ test "while another app's queue plays, its next song counts at once" {
 }
 
 test "a song from this Mac ends the doubt about the Spotify one before it" {
-    provide { Rt } {
+    provide { Rt, StillRt } {
         let me = asked_app()
         ours_plays(me)
         let _ = Rt.send_io(my(me, c"queue"), Rt.sel(c"replaceObjectAtIndex:withObject:"), 3, tune(1))
@@ -265,7 +265,7 @@ test "a song from this Mac ends the doubt about the Spotify one before it" {
 }
 
 test "a song that waits starts with Soloist's first word of what plays after the sign-in" {
-    provide { Rt } {
+    provide { Rt, StillRt } {
         let me = asked_app()
         keep_n(me, c"linked", 0)
         keep_n(me, c"awaits", 1)
@@ -287,7 +287,7 @@ test "a song that waits starts with Soloist's first word of what plays after the
 }
 
 /// Song 3 plays here, then the phone starts song 42.
-fn doubted_app() -> Obj needs { Rt } {
+fn doubted_app() -> Obj needs { Rt, StillRt } {
     let me = asked_app()
     ours_plays(me)
     soloist_says(me, is_changed_to(42, c"Theirs"))
@@ -297,7 +297,7 @@ fn doubted_app() -> Obj needs { Rt } {
 }
 
 test "Pause just after the phone took over shows the phone's song, which is what got paused" {
-    provide { Rt, KeysRt } {
+    provide { Rt, KeysRt, StillRt } {
         let me = doubted_app()
         recorded(me)
         toggle(me)
@@ -315,7 +315,7 @@ test "Pause just after the phone took over shows the phone's song, which is what
 }
 
 test "Pause just before word of the phone's song shows that song too" {
-    provide { Rt, KeysRt } {
+    provide { Rt, KeysRt, StillRt } {
         let me = asked_app()
         ours_plays(me)
         recorded(me)
@@ -331,7 +331,7 @@ test "Pause just before word of the phone's song shows that song too" {
 }
 
 test "a seek just after the phone took over shows the phone's song" {
-    provide { Rt, KeysRt } {
+    provide { Rt, KeysRt, StillRt } {
         let me = doubted_app()
         recorded(me)
         seek(me, 30.0)
@@ -343,7 +343,7 @@ test "a seek just after the phone took over shows the phone's song" {
 }
 
 test "Pause after old news from the phone pauses the song here and keeps the queue" {
-    provide { Rt, KeysRt } {
+    provide { Rt, KeysRt, StillRt } {
         let me = doubted_app()
         recorded(me)
         toggle(me)
@@ -364,7 +364,7 @@ test "Pause after old news from the phone pauses the song here and keeps the que
 }
 
 test "the phone's song is shown after the three seconds, even if it was paused there by then" {
-    provide { Rt } {
+    provide { Rt, StillRt } {
         let me = doubted_app()
         some_time_later(me)
         tick_early(me)
@@ -375,7 +375,7 @@ test "the phone's song is shown after the three seconds, even if it was paused t
 }
 
 test "a song that Soloist refuses doesn't go on showing Pause" {
-    provide { Rt, KeysRt } {
+    provide { Rt, KeysRt, StillRt } {
         let me = asked_app()
         recorded(me)
         // At the sign-in there is word of nothing playing, which is older than the song asked for.

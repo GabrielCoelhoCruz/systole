@@ -246,6 +246,7 @@ pub fn on_ready(this: Obj, cmd: Sel, note: Obj) needs { Rt } {
         return
     }
     keep_n(this, c"starting", 1)
+    let _ = keep(this, c"nowPlaying", m(cls(c"MPNowPlayingInfoCenter"), c"defaultCenter"))
     start_spotify(this)
     // Home's cards need to know how wide the page is. The other page finds out once it is shown.
     let home = my(this, c"refresh").ok()
@@ -300,7 +301,7 @@ fn finish_start(me: Obj) needs { Rt } {
     // The demo leaves the sound and these keys to the app that plays music.
     if is_demo() { return }
     use_shape(me)
-    let keys = m(cls(c"MPRemoteCommandCenter"), c"sharedCommandCenter")
+    let keys = keep(me, c"mediaKeys", m(cls(c"MPRemoteCommandCenter"), c"sharedCommandCenter"))
     for name in [c"togglePlayPauseCommand", c"playCommand", c"pauseCommand", c"nextTrackCommand", c"previousTrackCommand"] {
         let _ = Rt.send_os(m(keys, name), Rt.sel(c"addTarget:action:"), me, Rt.sel(c"key:"))
     }

@@ -2,7 +2,7 @@
 namespace systole
 
 test "resuming the same Spotify song on the phone takes over from a local song" {
-    provide { Rt, KeysRt } {
+    provide { Rt, KeysRt, StillRt } {
         let me = asked_app()
         defer empty_player(me)
         recorded(me)
@@ -91,7 +91,7 @@ fn said_now(me: Obj) -> Obj needs { Rt } {
     out
 }
 /// Song 3 of Spotify played, and then a song of this Mac was started.
-fn local_after_spotify() -> Obj needs { Rt, KeysRt } {
+fn local_after_spotify() -> Obj needs { Rt, KeysRt, StillRt } {
     let me = asked_app()
     recorded(me)
     ours_plays(me)
@@ -103,7 +103,7 @@ fn local_after_spotify() -> Obj needs { Rt, KeysRt } {
 }
 
 test "word from before a local song was started doesn't take its place" {
-    provide { Rt, KeysRt } {
+    provide { Rt, KeysRt, StillRt } {
         let me = local_after_spotify()
         defer empty_player(me)
         // Soloist hasn't heard of the pause yet.
@@ -124,7 +124,7 @@ test "word from before a local song was started doesn't take its place" {
 }
 
 test "only the answer that Soloist gives when asked lets the phone's song take over" {
-    provide { Rt, KeysRt } {
+    provide { Rt, KeysRt, StillRt } {
         let me = local_after_spotify()
         defer empty_player(me)
         soloist_says(me, state_of(3, c"Song 3", c"paused", true, 31000))
@@ -140,7 +140,7 @@ test "only the answer that Soloist gives when asked lets the phone's song take o
 }
 
 test "the phone's song takes over also when Spotify had refused another one before" {
-    provide { Rt, KeysRt } {
+    provide { Rt, KeysRt, StillRt } {
         let me = asked_app()
         defer empty_player(me)
         recorded(me)
@@ -286,7 +286,7 @@ test "a queue of exactly ten songs is asked for only once" {
 }
 
 /// Song 3 is about to end, and Soloist has song 4 to go on with.
-fn near_the_end() -> Obj needs { Rt, KeysRt } {
+fn near_the_end() -> Obj needs { Rt, KeysRt, StillRt } {
     let me = asked_app()
     recorded(me)
     ours_plays(me)
@@ -297,7 +297,7 @@ fn near_the_end() -> Obj needs { Rt, KeysRt } {
 }
 
 test "the next song goes on without a stop when Spotify plays another release of it" {
-    provide { Rt, KeysRt } {
+    provide { Rt, KeysRt, StillRt } {
         let me = near_the_end()
         soloist_says(me, is_changed_to(904, c"Song 4"))
         soloist_says(me, state_of(904, c"Song 4", c"playing", true, 0))
@@ -308,7 +308,7 @@ test "the next song goes on without a stop when Spotify plays another release of
 }
 
 test "a song told without its name is taken for the one that was handed over, and asked about once" {
-    provide { Rt, KeysRt } {
+    provide { Rt, KeysRt, StillRt } {
         let me = near_the_end()
         defer empty_player(me)
         with_player(me)
@@ -324,7 +324,7 @@ test "a song told without its name is taken for the one that was handed over, an
 }
 
 test "a song of Spotify's own choice still makes way for the next in the queue" {
-    provide { Rt, KeysRt } {
+    provide { Rt, KeysRt, StillRt } {
         // Another song, another one that says its name later, and the right name after the queue was changed.
         for how in 0..3i64 {
             let me = near_the_end()
@@ -351,7 +351,7 @@ fn changed_by(n: i64, title: std.ffi.CStr, who: std.ffi.CStr) -> Obj needs { Rt 
 }
 
 test "a song of the same name by another artist is no release of the next song" {
-    provide { Rt, KeysRt } {
+    provide { Rt, KeysRt, StillRt } {
         for who in [c"Alice", c"Bob"] {
             let me = near_the_end()
             put(item(my(me, c"queue"), 4), c"singerName", k(c"Alice"))
@@ -364,7 +364,7 @@ test "a song of the same name by another artist is no release of the next song" 
 }
 
 test "a release whose name comes only with the third word goes on" {
-    provide { Rt, KeysRt } {
+    provide { Rt, KeysRt, StillRt } {
         let me = near_the_end()
         let bare = json_of(c"type", k(c"track_changed"))
         put(bare, c"item", json_of(c"uri", song_uri(904)))
@@ -446,7 +446,7 @@ fn unnamed(n: i64, snapshot: bool) -> Obj needs { Rt } {
 }
 
 test "a name that comes late doesn't undo what you did meanwhile" {
-    provide { Rt, KeysRt } {
+    provide { Rt, KeysRt, StillRt } {
         // Paused, before and after Soloist says so. Another song of Spotify, and one of this Mac.
         for how in 0..4i64 {
             let me = near_the_end()
@@ -470,7 +470,7 @@ test "a name that comes late doesn't undo what you did meanwhile" {
 }
 
 test "a song chosen on another device is followed, also at the end of a song" {
-    provide { Rt, KeysRt } {
+    provide { Rt, KeysRt, StillRt } {
         // Together with the move to that device, after it, and with its name told later.
         for how in 0..3i64 {
             let me = near_the_end()
@@ -487,7 +487,7 @@ test "a song chosen on another device is followed, also at the end of a song" {
 }
 
 test "a phone that takes over at the end of a song is followed, whatever was due here" {
-    provide { Rt, KeysRt } {
+    provide { Rt, KeysRt, StillRt } {
         // The device is told first, by itself. The song repeats, or it was the last one, and the new one has a name or not.
         for how in 0..4i64 {
             let me = near_the_end()
@@ -506,7 +506,7 @@ test "a phone that takes over at the end of a song is followed, whatever was due
 }
 
 test "a speaker chosen in Spotify goes on with the queue here" {
-    provide { Rt, KeysRt } {
+    provide { Rt, KeysRt, StillRt } {
         // Another release that comes with the move, and a song that repeats there long after it.
         for how in 0..2i64 {
             let me = near_the_end()
@@ -525,7 +525,7 @@ test "a speaker chosen in Spotify goes on with the queue here" {
 }
 
 test "a paused song with the wrong name makes way once you go on" {
-    provide { Rt, KeysRt } {
+    provide { Rt, KeysRt, StillRt } {
         let me = near_the_end()
         defer empty_player(me)
         soloist_says(me, unnamed(904, false))
@@ -541,7 +541,7 @@ test "a paused song with the wrong name makes way once you go on" {
 }
 
 test "one song that repeats is handed over again each time" {
-    provide { Rt, KeysRt } {
+    provide { Rt, KeysRt, StillRt } {
         let me = near_the_end()
         defer empty_player(me)
         let _ = mo(my(me, c"queue"), c"setArray:", mo(cls(c"NSArray"), c"arrayWithObject:", current(me)))
@@ -555,7 +555,7 @@ test "one song that repeats is handed over again each time" {
 }
 
 test "the queue goes on when Spotify has nothing left on another device" {
-    provide { Rt, KeysRt } {
+    provide { Rt, KeysRt, StillRt } {
         let me = near_the_end()
         defer empty_player(me)
         keep_n(me, c"spQueued", 0)
@@ -566,7 +566,7 @@ test "the queue goes on when Spotify has nothing left on another device" {
 }
 
 test "a song that repeats starts again at once, whatever Spotify plays after it" {
-    provide { Rt, KeysRt } {
+    provide { Rt, KeysRt, StillRt } {
         let me = near_the_end()
         defer empty_player(me)
         keep_n(me, c"repeat", 2)
@@ -595,7 +595,7 @@ test "Up next is asked for again when the connection comes back during the same 
 }
 
 test "artists are told apart by their address, and by name when there is none" {
-    provide { Rt, KeysRt } {
+    provide { Rt, KeysRt, StillRt } {
         // The same name at another address, the right name without an address, the address without a name,
         // and a song kept with the name of its artist only in words, by that artist and by another.
         for how in 0..5i64 {
@@ -618,7 +618,7 @@ test "artists are told apart by their address, and by name when there is none" {
 }
 
 test "a seek is kept when the name of the song comes after it" {
-    provide { Rt, KeysRt } {
+    provide { Rt, KeysRt, StillRt } {
         let me = near_the_end()
         defer empty_player(me)
         soloist_says(me, unnamed(904, false))
@@ -631,7 +631,7 @@ test "a seek is kept when the name of the song comes after it" {
 }
 
 test "the end of one song is not taken for the end of the next" {
-    provide { Rt, KeysRt } {
+    provide { Rt, KeysRt, StillRt } {
         // The song itself, and another release of it.
         for n in [4i64, 904] {
             let me = near_the_end()
@@ -654,7 +654,7 @@ test "the end of one song is not taken for the end of the next" {
 
 
 test "a release with something added to its title is the same song" {
-    provide { Rt, KeysRt } {
+    provide { Rt, KeysRt, StillRt } {
         // By the same artist, by another, a song of another name, and one whose artist isn't known here.
         for how in 0..5i64 {
             let me = near_the_end()
@@ -670,7 +670,7 @@ test "a release with something added to its title is the same song" {
 }
 
 test "a song doesn't start again by itself for whoever pairs next" {
-    provide { Rt, KeysRt } {
+    provide { Rt, KeysRt, StillRt } {
         let me = near_the_end()
         defer empty_player(me)
         let auth = json_of(c"type", k(c"auth_state"))
@@ -694,7 +694,7 @@ test "other music of the same name is no release" {
 }
 
 test "after a sign-out at the end of a song nothing of the queue starts for whoever pairs next" {
-    provide { Rt, KeysRt } {
+    provide { Rt, KeysRt, StillRt } {
         for how in 0..2i64 {
             let me = near_the_end()
             defer empty_player(me)
@@ -713,7 +713,7 @@ test "after a sign-out at the end of a song nothing of the queue starts for whoe
 }
 
 test "a song that waits for the player goes on after a restart, not for a sign-in much later" {
-    provide { Rt, KeysRt } {
+    provide { Rt, KeysRt, StillRt } {
         for late in [false, true] {
             let me = near_the_end()
             defer empty_player(me)
@@ -734,7 +734,7 @@ test "a song that waits for the player goes on after a restart, not for a sign-i
 }
 
 test "a song that starts is told to the Mac from its beginning" {
-    provide { Rt, KeysRt } {
+    provide { Rt, KeysRt, StillRt } {
         // The next song, and the same one again.
         for again in [false, true] {
             let me = near_the_end()
@@ -744,8 +744,9 @@ test "a song that starts is told to the Mac from its beginning" {
                 let _ = keep(me, c"spNext", song_uri(3))
             }
             hold_position(me, json_of(c"position_ms", num(199000)))
+            let panel = keep(me, c"nowPlaying", still_keys())
             soloist_says(me, is_changed_to(if again { 3 } else { 4 }, if again { c"Song 3" } else { c"Song 4" }))
-            let told = m(m(cls(c"MPNowPlayingInfoCenter"), c"defaultCenter"), c"nowPlayingInfo")
+            let told = my(panel, c"told")
             assert my_n(me, c"index") == 4 && spotify_position(me) < 1.0
             assert number(at(told, c"MPNowPlayingInfoPropertyElapsedPlaybackTime")) < 1.0
         }
@@ -753,7 +754,7 @@ test "a song that starts is told to the Mac from its beginning" {
 }
 
 test "a paused song isn't over because the player starts again" {
-    provide { Rt, KeysRt } {
+    provide { Rt, KeysRt, StillRt } {
         let me = near_the_end()
         defer empty_player(me)
         soloist_says(me, state_of(3, c"Song 3", c"paused", true, 199000))
@@ -766,7 +767,7 @@ test "a paused song isn't over because the player starts again" {
 }
 
 test "late word of the same Spotify song again doesn't skip a song of this Mac" {
-    provide { Rt, KeysRt } {
+    provide { Rt, KeysRt, StillRt } {
         let me = near_the_end()
         defer empty_player(me)
         let _ = keep(me, c"spNext", song_uri(3))
@@ -782,7 +783,7 @@ test "late word of the same Spotify song again doesn't skip a song of this Mac" 
 }
 
 test "a song handed over before the queue was changed makes way, also when it is the same one again" {
-    provide { Rt, KeysRt } {
+    provide { Rt, KeysRt, StillRt } {
         let me = near_the_end()
         defer empty_player(me)
         let _ = keep(me, c"spNext", song_uri(3))
@@ -794,7 +795,7 @@ test "a song handed over before the queue was changed makes way, also when it is
 }
 
 test "a song that is in the queue twice in a row plays twice" {
-    provide { Rt, KeysRt } {
+    provide { Rt, KeysRt, StillRt } {
         let me = near_the_end()
         defer empty_player(me)
         let _ = Rt.send_io(my(me, c"queue"), Rt.sel(c"replaceObjectAtIndex:withObject:"), 4, m(m(current(me), c"mutableCopy"), c"autorelease"))

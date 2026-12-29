@@ -45,7 +45,7 @@ fn silent_server(me: Obj) -> i64 needs { Rt } {
     0
 }
 /// An app that plays a song from such a server, `spot` seconds into it, with one from this Mac after it.
-fn stuck_app(spot: f64) -> Obj needs { Rt } {
+fn stuck_app(spot: f64) -> Obj needs { Rt, StillRt } {
     let me = line_app()
     let _ = keep(me, c"net", new_session(me))
     let address = join(join(k(c"https://127.0.0.1:"), number_word(silent_server(me))), k(c"/v1/tracks/7/stream?app_name=systole"))
@@ -91,7 +91,7 @@ fn ready_copy(me: Obj) -> Obj needs { Rt } {
 }
 
 test "a silent song gets one second copy, which goes on where the first one stopped" {
-    provide { Rt } {
+    provide { Rt, StillRt } {
         let me = stuck_app(42.0)
         assert gi(my(me, c"player"), c"timeControlStatus") == 1
         let first = my(me, c"playing")
@@ -118,7 +118,7 @@ test "a silent song gets one second copy, which goes on where the first one stop
 }
 
 test "a pause, a skip, a jump or more of the song ends the search for a second copy" {
-    provide { Rt } {
+    provide { Rt, StillRt } {
         for what in 0..4i64 {
             let me = stuck_app(42.0)
             pass_stuck(me, 0.0, 5.0)
@@ -153,7 +153,7 @@ test "a pause, a skip, a jump or more of the song ends the search for a second c
 }
 
 test "the song loaded ahead waits again after a takeover" {
-    provide { Rt } {
+    provide { Rt, StillRt } {
         let me = stuck_app(42.0)
         line_up(me, 1.0)
         line_up(me, 1.0)
@@ -173,7 +173,7 @@ test "the song loaded ahead waits again after a takeover" {
 }
 
 test "a song from this Mac and one that plays are never looked at" {
-    provide { Rt } {
+    provide { Rt, StillRt } {
         let me = line_app()
         let _ = keep(me, c"net", new_session(me))
         let _ = m(my(me, c"player"), c"play")
@@ -184,7 +184,7 @@ test "a song from this Mac and one that plays are never looked at" {
 }
 
 test "a server that sends its songs slowly gets the time it needs for the next one" {
-    provide { Rt } {
+    provide { Rt, StillRt } {
         let me = stuck_app(42.0)
         pass_stuck(me, 0.0, 5.5)
         // Six seconds of nothing, and then it comes in small parts.
@@ -221,7 +221,7 @@ fn check_fails(me: Obj, now: f64) needs { Rt } {
 }
 
 test "questions that fail at once don't bring on the next one at once" {
-    provide { Rt } {
+    provide { Rt, StillRt } {
         let me = stuck_app(42.0)
         pass_stuck(me, 0.0, 4.0)
         for _ in 0..50i64 { check_fails(me, 4.1) }
@@ -246,7 +246,7 @@ test "questions that fail at once don't bring on the next one at once" {
 }
 
 test "looking after a song costs one request, and a new connection only when the server wasn't heard lately" {
-    provide { Rt } {
+    provide { Rt, StillRt } {
         let me = stuck_app(42.0)
         pass_stuck(me, 0.0, 4.0)
         let check = my(me, c"soundCheck")
@@ -268,7 +268,7 @@ test "looking after a song costs one request, and a new connection only when the
 }
 
 test "a jump that takes long isn't silence, unless it takes as long as any server may" {
-    provide { Rt } {
+    provide { Rt, StillRt } {
         let me = stuck_app(42.0)
         pass_stuck(me, 0.0, 0.5)
         keep_n(me, c"clockJump", my_n(me, c"clockTurn"))
@@ -281,7 +281,7 @@ test "a jump that takes long isn't silence, unless it takes as long as any serve
 }
 
 test "the silence before a takeover says nothing about how slow the server is" {
-    provide { Rt } {
+    provide { Rt, StillRt } {
         let me = stuck_app(42.0)
         pass_stuck(me, 0.0, 9.0)
         network_back(me, 9.1)
@@ -296,7 +296,7 @@ test "the silence before a takeover says nothing about how slow the server is" {
 }
 
 test "a small question over the connection that just answered gets its time" {
-    provide { Rt } {
+    provide { Rt, StillRt } {
         let me = stuck_app(42.0)
         pass_stuck(me, 0.0, 3.0)
         let other = ask_net(me, request_for(c"GET", c"https://127.0.0.1:1/v1/x"), k(c"large 1"), 3.0)
@@ -311,7 +311,7 @@ test "a small question over the connection that just answered gets its time" {
 }
 
 test "a server that asks for a pause is left alone until it is over, for a stuck song too" {
-    provide { Rt } {
+    provide { Rt, StillRt } {
         let me = stuck_app(42.0)
         let _ = keep(me, c"status", m(new(c"NSTextField"), c"autorelease"))
         pass_stuck(me, 0.0, 4.0)
@@ -338,7 +338,7 @@ test "a server that asks for a pause is left alone until it is over, for a stuck
 }
 
 test "a server that answers but takes long for a song gets no second copy and no word about it" {
-    provide { Rt } {
+    provide { Rt, StillRt } {
         let me = stuck_app(42.0)
         let _ = keep(me, c"status", m(new(c"NSTextField"), c"autorelease"))
         pass_stuck(me, 0.0, 4.0)
@@ -365,7 +365,7 @@ test "a server that answers but takes long for a song gets no second copy and no
 }
 
 test "a quick taste of the song brings the second copy at once, also when the server sends the whole song" {
-    provide { Rt } {
+    provide { Rt, StillRt } {
         for whole in [false, true] {
             let me = stuck_app(42.0)
             let now: f64 = 4.0
@@ -394,7 +394,7 @@ test "a quick taste of the song brings the second copy at once, also when the se
 }
 
 test "a taste that never comes, or that the server refuses for now, starts the search again" {
-    provide { Rt } {
+    provide { Rt, StillRt } {
         let me = stuck_app(42.0)
         pass_stuck(me, 0.0, 4.0)
         check_answered(me, 4.1)
@@ -428,7 +428,7 @@ fn answers(task: Obj, code: i64) needs { Rt } {
 }
 
 test "a whole song is stopped once it starts to come, and a refusal is read to its end" {
-    provide { Rt } {
+    provide { Rt, StillRt } {
         for code in [200i64, 403i64, 404i64, 429i64, 503i64] {
             let me = stuck_app(42.0)
             // `on_data` and `on_done` look at the clock. However long this Mac takes, the timer counts as on time.
@@ -469,7 +469,7 @@ test "a whole song is stopped once it starts to come, and a refusal is read to i
 }
 
 test "with no network at all the window says that it is still trying" {
-    provide { Rt } {
+    provide { Rt, StillRt } {
         let me = stuck_app(42.0)
         let _ = keep(me, c"status", m(new(c"NSTextField"), c"autorelease"))
         let now: f64 = 0.0
@@ -484,7 +484,7 @@ test "with no network at all the window says that it is still trying" {
 }
 
 test "a second copy that can't be played never takes the song's place" {
-    provide { Rt } {
+    provide { Rt, StillRt } {
         let me = stuck_app(42.0)
         pass_stuck(me, 0.0, 4.0)
         network_back(me, 4.1)
@@ -503,7 +503,7 @@ test "a second copy that can't be played never takes the song's place" {
 }
 
 test "a second copy goes in only for the song that the player still holds and that is still picked" {
-    provide { Rt } {
+    provide { Rt, StillRt } {
         for what in 0..5i64 {
             let me = stuck_app(42.0)
             let player = my(me, c"player")
@@ -532,7 +532,7 @@ test "a second copy goes in only for the song that the player still holds and th
 }
 
 test "a song that the player left by itself is not looked after" {
-    provide { Rt } {
+    provide { Rt, StillRt } {
         let me = stuck_app(42.0)
         let player = my(me, c"player")
         let next = player_item(at(current(me), c"url"))
@@ -548,7 +548,7 @@ test "a song that the player left by itself is not looked after" {
 }
 
 test "a server that refused the song isn't asked again because the timer ran late" {
-    provide { Rt } {
+    provide { Rt, StillRt } {
         let me = stuck_app(42.0)
         pass_stuck(me, 0.0, 4.0)
         check_answered(me, 4.1)
@@ -569,7 +569,7 @@ test "a server that refused the song isn't asked again because the timer ran lat
 }
 
 test "a pause, a seek or a skip ends the small question at once, also when its server answers before the next tick" {
-    provide { Rt } {
+    provide { Rt, StillRt } {
         for what in 0..4i64 {
             let me = stuck_app(42.0)
             pass_stuck(me, 0.0, 5.5)
