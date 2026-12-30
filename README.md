@@ -147,7 +147,7 @@ It is used for lyrics and nothing else: songs still play through Soloist, and yo
 keychain, apart from the other one, and goes only to Spotify's servers. **Turn off** in the same place makes Systole forget it. When Spotify has
 no lyrics for a song, or doesn't answer, Systole says so and asks nobody else.
 
-So far this was tried only against a stand-in for Spotify, not on a real account.
+It was tried on one real account, on 30 December 2026: the lyrics of three songs came in time, also after a jump and after a relaunch.
 
 ## What it can't do
 
