@@ -176,6 +176,7 @@ test "the command menu has only commands with something to do now" {
         let _ = keep(me, c"queue", list())
         let _ = mo(my(me, c"queue"), c"addObject:", song)
         keep_n(me, c"section", 5)
+        let _ = keep(me, c"rowsAll", rows_for([1, 2]))
         for way in [c"trail", c"ahead"] {
             let _ = keep(me, way, list())
             let _ = mo(my(me, way), c"addObject:", dict())

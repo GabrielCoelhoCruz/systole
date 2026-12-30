@@ -379,9 +379,10 @@ test "a song picked in the queue leaves the radio that comes after it, and one f
         advance(me, true)
         assert same(my(my(me, c"radio"), c"station"), station_of(7))
         drop_radio(me)
+        keep_n(me, c"section", 2)
         play_next(me, songs_of(1))
         start_radio(me, a_song(7))
-        keep_n(me, c"section", 2)
+        assert my(me, c"radioAfter").ok()
         choose(me, rows_for([4]), 0)
         assert !my(me, c"radioAfter").ok()
     }
@@ -420,7 +421,8 @@ test "the radio of a song in the player's own queue plays it once, whatever the 
             assert given(me) == [41, 42]
             let _ = said_now(me)
             soloist_says(me, there_are([41, 42, 41, 42]))
-            for some in [[42i64, 41, 42], [41, 42], [42]] {
+            let left: Vec<Vec<i64>> = [[42, 41, 42], [41, 42], [42]]
+            for some in left {
                 assert has_text(said_now(me), c"skip_next,")
                 soloist_says(me, there_are(some))
             }

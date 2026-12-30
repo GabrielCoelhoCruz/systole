@@ -669,17 +669,20 @@ fn drop_question(one: Obj) needs { Rt } {
     for name in [c"what", c"held", c"coming"] { let _ = keep(one, name, nil()) }
     if busy { ask_soon(one) }
 }
-/// `uris`, which commas keep apart, were liked or unliked.
+/// `uris`, which commas keep apart, were liked or unliked. Spotify's liked songs have no episodes, so one that is liked
+/// only has its heart.
 fn list_liked(me: Obj, uris: Obj, on: bool) needs { Rt } {
     let ids = mo(uris, c"componentsSeparatedByString:", k(c","))
     if !my(me, c"likedAt").ok() { let _ = keep(me, c"likedAt", dict()) }
     let now = mf(cls(c"NSNumber"), c"numberWithDouble:", Rt.now())
     for i in 0..count(ids) { if on { let _ = moo(my(me, c"likedAt"), c"setObject:forKey:", now, item(ids, i)) } else { let _ = mo(my(me, c"likedAt"), c"removeObjectForKey:", item(ids, i)) } }
     let one = liked_list(me)
-    if !one.ok() { return }
+    let songs = list()
+    for i in 0..count(ids) { if id_in(item(ids, i), c"track").ok() { let _ = mo(songs, c"addObject:", item(ids, i)) } }
+    if !one.ok() || on && count(songs) == 0 { return }
     drop_question(one)
     let rows = copy_list(my(one, c"rows"))
-    let _ = keep(one, c"rows", if on { with_liked(me, one, rows, ids) } else { without_liked(one, rows, ids) })
+    let _ = keep(one, c"rows", if on { with_liked(me, one, rows, songs) } else { without_liked(one, rows, ids) })
     save_likes_soon(me)
 }
 /// A copy of each of these songs that this app has at hand, by id.

@@ -224,8 +224,8 @@ pub fn on_done(this: Obj, cmd: Sel, session: Obj, task: Obj, problem: Obj) needs
         return
     }
     if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"strip ")) {
-        // Without an answer it is asked again, and the page stays as it is until then.
-        if page_waits(this, what) && !lost { strip_arrived(this, json) }
+        // Without an answer the page stays as it is. A lost question is asked again, and any other at the next visit.
+        if page_waits(this, what) && how_it_ended(code, json.ok()) != Ended.Failed { strip_arrived(this, json) }
         return
     }
     if Rt.get_bo(what, Rt.sel(c"hasPrefix:"), k(c"more ")) {
@@ -572,6 +572,8 @@ fn advance(me: Obj, ended: bool) needs { Rt } {
 }
 
 fn back(me: Obj) needs { Rt } {
+    // The song of a radio that starts hasn't played yet, so there is nothing before it.
+    if song_alone(me) { return }
     drop_radio(me)
     if my_n(me, c"follow") == 1 {
         drop_early(me)
@@ -691,19 +693,20 @@ fn choose(me: Obj, rows: Obj, row: i64) needs { Rt } {
     }
     own_options(me)
     keep_n(me, c"follow", 0)
-    let _ = keep(me, c"radioAfter", nil())
+    let old = my(me, c"queue")
+    let again = rows.raw == old.raw || rows.raw == my(me, c"rowsNext").raw || (rows.raw == my(me, c"rowsLarge").raw && my_n(me, c"section") == 3)
+    // Another place in the same queue still has the radio behind its end.
+    if !again { let _ = keep(me, c"radioAfter", nil()) }
     // Episodes can sit among albums and artists, which don't play from a queue.
     let queue = list()
-    // From the queue itself, each song keeps where it was started.
+    // From the queue itself, each song keeps where it was started, and that somebody queued it.
     let page = rows.raw == my(me, c"rowsLarge").raw && my_n(me, c"section") != 3
     let from = if page { page_source(me) } else { nil() }
     let where: i64 = 0
     for i in 0..count(rows) {
         if i == row { where = count(queue) }
-        if !opens(item(rows, i)) { let _ = mo(queue, c"addObject:", if page { started_from(item(rows, i), from) } else { item(rows, i) }) }
+        if !opens(item(rows, i)) { let _ = mo(queue, c"addObject:", if again { item(rows, i) } else { started_from(item(rows, i), if page { from } else { at(item(rows, i), c"from") }) }) }
     }
-    let old = my(me, c"queue")
-    let again = rows.raw == old.raw || rows.raw == my(me, c"rowsNext").raw || (rows.raw == my(me, c"rowsLarge").raw && my_n(me, c"section") == 3)
     let _ = keep(me, c"straight", if my_n(me, c"shuffle") == 0 { nil() } else if again { way_back(me, queue) } else { copy_list(queue) })
     // The menu bar player goes on showing the queue.
     if my(me, c"rowsSmall").raw == old.raw { let _ = keep(me, c"rowsSmall", queue) }

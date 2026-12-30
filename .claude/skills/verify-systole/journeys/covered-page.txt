@@ -1,0 +1,42 @@
+# Run with --spotify --soloist. The visualizer covers the page, so whatever leads to another page closes it.
+expect Night drive
+expect Spotify ready
+# With no page to go to and no song, the menu doesn't offer what would do nothing.
+key ⌘K
+keys go to this
+expect Search music for “go to this”
+refuse Go to this song's artist
+key Escape
+key ⌘K
+keys find in this
+expect Search music for “find in this”
+refuse Find in this list | ⌥⌘F
+key Escape
+key ⌘K
+keys night drive
+key Return
+expect Tune 6
+play Tune 6
+expect "Pause"
+press Visualizer
+expect "Close the visualizer"
+key ⌘K
+keys song's artist
+key Return
+refuse "Close the visualizer"
+shot artist
+press Visualizer
+expect "Close the visualizer"
+key ⌘K
+keys where this plays
+key Return
+refuse "Close the visualizer"
+expect Tune 5
+press Visualizer
+expect "Close the visualizer"
+key ⌥⌘←
+refuse "Close the visualizer"
+press Visualizer
+expect "Close the visualizer"
+key ⌥⌘→
+refuse "Close the visualizer"

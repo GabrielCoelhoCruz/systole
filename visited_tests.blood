@@ -527,8 +527,8 @@ test "a long pause or a refused token leaves the shelf as it was, now and at the
     provide { Rt } {
         for code in [429i64, 401] {
             let me = seen_artist(c"a")
-            let before = shelf_ids(me)
             visit_artist(me, c"a", c"A")
+            let before = shelf_ids(me)
             let task = mo(my(me, c"net"), c"dataTaskWithURL:", mo(cls(c"NSURL"), c"URLWithString:", k(c"http://127.0.0.1:9/")))
             let _ = mo(task, c"setTaskDescription:", at(take_question(me, c"strip "), c"what"))
             let _ = keep(task, c"bytes", mi(k(c"{\"error\":{\"message\":\"no\"}}"), c"dataUsingEncoding:", 4))
