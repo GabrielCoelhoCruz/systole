@@ -25,7 +25,7 @@ speaks 125 -64 -57
 # After a pause the next song takes a moment to load. The equalizer waits for it.
 menu Equalizer
 press Pause
-phone hush
+phone still
 wait 4
 press Play
 wait 1
