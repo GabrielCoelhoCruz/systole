@@ -163,12 +163,13 @@ static void shoot(NSString *path) {
     if (moving) { moving.hidden = NO; [moving.superview.subviews enumerateObjectsUsingBlock:^(NSView *sub, NSUInteger i, BOOL *stop) { if (i == 1) sub.hidden = YES; }]; }
     say([NSString stringWithFormat:@"%@ shot %@", ok ? @"ok" : @"FAILED", path]);
 }
-// The keychain of the copy: one sign-in in memory. The one of this Mac is never asked.
-static NSData *vault;
-static OSStatus vaultAdd(CFDictionaryRef q, CFTypeRef *out) { vault = [((__bridge NSDictionary *)q)[@"v_Data"] copy]; return errSecSuccess; }
-static OSStatus vaultUpdate(CFDictionaryRef q, CFDictionaryRef fresh) { if (!vault) return errSecItemNotFound; vault = [((__bridge NSDictionary *)fresh)[@"v_Data"] copy]; return errSecSuccess; }
-static OSStatus vaultGet(CFDictionaryRef q, CFTypeRef *out) { if (!vault) return errSecItemNotFound; if (out) *out = CFBridgingRetain(vault); return errSecSuccess; }
-static OSStatus vaultDelete(CFDictionaryRef q) { if (!vault) return errSecItemNotFound; vault = nil; return errSecSuccess; }
+// The keychain of the copy: its sign-ins in memory, by service. The one of this Mac is never asked.
+static NSMutableDictionary<NSString *, NSData *> *vault;
+#define PLACE ((__bridge NSDictionary *)q)[@"svce"]
+static OSStatus vaultAdd(CFDictionaryRef q, CFTypeRef *out) { if (!vault) vault = NSMutableDictionary.new; vault[PLACE] = [((__bridge NSDictionary *)q)[@"v_Data"] copy]; return errSecSuccess; }
+static OSStatus vaultUpdate(CFDictionaryRef q, CFDictionaryRef fresh) { if (!vault[PLACE]) return errSecItemNotFound; vault[PLACE] = [((__bridge NSDictionary *)fresh)[@"v_Data"] copy]; return errSecSuccess; }
+static OSStatus vaultGet(CFDictionaryRef q, CFTypeRef *out) { if (!vault[PLACE]) return errSecItemNotFound; if (out) *out = CFBridgingRetain(vault[PLACE]); return errSecSuccess; }
+static OSStatus vaultDelete(CFDictionaryRef q) { if (!vault[PLACE]) return errSecItemNotFound; vault[PLACE] = nil; return errSecSuccess; }
 #define INSTEAD(NEW, OLD) __attribute__((used, section("__DATA,__interpose"))) static struct { const void *a, *b; } instead_##OLD = {(const void *)NEW, (const void *)OLD};
 INSTEAD(vaultAdd, SecItemAdd)
 INSTEAD(vaultUpdate, SecItemUpdate)
@@ -372,7 +373,7 @@ __attribute__((constructor)) static void start(void) {
     if (!getenv("SYSTOLE_VERIFY")) return;
     // Soloist and the tools the app starts must not load this too.
     unsetenv("DYLD_INSERT_LIBRARIES");
-    if (getenv("SYSTOLE_VERIFY_SIGNED_IN")) vault = [@"invented" dataUsingEncoding:NSUTF8StringEncoding];
+    if (getenv("SYSTOLE_VERIFY_SIGNED_IN")) vault = [@{[@"Systole Spotify " stringByAppendingString:NSBundle.mainBundle.bundleIdentifier]: [@"invented" dataUsingEncoding:NSUTF8StringEncoding]} mutableCopy];
     SWAP(NSApplication.class, @selector(activateIgnoringOtherApps:), ^(id s, BOOL b) {});
     Method policy = class_getInstanceMethod(NSApplication.class, @selector(setActivationPolicy:));
     BOOL (*setPolicy)(id, SEL, NSInteger) = (void *)method_getImplementation(policy);

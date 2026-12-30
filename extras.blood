@@ -50,7 +50,8 @@ fn settle(me: Obj, queue: Obj, first: i64) needs { Rt } {
     }
 }
 
-// ---- Lyrics, from the open library at lrclib.net. It gets the song's title and artist, and only while Lyrics is on or the lyrics page open.
+// ---- Lyrics, only while Lyrics is on or the lyrics page open. For music on this Mac and from Audius the open library at lrclib.net gets
+// the song's title and artist. Spotify's rules keep its songs from the lyrics of others, so those only have Spotify's own, from `singing.blood`.
 
 const LINES: i64 = 7
 
@@ -75,6 +76,10 @@ fn want_lyrics(me: Obj) needs { Rt } {
         keep_n(me, c"line", -2)
         say_words(me, k(c"Looking for the lyrics…"))
     }
+    if is_spotify(track) {
+        sing(me)
+        return
+    }
     // "feat." and "- Remastered" are written differently everywhere, so the search goes without them.
     let plain = before_text(before_text(before_text(title, c" (feat"), c" (with"), c" - ")
     let who = before_text(at(track, c"artist"), c" · Spotify")
@@ -86,9 +91,7 @@ fn lyrics_arrived(me: Obj, id: Obj, json: Obj, code: i64) needs { Rt } {
     if !same(id, my(me, c"wordsFor")) { return }
     // The library says 404 when it has none; any other no is about the request.
     if code != 404 && how_it_ended(code, is_a(json, c"NSArray")) != Ended.Answered {
-        if count(my(me, c"words")) > 0 { return }
-        put_off(my(me, c"wordsFor"))
-        say_words(me, k(c"The lyrics didn't arrive. Systole will ask again soon."))
+        words_missing(me)
         return
     }
     let _ = keep(my(me, c"wordsFor"), c"askAt", nil())
@@ -104,12 +107,8 @@ fn lyrics_arrived(me: Obj, id: Obj, json: Obj, code: i64) needs { Rt } {
             off = far
         }
     }
-    if !best.ok() {
-        say_words(me, k(c"No timed lyrics for this song."))
-        return
-    }
     let out = list()
-    let rows = mo(best, c"componentsSeparatedByString:", k(c"\n"))
+    let rows = if best.ok() { mo(best, c"componentsSeparatedByString:", k(c"\n")) } else { nil() }
     for i in 0..count(rows) {
         // Each is "[01:23.45] words". One like "[ti:The title]" tells about the song.
         let halves = mo(item(rows, i), c"componentsSeparatedByString:", k(c"]"))
@@ -122,7 +121,15 @@ fn lyrics_arrived(me: Obj, id: Obj, json: Obj, code: i64) needs { Rt } {
             let _ = mo(out, c"addObject:", line)
         }
     }
-    let _ = keep(me, c"words", out)
+    take_words(me, out)
+}
+/// The lines of the song in `wordsFor`, or none.
+fn take_words(me: Obj, lines: Obj) needs { Rt } {
+    if count(lines) == 0 {
+        say_words(me, k(c"No timed lyrics for this song."))
+        return
+    }
+    let _ = keep(me, c"words", lines)
     keep_n(me, c"line", -2)
     show_words(me)
 }

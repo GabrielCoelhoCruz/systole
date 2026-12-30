@@ -734,12 +734,33 @@ fn tick_spotify(me: Obj) needs { Rt } {
 
 // ---- The Web API: signing in the way Spotify asks desktop apps to (PKCE, on a local address).
 
-fn token_place() -> Obj needs { Rt } {
+fn token_place() -> Obj needs { Rt } { keychain_place(c"Systole Spotify", c"refresh") }
+fn keychain_place(name: std.ffi.CStr, kind: std.ffi.CStr) -> Obj needs { Rt } {
     let q = dict()
     put(q, c"class", k(c"genp"))
-    put(q, c"svce", mine(c"Systole Spotify"))
-    put(q, c"acct", k(c"refresh"))
+    put(q, c"svce", mine(name))
+    put(q, c"acct", k(kind))
     q
+}
+/// Puts this there in place of what was. 0 when it worked.
+fn keychain_put(place: Obj, bytes: Obj) -> i32 needs { Rt } {
+    // The old one is changed in place, so stopping halfway never leaves nothing.
+    let fresh = dict()
+    put(fresh, c"v_Data", bytes)
+    let answer = Rt.keychain_update(place, fresh)
+    // -25300 says there was none to change.
+    if answer != -25300 { return answer }
+    let _ = mo(fresh, c"addEntriesFromDictionary:", place)
+    Rt.keychain_add(fresh, 0)
+}
+fn keychain_text(place: Obj) -> Obj needs { Rt } {
+    put(place, c"r_Data", flag(true))
+    let slot = Rt.calloc(1, 8)
+    defer Rt.free(slot)
+    if Rt.keychain_get(place, slot) != 0 { return nil() }
+    let bytes = Obj { raw: peek(slot) }
+    let _ = m(bytes, c"autorelease")
+    token_in(bytes)
 }
 /// Forgets the sign-in, here and for the next launch.
 fn drop_token(me: Obj) needs { Rt } {
@@ -787,31 +808,13 @@ fn forget_questions(me: Obj) needs { Rt } {
 }
 /// Keeps the sign-in for the next launch.
 fn store_token(me: Obj, token: Obj) needs { Rt } {
-    // The old one is changed in place, so stopping halfway never leaves nothing.
-    let fresh = dict()
-    put(fresh, c"v_Data", mi(token, c"dataUsingEncoding:", 4))
-    let answer = Rt.keychain_update(token_place(), fresh)
-    // -25300 says there was none to change.
-    if answer == -25300 {
-        let _ = mo(fresh, c"addEntriesFromDictionary:", token_place())
-        answer = Rt.keychain_add(fresh, 0)
-    }
-    let unsaved: i64 = if answer == 0 { 0 } else { 1 }
+    let unsaved: i64 = if keychain_put(token_place(), mi(token, c"dataUsingEncoding:", 4)) == 0 { 0 } else { 1 }
     if unsaved != my_n(me, c"unsaved") {
         keep_n(me, c"unsaved", unsaved)
         status(me, k(c""))
     }
 }
-fn stored_token() -> Obj needs { Rt } {
-    let q = token_place()
-    put(q, c"r_Data", flag(true))
-    let slot = Rt.calloc(1, 8)
-    defer Rt.free(slot)
-    if Rt.keychain_get(q, slot) != 0 { return nil() }
-    let bytes = Obj { raw: peek(slot) }
-    let _ = m(bytes, c"autorelease")
-    token_in(bytes)
-}
+fn stored_token() -> Obj needs { Rt } { keychain_text(token_place()) }
 /// An empty one is no sign-in. Taken for one, it is refused at every launch, and Connect Spotify sees nothing to do.
 fn token_in(bytes: Obj) -> Obj needs { Rt } {
     let token = m(Rt.send_oi(m(cls(c"NSString"), c"alloc"), Rt.sel(c"initWithData:encoding:"), bytes, 4), c"autorelease")
@@ -834,20 +837,18 @@ fn random_text(n: i64) -> str needs { Rt } {
     out
 }
 
+/// What Spotify is told of the secret before the browser's answer (PKCE).
+fn challenge_of(secret: str) -> Obj needs { Rt } { ns(std.enc.base64_str(std.crypto.sha256(std.bytes.of_str(secret)), .UrlNoPad)) }
+
 fn sign_in(me: Obj) needs { Rt } {
     let client = saved(c"spotifyClient")
     if !text_of(client) { return }
     let secret = random_text(64)
     let state = ns(random_text(24))
-    let digest = std.crypto.sha256(std.bytes.of_str(secret))
-    let data = Rt.data_bytes(cls(c"NSData"), Rt.sel(c"dataWithBytes:length:"), digest)
-    let mark = mi(data, c"base64EncodedStringWithOptions:", 0)
-    mark = moo(mark, c"stringByReplacingOccurrencesOfString:withString:", k(c"+"), k(c"-"))
-    mark = moo(mark, c"stringByReplacingOccurrencesOfString:withString:", k(c"/"), k(c"_"))
-    mark = moo(mark, c"stringByReplacingOccurrencesOfString:withString:", k(c"="), k(c""))
+    let mark = challenge_of(secret)
     let _ = keep(me, c"verifier", ns(secret))
     let _ = keep(me, c"loginState", state)
-    if !open_door(me) {
+    if !open_door(me, c"door", 8989) {
         status(me, k(c"Port 8989 is in use, so Spotify can't answer. Close the app that uses it and try again."))
         return
     }
@@ -857,15 +858,15 @@ fn sign_in(me: Obj) needs { Rt } {
     let _ = mo(m(cls(c"NSWorkspace"), c"sharedWorkspace"), c"openURL:", mo(cls(c"NSURL"), c"URLWithString:", address))
 }
 
-/// Listens on 127.0.0.1:8989 for the one answer the browser brings back.
-fn open_door(me: Obj) -> bool needs { Rt } {
-    shut_door(me)
+/// Listens on this port of 127.0.0.1 for the one answer the browser brings back.
+fn open_door(me: Obj, door: std.ffi.CStr, port: u64) -> bool needs { Rt } {
+    shut_door(me, door)
     let fd = Rt.socket(2, 1, 0)
     if fd < 0 { return false }
     let spot = Rt.calloc(1, 16)
     defer Rt.free(spot)
-    // sockaddr_in: length 16, family 2, port 8989 and address 127.0.0.1 in network order.
-    for pair in [(0u64, 16u8), (1u64, 2u8), (2u64, 35u8), (3u64, 29u8), (4u64, 127u8), (7u64, 1u8)] {
+    // sockaddr_in: length 16, family 2, the port and address 127.0.0.1 in network order.
+    for pair in [(0u64, 16u8), (1u64, 2u8), (2u64, (port >> 8).to_u8()), (3u64, (port & 255).to_u8()), (4u64, 127u8), (7u64, 1u8)] {
         poke(spot + pair.0, (pair.1).to_u64(), 1)
     }
     // After an answer macOS keeps the port for half a minute, and a sign-in that was cancelled is often tried again before that.
@@ -878,13 +879,13 @@ fn open_door(me: Obj) -> bool needs { Rt } {
         let _ = Rt.close(fd)
         return false
     }
-    keep_n(me, c"door", fd.to_i64())
+    keep_n(me, door, fd.to_i64())
     true
 }
-fn shut_door(me: Obj) needs { Rt } {
-    let fd = my_n(me, c"door")
+fn shut_door(me: Obj, door: std.ffi.CStr) needs { Rt } {
+    let fd = my_n(me, door)
     if fd > 0 { let _ = Rt.close(fd.to_i32()) }
-    keep_n(me, c"door", 0)
+    keep_n(me, door, 0)
 }
 
 fn waiting(fd: i32, ms: i32) -> bool needs { Rt } {
@@ -895,16 +896,17 @@ fn waiting(fd: i32, ms: i32) -> bool needs { Rt } {
     Rt.poll(p, 1, ms) > 0
 }
 
-fn tick_login(me: Obj) needs { Rt } {
-    let door = my_n(me, c"door").to_i32()
-    if door <= 0 || !waiting(door, 0) { return }
+/// Whether the browser came to this door with the answer to the sign-in of this state, and its code, which a no doesn't have.
+fn knock(me: Obj, name: std.ffi.CStr, asked_as: std.ffi.CStr) -> (bool, Obj) needs { Rt } {
+    let door = my_n(me, name).to_i32()
+    if door <= 0 || !waiting(door, 0) { return (false, nil()) }
     let fd = Rt.accept(door, 0, 0)
-    if fd < 0 { return }
+    if fd < 0 { return (false, nil()) }
     defer { let _ = Rt.close(fd) }
-    if !waiting(fd, 200) { return }
+    if !waiting(fd, 200) { return (false, nil()) }
     let buffer = Rt.calloc(1, 8193)
     defer Rt.free(buffer)
-    if Rt.recv(fd, buffer, 8192, 0) <= 0 { return }
+    if Rt.recv(fd, buffer, 8192, 0) <= 0 { return (false, nil()) }
     let asked = Rt.send_u(cls(c"NSString"), Rt.sel(c"stringWithUTF8String:"), buffer)
     let path = item(mo(asked, c"componentsSeparatedByString:", k(c" ")), 1)
     let parts = mo(cls(c"NSURLComponents"), c"componentsWithString:", join(k(c"http://127.0.0.1"), path))
@@ -916,12 +918,17 @@ fn tick_login(me: Obj) needs { Rt } {
         if same(m(item(asks, i), c"name"), k(c"code")) { code = m(item(asks, i), c"value") }
         if same(m(item(asks, i), c"name"), k(c"state")) { state = m(item(asks, i), c"value") }
     }
-    let ours = right && same(state, my(me, c"loginState"))
+    let ours = right && same(state, my(me, asked_as))
     let page = if ours && code.ok() { k(c"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n<title>Systole</title><body style='font:20px system-ui;padding:3em'>Spotify said yes. Go back to Systole to see it finish signing in. You can close this tab.") } else { k(c"HTTP/1.1 400 Bad Request\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\nSystole was not connected.") }
     let reply = mi(page, c"dataUsingEncoding:", 4)
     let _ = Rt.sendto(fd, m(reply, c"bytes").raw, gi(reply, c"length").to_u64(), 0)
-    if !ours { return }
-    shut_door(me)
+    if !ours { return (false, nil()) }
+    shut_door(me, name)
+    (true, code)
+}
+fn tick_login(me: Obj) needs { Rt } {
+    let (came, code) = knock(me, c"door", c"loginState")
+    if !came { return }
     if !code.ok() {
         status(me, k(c"Spotify sign-in was cancelled."))
         return
@@ -1403,6 +1410,7 @@ fn start_spotify(me: Obj) needs { Rt } {
     Rt.associate(me, Rt.sel(c"hear"), make_block(Rt.hear_cb().raw()), 0)
     Rt.associate(me, Rt.sel(c"sent"), make_block(Rt.sent_cb().raw()), 0)
     if text_of(saved(c"spotifyClient")) { let _ = keep(me, c"refresh", stored_token()) }
+    recall_lyrics_login(me)
     // Soloist builds stop working after 90 days, so an old one is replaced early.
     let old = saved(c"soloistAge").ok() && Rt.now() - number(saved(c"soloistAge")) > 5184000.0
     keep_n(me, c"awaits", if exists(soloist()) && saved(c"soloistPaired").ok() { 1 } else { 0 })

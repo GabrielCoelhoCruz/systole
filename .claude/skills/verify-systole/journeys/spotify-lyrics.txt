@@ -1,0 +1,65 @@
+# Run with --soloist --spotify. A phone plays Spotify's songs, whose lyrics are off until somebody signs in for them.
+phone follow 5
+expect "Pause"
+menu Lyrics
+expect Spotify's lyrics are off
+expect "Turn on Spotify's lyrics…"
+wait 2
+inside 0
+shot off
+press Turn on Spotify's lyrics…
+expect isn't official
+expect the risk is your account's
+shot card
+# A no first. The other sign-in and the sound go on.
+press Sign in anyway
+expect opened http://127.0.0.1
+disagree
+expect The sign-in was cancelled.
+expect Night drive
+lyrics refused
+press Sign in anyway
+expect Allow it in your browser
+agree
+expect Spotify didn't accept this sign-in (code 12).
+lyrics yes
+press Sign in anyway
+refuse Port 8898 is in use
+agree
+expect Spotify's lyrics are on
+shot card-on
+press Close
+expect "A line from Spotify itself"
+wait 1
+shot on
+press Till the tune is over
+expect 0:16
+wait 0.6
+shot clicked
+# The next song needs no new token. It has no lyrics, and nobody else is asked.
+lyrics none
+phone finish
+expect No timed lyrics for this song.
+inside
+# A server that fails isn't asked again and again.
+lyrics failing
+phone finish
+expect The lyrics didn't arrive.
+wait 4
+inside
+expect "Pause"
+expect Night drive
+# This Mac's own music still has the open library, and that has heard of no other song.
+press Close the lyrics
+press On this Mac
+expect 7 songs
+play Harbour Lights
+menu Lyrics
+expect "The harbour lights are coming on"
+library Harbour Lights
+# Turned off, it is as before.
+menu Spotify's lyrics…
+expect Spotify's lyrics are on
+press Turn off
+expect Off. Systole forgot that sign-in.
+expect isn't official

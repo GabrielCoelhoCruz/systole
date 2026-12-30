@@ -3,9 +3,10 @@ Package {
     version: "0.1.0"
     toolchain: "0.0.26"
     entry: "systole.main"
+    deps: [Dep { name: "proto", source: .Blood, caps: [] }]
     ffi: Ffi {
         symbols: ["objc_*", "sel_*", "class_*", "CMTime*", "arc4random_uniform", "AudioObject*", "systole_*", "CFAbsoluteTimeGetCurrent", "CACurrentMediaTime", "MTLCreateSystemDefaultDevice", "SecItem*",
-            "calloc", "free", "dlsym", "memcpy", "bcopy", "socket", "setsockopt", "bind", "listen", "accept", "poll", "recv", "send", "close"]
+            "calloc", "free", "dlsym", "memcpy", "bcopy", "socket", "setsockopt", "bind", "listen", "accept", "connect", "getaddrinfo", "freeaddrinfo", "poll", "recv", "send", "close"]
         macos: Link {
             frameworks: ["Cocoa", "AVFoundation", "CoreMedia", "MediaPlayer", "QuartzCore", "CoreAudio", "Security", "AudioToolbox", "MediaToolbox", "Metal", "MetalKit"]
             c_sources: ["names.c", "ear.m"]

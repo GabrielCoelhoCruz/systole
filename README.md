@@ -25,7 +25,7 @@ Six looks that move with the music, in the colours of the cover. One of them, Wo
 | Visualizer | Six looks, one of them the lyrics | Five looks, and your own |
 | Ten-band equalizer | Yes | Yes |
 | Song and artist radio | Yes, through Soloist, by an address Spotify doesn't document | Song radio |
-| Lyrics in time | Yes, from LRCLIB, on a page of their own | Yes, from Spotify |
+| Lyrics in time | Yes, on a page of their own: from LRCLIB for your files and Audius, and from Spotify for its songs after a second sign-in | Yes, from Spotify |
 | Sleep timer | Yes | No |
 | Sort a list and find in it | Yes | Yes |
 | Undo, command menu | Yes | Yes |
@@ -94,7 +94,8 @@ check on your own Mac.
   Motion on, it moves slowly and without flashes.
 - **An equalizer** (E) with ten bands and ready-made curves, for Spotify's songs too.
 - **Lyrics in time** (Cmd-L) on a page of their own, large, over the colours of the cover or over the visualizer. Click a line to go
-  there in the song. They show small under the record too, and the line being sung in the menu bar.
+  there in the song. They show small under the record too, and the line being sung in the menu bar. For Spotify's songs they are off until
+  you [turn them on](#lyrics-of-spotifys-songs).
 - **A sleep timer**: 15, 30 or 60 minutes with a fade, or after this song.
 - **Your playlists, all of them yours to change.** Drag songs into a new order, or onto a playlist in the sidebar. The pencil
   changes the name, description and cover, and lets friends add songs.
@@ -134,6 +135,20 @@ key or a Client ID. macOS may ask you whether it may paste. You can also paste b
 Soloist keeps the key in `~/Library/Application Support/Systole/soloist-data`. The sign-in is in the
 keychain. The Client ID isn't a secret.
 
+## Lyrics of Spotify's songs
+
+Spotify's rules keep its songs from being shown with another service's lyrics, and its public tools have no lyrics. So Systole shows them only if you
+turn on Spotify's own: choose **Spotify's lyrics…** in the Playback menu, or the button on the lyrics page.
+
+**This isn't official.** It is a second sign-in, as one of Spotify's own apps, to an address Spotify keeps for itself. It may break Spotify's
+terms, it can stop any day, and the risk is your account's. It is off until you turn it on, and everything else works without it.
+
+It is used for lyrics and nothing else: songs still play through Soloist, and your library and search still use the Web API. The sign-in is in the
+keychain, apart from the other one, and goes only to Spotify's servers. **Turn off** in the same place makes Systole forget it. When Spotify has
+no lyrics for a song, or doesn't answer, Systole says so and asks nobody else.
+
+So far this was tried only against a stand-in for Spotify, not on a real account.
+
 ## What it can't do
 
 Spotify's public tools for other apps leave these out: downloads for offline, crossfade,
@@ -157,8 +172,9 @@ own files and Audius need no permission.
 
 ## What leaves this Mac
 
-With Lyrics on or the lyrics page open, the title and artist of each song go to [LRCLIB](https://lrclib.net), an open lyrics
-library. Once a day, and when you find a new one, the link of each mix in Made for you goes to Spotify's public
+With Lyrics on or the lyrics page open, the title and artist of each of your own songs and of Audius's go to [LRCLIB](https://lrclib.net), an
+open lyrics library. It is never told of a song from Spotify. If you turned on Spotify's lyrics, the ID of each Spotify song goes to Spotify
+instead, with that sign-in and a random number that stands for this Mac. Once a day, and when you find a new one, the link of each mix in Made for you goes to Spotify's public
 [oEmbed](https://developer.spotify.com/documentation/embeds/reference/oembed) page, which gives its name and cover. That request has no sign-in and no
 cookies, but the link itself is of your mix. What you have heard is kept only on this Mac, for two months. So is the list of songs in your music
 folders, in `~/Library/Application Support/Systole/local-songs.plist`, which lets them show at once. So is Home as you last saw it, which
@@ -185,8 +201,11 @@ keeps the lists you opened in memory and checks them when you open them again, `
 has Home and the album and artist pages, `mixes.blood` the mixes in Made for you, `radio.blood` radios, `extras.blood` the listening memory, lyrics and sleep timer, `library.blood`
 everything that changes your Spotify library, `edit.blood` picking songs and editing a playlist, `undo.blood` taking such changes back, `keys.blood` the table of all commands and
 their keys, `command.blood` the command menu, `setup.blood` the steps to connect Spotify, `sound.blood` this Mac's
-outputs and loudness, `ear.blood` what the music does, `shape.blood` the equalizer, `stage.blood` and `looks.blood` the visualizer, `lyrics.blood` the lyrics page, `view.blood` the window and the popover, and `queue.blood`
+outputs and loudness, `ear.blood` what the music does, `shape.blood` the equalizer, `stage.blood` and `looks.blood` the visualizer, `lyrics.blood` the lyrics page, `singing.blood` Spotify's own lyrics with their sign-in, `accesspoint.blood` the messages and the cipher for that, `view.blood` the window and the popover, and `queue.blood`
 the queue rules, which `blood test` checks.
+
+The way to Spotify's lyrics comes from [Bloodify](https://github.com/awesamarth/bloodify), and there from
+[librespot](https://github.com/librespot-org/librespot). [NOTICE](NOTICE) has what was taken and its license.
 
 The idea of a tiny native player in the menu bar comes from [busic](https://github.com/maria-rcks/busic).
 

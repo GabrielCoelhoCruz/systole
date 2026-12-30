@@ -1,0 +1,260 @@
+/// Lyrics of Spotify's songs: where they are asked for, what is done with the answers, and that no other library hears of these songs.
+/// Every answer is made up here, and nothing leaves this Mac.
+namespace systole
+
+const ONE_LINE: std.ffi.CStr = c"{\"lyrics\":{\"syncType\":\"LINE_SYNCED\",\"lines\":[{\"startTimeMs\":\"960\",\"words\":\"One \\\"line\\\"\"},{\"startTimeMs\":\"4020\",\"words\":\"♪\"},{\"startTimeMs\":\"61500\",\"words\":\"Zwei é\"}]}}"
+
+/// An app with the lyrics page open and one song in its queue.
+fn sing_app(id: std.ffi.CStr) -> Obj needs { Rt, ShelfRt } {
+    let me = list_app()
+    let _ = fake_net(me)
+    let _ = keep(me, c"wordsSaid", m(new(c"NSTextField"), c"autorelease"))
+    keep_n(me, c"wordsOn", 1)
+    next_song(me, id)
+    me
+}
+fn next_song(me: Obj, id: std.ffi.CStr) needs { Rt } {
+    let song = json_of(c"id", k(id))
+    put(song, c"title", k(c"Private Title"))
+    put(song, c"artist", k(c"Private Artist · Spotify"))
+    put(song, c"secs", num(100))
+    let queue = list()
+    let _ = mo(queue, c"addObject:", song)
+    let _ = keep(me, c"queue", queue)
+    keep_n(me, c"index", 0)
+}
+fn sing_login(me: Obj) needs { Rt } {
+    let one = json_of(c"user", k(c"someone"))
+    put(one, c"secret", k(c"aW52ZW50ZWQ="))
+    put(one, c"device", k(c"00ff"))
+    let _ = keep(me, c"singAs", one)
+}
+fn sing_token(me: Obj) needs { Rt } {
+    let _ = keep(me, c"singToken", k(c"inside"))
+    let _ = keep(me, c"singTokenEnds", amount(Rt.now() + 3000.0))
+}
+fn all_sent(me: Obj) -> Obj needs { Rt } { my(my(me, c"net"), c"sentRequests") }
+fn sent_to(task: Obj) -> Obj needs { Rt } { m(m(m(task, c"originalRequest"), c"URL"), c"absoluteString") }
+fn its_header(task: Obj, name: std.ffi.CStr) -> Obj needs { Rt } { mo(m(task, c"originalRequest"), c"valueForHTTPHeaderField:", k(name)) }
+fn page_says(me: Obj) -> Obj needs { Rt } { m(my(me, c"wordsSaid"), c"stringValue") }
+fn proto_says(me: Obj, task: Obj, code: i64, body: [u8]) needs { Rt } {
+    let one = Rt.send_plist(m(cls(c"NSHTTPURLResponse"), c"alloc"), Rt.sel(c"initWithURL:statusCode:HTTPVersion:headerFields:"), m(m(task, c"originalRequest"), c"URL"), code, 0, dict())
+    let _ = keep(task, c"sentResponse", m(one, c"autorelease"))
+    let _ = keep(task, c"bytes", data_of(body))
+    on_done(me, Rt.sel(c"done:"), nil(), task, nil())
+}
+/// ClientTokenResponse and LoginResponse with a token of an hour.
+fn a_client() -> Vec<u8> {
+    let inner = proto.Writer.new()
+    inner.string(1, "client-token")
+    inner.int32(3, 3600)
+    let w = proto.Writer.new()
+    w.message(2, inner.view_of())
+    w.finish()
+}
+fn a_login() -> Vec<u8> {
+    let inner = proto.Writer.new()
+    inner.string(2, "inside")
+    inner.int32(4, 3600)
+    let w = proto.Writer.new()
+    w.message(1, inner.view_of())
+    w.finish()
+}
+fn login_error(code: i32) -> Vec<u8> {
+    let w = proto.Writer.new()
+    w.int32(2, code)
+    w.finish()
+}
+/// Whether any request went to the other library, or has the song's title or artist in it.
+fn told_others(me: Obj) -> bool needs { Rt } {
+    let sent = all_sent(me)
+    for i in 0..count(sent) {
+        let task = item(sent, i)
+        let body = m(Rt.send_oi(m(cls(c"NSString"), c"alloc"), Rt.sel(c"initWithData:encoding:"), m(m(task, c"originalRequest"), c"HTTPBody"), 5), c"autorelease")
+        for text in [sent_to(task), body] { for part in [c"lrclib", c"Private"] { if has_text(text, part) { return true } } }
+    }
+    false
+}
+
+test "no song of Spotify's is told to another lyrics library, whatever Spotify answers" {
+    provide { Rt, ShelfRt } {
+        // Without the sign-in nothing is asked at all.
+        for id in [c"spotify:track:abc", c"spotify:episode:abc", c"spotify:local:a:b:c:1"] {
+            let me = sing_app(id)
+            for _ in 0..5 { want_lyrics(me) }
+            assert count(all_sent(me)) == 0
+            assert has_text(page_says(me), c"are off")
+        }
+        for code in [0i64, 200, 204, 400, 401, 403, 404, 429, 500, 503] {
+            for body in [c"", c"{}", c"not json", c"{\"lyrics\":null}", c"{\"lyrics\":{\"syncType\":\"UNSYNCED\",\"lines\":[{\"startTimeMs\":\"0\",\"words\":\"a\"}]}}"] {
+                let me = sing_app(c"spotify:track:abc")
+                sing_login(me)
+                sing_token(me)
+                want_lyrics(me)
+                assert count(all_sent(me)) == 1
+                net_says(me, last_asked(all_sent(me), c"lyrics song"), code, body)
+                assert count(my(me, c"words")) == 0
+                assert has_text(page_says(me), c"No timed lyrics") || has_text(page_says(me), c"didn't arrive")
+                // Later too, once it may ask again.
+                let _ = keep(my(me, c"wordsFor"), c"askAt", num(0))
+                if my(me, c"singRest").ok() { let _ = keep(my(me, c"singRest"), c"askAt", num(0)) }
+                for _ in 0..3 { want_lyrics(me) }
+                assert !told_others(me)
+            }
+        }
+    }
+}
+
+test "music of this Mac and of Audius still asks the open library" {
+    provide { Rt, ShelfRt } {
+        for id in [c"/Music/a.flac", c"audius-1"] {
+            let me = sing_app(id)
+            sing_login(me)
+            sing_token(me)
+            want_lyrics(me)
+            assert count(all_sent(me)) == 1
+            assert has_start(sent_to(item(all_sent(me), 0)), c"https://lrclib.net/api/search?track_name=Private%20Title")
+            assert !its_header(item(all_sent(me), 0), c"Authorization").ok()
+        }
+    }
+}
+
+test "both tokens are asked for first, each goes only to Spotify, and the lines come in time" {
+    provide { Rt, ShelfRt } {
+        let me = sing_app(c"spotify:track:abc")
+        sing_login(me)
+        for _ in 0..4 { want_lyrics(me) }
+        assert count(all_sent(me)) == 1
+        let first = item(all_sent(me), 0)
+        assert same(sent_to(first), k(c"https://clienttoken.spotify.com/v1/clienttoken"))
+        proto_says(me, first, 200, a_client())
+        let second = item(all_sent(me), 1)
+        assert same(sent_to(second), k(c"https://login5.spotify.com/v3/login")) && same(its_header(second, c"Client-Token"), k(c"client-token"))
+        proto_says(me, second, 200, a_login())
+        let third = item(all_sent(me), 2)
+        assert same(sent_to(third), k(c"https://spclient.wg.spotify.com/color-lyrics/v2/track/abc"))
+        assert same(its_header(third, c"Authorization"), k(c"Bearer inside"))
+        // The Web API's token stays out of this.
+        assert !its_header(first, c"Authorization").ok() && !its_header(second, c"Authorization").ok()
+        net_says(me, third, 200, ONE_LINE)
+        let words = page_words(me)
+        assert count(words) == 3
+        assert number(at(item(words, 0), c"at")) == 0.96 && same(at(item(words, 0), c"text"), k(c"One \"line\""))
+        assert gi(at(item(words, 1), c"text"), c"length") == 0
+        assert number(at(item(words, 2), c"at")) == 61.5
+        // The next song needs one question.
+        next_song(me, c"spotify:track:def")
+        for _ in 0..4 { want_lyrics(me) }
+        assert count(all_sent(me)) == 4
+        assert has_text(sent_to(item(all_sent(me), 3)), c"/track/def")
+    }
+}
+
+test "a server that fails is left alone for a while, also by the next songs" {
+    provide { Rt, ShelfRt } {
+        for code in [0i64, 400, 403, 429, 500] {
+            let me = sing_app(c"spotify:track:abc")
+            sing_login(me)
+            want_lyrics(me)
+            net_says(me, item(all_sent(me), 0), code, c"")
+            for id in [c"spotify:track:a", c"spotify:track:b", c"spotify:track:c"] {
+                next_song(me, id)
+                for _ in 0..5 { want_lyrics(me) }
+            }
+            assert count(all_sent(me)) == 1
+            // The sign-in stays, and so does the other one.
+            assert has_lyrics_login(me) && my(me, c"refresh").ok()
+            if code == 429 { assert number(my(my(me, c"singRest"), c"askAt")) > Rt.now() + 50.0 }
+        }
+    }
+}
+
+test "puzzles without end, or too hard, count as no answer" {
+    provide { Rt, ShelfRt } {
+        for bits in [4i32, 40] {
+            let me = sing_app(c"spotify:track:abc")
+            sing_login(me)
+            want_lyrics(me)
+            let cash = proto.Writer.new()
+            cash.int32(1, bits)
+            cash.string(2, "abcd")
+            let one = proto.Writer.new()
+            one.int32(1, 3)
+            one.message(4, cash.view_of())
+            let inner = proto.Writer.new()
+            inner.string(1, "state")
+            inner.message(2, one.view_of())
+            let w = proto.Writer.new()
+            w.message(3, inner.view_of())
+            let puzzle = w.finish()
+            for i in 0..8i64 { if i < count(all_sent(me)) { proto_says(me, item(all_sent(me), i), 200, puzzle) } }
+            assert count(all_sent(me)) == if bits == 4 { 4 } else { 1 }
+            assert my_n(me, c"singBusy") == 0 && my(my(me, c"singRest"), c"askAt").ok()
+        }
+    }
+}
+
+test "a token that isn't taken is dropped, and the sign-in ends only when Spotify ended it" {
+    provide { Rt, ShelfRt } {
+        let me = sing_app(c"spotify:track:abc")
+        sing_login(me)
+        sing_token(me)
+        want_lyrics(me)
+        net_says(me, item(all_sent(me), 0), 401, c"")
+        assert !my(me, c"singToken").ok() && has_lyrics_login(me)
+        for code in [4i32, 8, 1] {
+            let _ = keep(me, c"singClient", k(c"client-token"))
+            let _ = keep(me, c"singClientEnds", amount(Rt.now() + 3000.0))
+            let _ = keep(me, c"singRest", nil())
+            let _ = keep(my(me, c"wordsFor"), c"askAt", num(0))
+            want_lyrics(me)
+            proto_says(me, last_asked(all_sent(me), c"lyrics login"), 200, login_error(code))
+            assert has_lyrics_login(me) == (code != 1)
+        }
+        assert my(me, c"refresh").ok() && same(my(me, c"refresh"), k(c"token"))
+        let before = count(all_sent(me))
+        for _ in 0..5 { want_lyrics(me) }
+        assert count(all_sent(me)) == before
+    }
+}
+
+test "what was asked before the sign-in was turned off no longer counts" {
+    provide { Rt, ShelfRt } {
+        let me = sing_app(c"spotify:track:abc")
+        sing_login(me)
+        want_lyrics(me)
+        let old = item(all_sent(me), 0)
+        end_lyrics_turn(me)
+        let _ = keep(me, c"singAs", nil())
+        proto_says(me, old, 200, a_client())
+        assert count(all_sent(me)) == 1 && !my(me, c"singClient").ok()
+        // Nor does a credential that comes late.
+        let news = json_of(c"turn", num(0))
+        for name in [c"user", c"secret", c"device"] { put(news, name, k(c"x")) }
+        on_met(me, Rt.sel(c"met:"), news)
+        assert !has_lyrics_login(me)
+    }
+}
+
+test "lyrics of a song that is over aren't shown for the next" {
+    provide { Rt, ShelfRt } {
+        let me = sing_app(c"spotify:track:abc")
+        sing_login(me)
+        sing_token(me)
+        want_lyrics(me)
+        next_song(me, c"spotify:track:def")
+        want_lyrics(me)
+        net_says(me, item(all_sent(me), 0), 200, ONE_LINE)
+        assert count(my(me, c"words")) == 0
+        net_says(me, item(all_sent(me), 1), 200, ONE_LINE)
+        assert count(my(me, c"words")) == 3
+    }
+}
+
+test "the sign-in for lyrics has a place of its own in the keychain, and half of one is none" {
+    provide { Rt } {
+        assert !same(at(lyrics_place(), c"svce"), at(token_place(), c"svce")) && !same(at(lyrics_place(), c"acct"), at(token_place(), c"acct"))
+        assert login_in(k(c"{\"user\":\"a\",\"secret\":\"b\",\"device\":\"c\"}")).ok()
+        for text in [c"{\"user\":\"a\",\"secret\":\"\",\"device\":\"c\"}", c"{\"user\":\"a\"}", c"[]", c"old"] { assert !login_in(k(text)).ok() }
+    }
+}

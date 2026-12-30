@@ -86,6 +86,12 @@ fn build_words(me: Obj, whole: Obj) needs { Rt } {
     let _ = mb(said, c"setTranslatesAutoresizingMaskIntoConstraints:", false)
     for edge in [c"leadingAnchor", c"trailingAnchor", c"centerYAnchor"] { let _ = mb(mo(m(said, edge), c"constraintEqualToAnchor:", m(scroll, edge)), c"setActive:", true) }
 
+    let turn_on = keep(me, c"wordsTurnOn", chip(me, k(c"Turn on Spotify's lyrics…"), 190))
+    let _ = mo(page, c"addSubview:", turn_on)
+    let _ = mb(turn_on, c"setTranslatesAutoresizingMaskIntoConstraints:", false)
+    let _ = mb(Rt.send_of(m(turn_on, c"topAnchor"), Rt.sel(c"constraintEqualToAnchor:constant:"), m(said, c"bottomAnchor"), 20.0), c"setActive:", true)
+    let _ = mb(mo(m(turn_on, c"leadingAnchor"), c"constraintEqualToAnchor:", m(said, c"leadingAnchor")), c"setActive:", true)
+
     let close = button(me, c"xmark", c"Close the lyrics", 13.0, 52, 28.0)
     let _ = mo(page, c"addSubview:", close)
     let _ = mb(close, c"setTranslatesAutoresizingMaskIntoConstraints:", false)
@@ -159,6 +165,7 @@ fn follow_words(me: Obj, moves: bool) needs { Rt } {
     shade_words(me, over)
     let words = page_words(me)
     let _ = mb(my(me, c"wordsSaid"), c"setHidden:", count(words) > 0)
+    let _ = mb(my(me, c"wordsTurnOn"), c"setHidden:", count(words) > 0 || !is_spotify(current(me)) || has_lyrics_login(me))
     let _ = m(m(my(me, c"window"), c"contentView"), c"layoutSubtreeIfNeeded")
     let box = mo(page, c"valueForKey:", k(c"bounds"))
     let fits = join(ns("${part(box, 2)} ${part(box, 3)} ${my_n(me, c"textSize")} "), if over { k(c"over") } else { k(c"") })

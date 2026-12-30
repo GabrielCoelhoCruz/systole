@@ -9,6 +9,7 @@ pub fn on_act(this: Obj, cmd: Sel, sender: Obj) needs { Rt } {
     if is_a(sender, c"NSMenuItem") && !(tag >= 145 && tag <= 148) { close_menu(this) }
     if tag >= 140 && tag < 160 { key_act(this, tag, sender) }
     if tag >= 180 && tag < 190 { setup_act(this, tag) }
+    if tag >= 190 && tag < 200 { lyrics_card_act(this, tag) }
     if tag >= 200 { stage_act(this, tag, sender) } else if tag >= 90 { library_act(this, tag, sender) }
     if tag == 1 { toggle(this) }
     if tag == 2 { advance(this, false) }
@@ -197,7 +198,7 @@ fn build_menu(me: Obj) needs { Rt } {
     let _ = menu_item(edit, c"Paste", c"paste:", c"v")
     let _ = menu_item(edit, c"Select All", c"selectAll:", c"a")
     for tag in [28i64, 165i64] { let _ = command_line(me, edit, tag) }
-    let play = command_lines(me, c"Playback", [1, 2, 3, 140, 141, 102, 103, 142, 143, 144, 4, 5, 104, 101, 120, 26, 52, 200, 203])
+    let play = command_lines(me, c"Playback", [1, 2, 3, 140, 141, 102, 103, 142, 143, 144, 4, 5, 104, 101, 120, 26, 52, 190, 200, 203])
     let view = command_lines(me, c"View", [145, 37, 167, 70, 65, 61, 63, 168, 169, 170])
     plus_line(me, view)
     let help = command_lines(me, c"Help", [146])
@@ -341,6 +342,8 @@ fn delegate() -> Obj needs { Rt } {
     let _ = Rt.method_o(c, Rt.sel(c"clock:"), Rt.clock_cb(), c"v@:@")
     let _ = Rt.method_o(c, Rt.sel(c"landed:"), Rt.landed_cb(), c"v@:@")
     let _ = Rt.method_o(c, Rt.sel(c"clocked:"), Rt.clocked_cb(), c"v@:@")
+    let _ = Rt.method_o(c, Rt.sel(c"meet:"), Rt.meet_cb(), c"v@:@")
+    let _ = Rt.method_o(c, Rt.sel(c"met:"), Rt.met_cb(), c"v@:@")
     let _ = Rt.method_o(c, Rt.sel(c"wasRead:"), Rt.was_read_cb(), c"v@:@")
     let _ = Rt.method_o(c, Rt.sel(c"ended:"), Rt.ended_cb(), c"v@:@")
     for name in [c"mouseMoved:", c"mouseEntered:", c"mouseExited:"] { let _ = Rt.method_o(c, Rt.sel(name), Rt.point_cb(), c"v@:@") }

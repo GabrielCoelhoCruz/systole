@@ -16,6 +16,8 @@ $app/MacOS/systole --icon Systole.iconset/icon_512x512.png
 for n in 16 32 128 256; do sips -z $n $n Systole.iconset/icon_512x512.png --out Systole.iconset/icon_${n}x${n}.png >/dev/null; done
 iconutil -c icns Systole.iconset -o $app/Resources/systole.icns
 rm -rf Systole.iconset
+# The licenses of what is built in go with every copy.
+cp LICENSE NOTICE $app/Resources/
 cat > $app/Info.plist <<P
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

@@ -1,6 +1,6 @@
 # Security
 
-Systole keeps a Spotify sign-in in your keychain and hands your Soloist key to Spotify's player. If you find a way for either to
+Systole keeps a Spotify sign-in in your keychain, and a second one if you turned on Spotify's lyrics. It hands your Soloist key to Spotify's player. If you find a way for any of them to
 leak, or anything else that could harm the people who use Systole, please tell us in private first.
 
 ## Report a problem

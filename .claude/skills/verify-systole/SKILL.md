@@ -7,7 +7,7 @@ description: "Drive the real Systole app on this Mac and prove what a change doe
 
 Systole is a native Mac app. The surface is its window, its mini player in the menu bar and its menus. This skill builds a copy with an id of its own, starts it nearly invisible and silent, and does with its real controls what a hand would do.
 
-The copy never touches the Systole somebody uses: it has its own settings, files, keychain name and home folder, no network but a stand-in for the lyrics library, and it takes no focus and no media keys. Never run a test program with the id `local.systole` or `local.systole.dev`.
+The copy never touches the Systole somebody uses: it has its own settings, files, keychain name and home folder, no network but stand-ins for the lyrics library and for Spotify, and it takes no focus and no media keys. Never run a test program with the id `local.systole` or `local.systole.dev`.
 
 All commands run from the root of the repository. You need an Apple Silicon Mac, Blood 0.0.26, Apple's command line tools and Python 3.
 
@@ -73,6 +73,7 @@ E
 | `list NAME 1 2 3`, `likes 1 2`, `elsewhere NAME 1 2`, `asked` | with `--spotify`: want this at Spotify, change it as another device, and show what was asked. See [undo](features/undo.md) |
 | `plays …`, `oembed …`, `account …`, `named`, `ordered …`, `never …` | with `--spotify --soloist`: what Spotify has, how oEmbed answers, who is signed in, and any order to the player. See [mixes and radio](features/mixes-and-radio.md) |
 | `copy`, `clipboard`, `away`, `back`, `opened`, `agree`, `disagree` | with `--spotify --new`: the clipboard, the browser and the sign-in. See [Connect Spotify](features/connect-spotify.md) |
+| `lyrics …`, `inside`, `library …` | with `--soloist --spotify`: how the servers behind Spotify's own lyrics answer, what they were asked, and the songs that lrclib.net was asked for. See [lyrics](features/lyrics.md) |
 | `phone …`, `told ORDER`, `soloist` | with `--soloist`: what somebody does on a phone, the last order the app gave Spotify's player, and all of them. See [the Spotify player](features/spotify-player.md) |
 
 `--tones` gives Copper Sky something to hear: 125 Hz, 1 kHz and a drum. The copy stays silent.
@@ -112,4 +113,5 @@ It stops what runs from this checkout's `.verify` folder, by path, and removes t
 - `scripts/verify.py`: all commands above. Without arguments it prints its usage.
 - `scripts/drive.m`: loaded into the copy only. It finds and presses the controls.
 - `scripts/soloist.py`: the stand-in for Spotify's player. The app starts it itself.
+- `scripts/inside.py`: the stand-in for the servers behind Spotify's own lyrics, with an access point that does the whole exchange of keys.
 - `scripts/spotify.py`: the stand-in for Spotify's Web API, for `--spotify`. The sign-in is in a keychain that `drive.m` pretends, never in the one of this Mac.
