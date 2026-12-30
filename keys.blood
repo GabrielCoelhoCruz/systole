@@ -22,6 +22,7 @@ fn commands() -> Vec<Command> {
         Command { name: c"Shuffle", tag: 4, keys: c"S" },
         Command { name: c"Repeat", tag: 5, keys: c"R" },
         Command { name: c"Lyrics", tag: 52, keys: c"L ⌘L" },
+        Command { name: c"Spotify's lyrics…", tag: 190, keys: c"" },
         Command { name: c"Visualizer", tag: 200, keys: c"V" },
         Command { name: c"Equalizer", tag: 203, keys: c"E" },
         Command { name: c"Search", tag: 28, keys: c"/ ⌘F" },
@@ -146,7 +147,7 @@ pub fn on_press(block: Obj, event: Obj) -> Obj needs { Rt } {
         return nil()
     }
     // A slider that has the focus moves with the arrows.
-    if m(event, c"window").raw != my(me, c"window").raw || has_text(word, c"⌘") || is_setup_open(me) || arrow && is_a(first, c"NSSlider") { return event }
+    if m(event, c"window").raw != my(me, c"window").raw || has_text(word, c"⌘") || is_setup_open(me) || is_lyrics_card_open(me) || arrow && is_a(first, c"NSSlider") { return event }
     if words_key(me, word) || stage_key(me, word) { return nil() }
     let tag = tag_for(word)
     if tag == 0 { return event }

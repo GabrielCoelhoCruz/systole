@@ -116,6 +116,9 @@ pub extern service Rt {
     fn socket_option(fd: i32, level: i32, name: i32, v: u64, n: u32) -> i32 = "setsockopt"
     fn bind(fd: i32, spot: u64, n: u32) -> i32 = "bind"
     fn listen(fd: i32, n: i32) -> i32 = "listen"
+    fn connect(fd: i32, spot: u64, n: u32) -> i32 = "connect"
+    fn find_host(host: u64, port: u64, hints: u64, out: u64) -> i32 = "getaddrinfo"
+    fn free_hosts(first: u64) = "freeaddrinfo"
     fn accept(fd: i32, spot: u64, n: u64) -> i32 = "accept"
     fn poll(p: u64, n: u32, ms: i32) -> i32 = "poll"
     fn recv(fd: i32, p: u64, n: u64, flags: i32) -> i64 = "recv"
@@ -160,6 +163,8 @@ pub extern service Rt {
     @c_symbol("systole_was_read") fn was_read_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>
     @c_symbol("systole_clock") fn clock_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>
     @c_symbol("systole_clocked") fn clocked_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>
+    @c_symbol("systole_meet") fn meet_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>
+    @c_symbol("systole_met") fn met_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>
     @c_symbol("systole_seeked") fn seeked_cb() -> std.ffi.CFn<fn(Obj, bool) -> ()>
     @c_symbol("systole_landed") fn landed_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>
     @c_symbol("systole_ended") fn ended_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>

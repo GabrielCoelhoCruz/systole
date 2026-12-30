@@ -145,6 +145,11 @@ pub fn on_done(this: Obj, cmd: Sel, session: Obj, task: Obj, problem: Obj) needs
     // Half an answer is no answer.
     let code = if !problem.ok() && is_a(answer, c"NSHTTPURLResponse") { gi(answer, c"statusCode") } else { 0 }
     if !it_counts(this, task, code, Rt.media_time()) || same(what, k(c"check")) { return }
+    // Those servers have a pace and tokens of their own.
+    if has_start(what, c"lyrics ") {
+        lyrics_heard(this, what, bytes, code, answer)
+        return
+    }
     if has_start(what, c"sound ") || has_start(what, c"taste ") {
         sound_checked(this, code, Rt.media_time())
         return
@@ -823,6 +828,7 @@ pub fn on_tick(this: Obj, cmd: Sel, timer: Obj) needs { Rt } {
     tick_lists(this)
     tick_undo(this)
     tick_setup(this)
+    tick_lyrics_door(this)
     tick_likes(this)
     tick_missed(this)
     tick_sleep(this)

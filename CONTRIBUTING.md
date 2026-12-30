@@ -39,7 +39,9 @@ For something large, open an issue first so we can agree on the direction.
 
 - Systole stays small and native: no web view, no Swift, and no C beyond what macOS's sound threads need (`ear.m`).
 - It uses only Spotify's public tools: Soloist and the Web API. Changes that call Spotify's private APIs, download songs or
-  get around Premium won't be merged.
+  get around Premium won't be merged. There is one exception and no second: the lyrics of Spotify's songs, which come from a private address after
+  a sign-in of their own that is off by default. Nothing else may use that sign-in.
+- A song from Spotify is never told to another lyrics library.
 - What you listen to stays on your Mac. Anything new that sends data out needs to be off by default and explained in the README.
   One exception is on by default: Made for you asks Spotify's public oEmbed page for the name and cover of each mix, with no sign-in
   and no cookies.

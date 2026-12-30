@@ -1,0 +1,113 @@
+/// What the code from Bloodify makes, byte for byte as librespot's own Rust crates make it. The numbers are Bloodify's too, from its
+/// `vectors_tests.blood`; NOTICE has the license.
+namespace systole
+
+fn from_hex(s: str) -> Vec<u8> { std.enc.hex_decode_vec(s) ?? [] }
+fn in_hex(b: [u8]) -> str { std.enc.hex_str(b) }
+
+/// 1000 bytes of a known pattern.
+fn known_bytes() -> Vec<u8> {
+    let v: Vec<u8> = []
+    for i in 0u32..1000 { v.push((i * i + 7 * i).to_u8()) }
+    v
+}
+
+test "Shannon seals, opens and signs like the Rust crate" {
+    let key: Vec<u8> = []
+    for i in 0u32..32 { key.push((i * 37 + 11).to_u8()) }
+    let s = Shannon.new(key)
+    let r = Shannon.new(key)
+    let cases: Vec<(u32, u64, str, str)> = [
+        (0, 3, "d24ca3", "73b0b624"),
+        (1, 1, "6d", "af443c89"),
+        (2, 64, "4e5535f0a7693d35da42ea8bb9a1415829a26d3eabe929ffcf772f4de0f530883d9557ecf8173aa0b09f6f5e7095f67422131e9b56943420a93a3f012b623188", "ad202318"),
+        (3, 257, "bb9f989cc4a754025c6661bd50876bb4601addf2d5275a149bfec5ff8e795234c6b08582c9ea67d0a1764671bbc2607292da92f7fb9818066a9571850c7a2d1d3e305a4f1999bb4a4d9dbbe0910adb1b460948464d283cd089e2180fbed6478a00020e87248d289c244e5e3b02a0c0aa78374aa9871c046bdeef02764224f8ae5d26685d8b9bb1c58d8d5b66083007da61f366d508e98ff1f7a9e68a882a6d160451126ff85853da5551fcb5798e376bf7bc8ceaa129c8e6798aedb5b20f3c44c4ea1eb1bf35cc92ba14e77a8999a19216d8352c37257a56aab55a2279695db1c31c5504e374d5785d1a61a1bb78067c530639838383c9cfb7258e230fb412bed0", "3db56382"),
+        (4294967294, 1000, "29836efbbd6dc2c1621a412fb208e749fb74ad0b7353fb75dce54586e2cfbd64d521b91bb9fe7bb4ff0ceb7475c0e3aa0dfd051a6f47b46de5ae48dbf13cbf76fe0923754b4b2ee586e881d9d62dd95a51542607aa469df17f6d7f7703f8a18f7c4d2698e4299ae1d722dae4f7eb40faf60290f723da91592719fb85714436f0472e0435d343468cf8fccf6f068572d3deccbbfa39fe15334555153a6376dc36649941333e838bf253c9b880e2a1453022ec1bc14102b56c54cb9f6a4466a9b5bb2a5a46250b0e2b1a89d68d26f1e54484a5b557b0117c4e0a93af104f1f81ddc8a055246aa2ce09f4adede62664cd6853f0f9a0ccbcf111a44804ccf66bdc6e4066210ab14e59b667f612a85d2eab0b810f4472005dc576405a3988c0b728902989aae18f9d53342ac1382e4be2800ba02354d8cc8adbd6047a3f16da923d465de0765940adb2c0692ac71c720d44f30baae195efbce32c6397bf77b4700fbdc0882d0c991a1af89f0bb970ac9df7de608ae31d4e1ce4f962b456b6a751c691d25c27448431c67890b26816eea842d9e1824af5376a385812a761fe1dca57f2198701cc083cb6897ab143f758aa7a9e6da969c4c1cada2319d019d2d150efb7ec7a1785197159b6f950d8e2d46acbb0ee4371922fd6ef318a71e3f1ca0501f40521b392af02caa3c780083ab04963a48c548fdfd3b9905fd49bd20e8ac798a39638fe7190c3bc326a65f95faa23b0b3c9b5fd306aa0fb35d3f248f7e53c44f54bdd2c3371740400bc3fb109fc436efd215100d8877ed29ef67d5fe18c14c773063be10d1826b54529cbd397910666b7720052a5445f42474425cb44fad9ddfc2e6fa75bb6064224651124f2be48239467b747fec9188646d7c1c2b6a4930c9e919e91c0205f5f1fe57e2824ecd3d9e43e0a09278e5aeecc2b309524ac85b5f2acf98f70275891ca8999c146092c339b1a3244fcbc5b95e548948295cf5911964d63031a790123ae17ad310e43121d7e00631be5c5e76338e89d0c8cb15cf072219a680dbcb8c064c6f7f3a188cb590538a9c1d191fb86af38e1db9c16457cc93e793920e1dbfd94f5f5bd9e85ef58e8fd79c7437f96618cadc9e4c19378aa5bb9833aa5c4e382b9e575430ed73cb01098ce3addc766e98ea2fbb3b74cdc4e8657e8c1ff9a9f43c6d9a63188ddf329312373b5ce3940556501f38b6baee592e30bac5bf735ce66cef5af732826f3bee0897c8cfc568f356eb1253d2a466edc4f92e19109ac3e4a8a405ffd8e7c1cbfc534a475be579dcec1bcc39666e7546fc82ad81b338aaa4eda9dfcc61412e11d117e06850d30b714ad5863d418c9fa729491f5a8c6e86840e4b02335d866aac93de17b6cf57ca2ed39f8bb8e4e24d8e57df26bea42dbed5260", "ac8dd45d"),
+    ]
+    for c in cases {
+        let (n, len, sealed, mac) = c
+        let b = known_bytes()
+        b.truncate(len)
+        s.nonce(n)
+        // The header alone, then the rest.
+        let cut = if len < 3 { len } else { 3 }
+        let v = b.view_of_mut()
+        s.seal(mut v[0..cut])
+        s.seal(mut v[cut..len])
+        let m: [u8; 4] = [0; 4]
+        s.finish(mut m)
+        assert in_hex(b) == sealed
+        assert in_hex(m) == mac
+        r.nonce(n)
+        let w = b.view_of_mut()
+        r.unseal(mut w[0..cut])
+        r.unseal(mut w[cut..len])
+        r.finish(mut m)
+        assert in_hex(m) == mac
+        assert b.view_of() == known_bytes().view_of()[0..len]
+    }
+}
+
+test "Shannon agrees over keys of 1 to 39 bytes and 1950 packets" {
+    let p = known_bytes()
+    let all = std.crypto.Sha1.new()
+    for klen in 1u64..40 {
+        let s = Shannon.new(p.view_of()[0..klen])
+        for n in 0u32..50 {
+            s.nonce(n * 77777)
+            let b = p.slice(n.to_u64(), (n.to_u64() * 13) % 900 + 50)
+            s.seal(mut b)
+            let mac: [u8; 16] = [0; 16]
+            s.finish(mut mac)
+            all.update(b)
+            all.update(mac)
+        }
+    }
+    assert in_hex(all.finish()) == "27b1dd31926d76b395d64cc9efdaffb582a187ff"
+}
+
+test "the hash puzzle's answers agree" {
+    assert solve_hashcash(from_hex(""), from_hex("abcd"), 10, 10_000_000) is .Some(s) && in_hex(s) == "95601890afd807c600000000000000bd"
+    assert solve_hashcash(from_hex("637478"), from_hex("707265666978"), 16, 10_000_000) is .Some(s) && in_hex(s) == "e23ba54c20b0dd0d0000000000004c91"
+}
+
+test "the keys after the exchange agree" {
+    let p = known_bytes()
+    let k = LineKeys.derive(p.view_of()[5..100], p.view_of()[0..700])
+    assert in_hex(k.answer) == "4bb5303fdccec382302063d69b0b87115d328627"
+    assert in_hex(k.send) == "12a3ec6c5de92105a8e6ec8e5510deb087a6dc32f58a829bd5a2364bcd5f7d14"
+    assert in_hex(k.receive) == "11692e16f0623960d159471377d79d8a50ab3ce4d61f803bf43671485d57da43"
+}
+
+test "Diffie-Hellman agrees" {
+    let p = known_bytes()
+    // librespot reads its secret with the lowest byte first.
+    let secret = p.slice(1, 96)
+    secret.reverse()
+    assert in_hex(dh_public(secret)) == "a75ba33a408f491043745410074da535ab0b923e0273b10402cc70a27d9224d1b66c357322e7a9e0e87199e58a416a2aaa70c21624ea3245e2ce8533bab3d31ab0ec6856e2942b2f98ebf772c45d91976e7f72838e350e100c97db9629aafa33"
+    assert in_hex(dh_shared(secret, p.view_of()[200..296])) == "84f8fa3434c1281b3d14ebd163d17f87eea1287e2afdf424b649612e1d87b2b4e7751e9ac1954ec273f17e59ab7765df1ce95e6609712f14234868dc5b599fac4f5989c06410e37a4a3b09cc46948689b63c4ef6e6bf41c0b375d02797eec566"
+}
+
+test "an RSA signature of the rsa crate is taken, a changed one is not" {
+    let n = "cbbe37dd0084638ff8f8529a7252f7a084a76d7e7b84d8fcfe4c79657102f45cc54c6f47dfe965370f82cb5c3b3110a79e7dc939bc2dce205838cd4b21f2a37a1e273e34acf4a891a81c0c1d35e3b9ec5a5d37176cf2f54de5dd24012039404bb7722edf11d8a2711d6d5b3eea263e516605c0acc31893b5da1f30914ccd90b5eac4bf3da39f2b89b65d80a6ba414d65e78d6cb1cfa7d2f0777d69af68ff6a0e1b7ff5c4d8aa16b6f62cce5a1243f1092f5b495cd1015d970896626ed763e821d273bd1a6a719a614230fa227752006b05635fb54ad5ba5f434d3b886515080ac12e7c1499416311fd7f0ebb331ab9cd3f912de6d620505abdcd493e693e41b9"
+    let sig = from_hex("529314a7010cee5c179f9b7a58797db1e182191bfe65f93d550a67127210fcfe08229b0284f95cc5ea2e398951243f5f7b34d5dd822304afea13f99ebb97d36f95f1e77a6b553a6c7c31a05dff001b525783bd07f6543753524a88afd366157c13038030cbc7ae7a77d9b4b912a96612f2b9b1cd5f9199a47049d3044b77474309a7b1495edc6472a3c4534dd2cffe0862473c394ea424834735ade60ba78f03297a446c78c952ae549c5a4cda956dee6b53211c46a2e268bac9c50e0ffe6da80f1f15dab081414e93440f3126a0b77e820088dd56a88b5c3885feefc42c71e2476467a23c56fc6d869371a01bc524127eeb2f30fa013d136c117bbe45c6bfbf")
+    let p = known_bytes()
+    assert rsa_verifies(n, p.view_of()[0..96], sig)
+    assert !rsa_verifies(n, p.view_of()[0..97], sig)
+    assert !rsa_verifies(SPOTIFY_KEY, p.view_of()[0..96], sig)
+    sig[100] = sig[100] ^ 1
+    assert !rsa_verifies(n, p.view_of()[0..96], sig)
+}
+
+test "the messages of a sign-in are the Rust crate's, byte for byte" {
+    let p = known_bytes()
+    let secret = p.slice(0, 50)
+    assert in_hex(hello_message(p.view_of()[0..96], p.view_of()[0..16])) == "520e5000a00100f00101c002e2ca9c3bf00100920367526552600008121e2c3c4e627890aac6e404264a7098c2ee1c4c7eb2e8205a96d414569ae02872be0c5cae0258b00a66c42486ea50b8228efc6cde52c840ba36b434b63ac048d25eec7c0ea238d06a06a444e68a30d8822edc8c3ef2a8601ad6945416daa00101e203100008121e2c3c4e627890aac6e404264ab204011e"
+    assert in_hex(answer_message(p.view_of()[0..20])) == "5218521652140008121e2c3c4e627890aac6e404264a7098c2eea20100f20100"
+    let token = Credential { form: 3, secret: secret.clone() }
+    let kept = Credential { user: "someone", form: 1, secret }
+    assert in_hex(login_message(token, "device")) == "5238a00103f201320008121e2c3c4e627890aac6e404264a7098c2ee1c4c7eb2e8205a96d414569ae02872be0c5cae0258b00a66c42486ea50b892032b5005e00302d2051a6c6962726573706f742d383736383763622d737973746f6c6530a20606646576696365b2040f6c6962726573706f7420302e382e30"
+    assert in_hex(login_message(kept, "device")) == "52415207736f6d656f6e65a00101f201320008121e2c3c4e627890aac6e404264a7098c2ee1c4c7eb2e8205a96d414569ae02872be0c5cae0258b00a66c42486ea50b892032b5005e00302d2051a6c6962726573706f742d383736383763622d737973746f6c6530a20606646576696365b2040f6c6962726573706f7420302e382e30"
+    assert in_hex(client_token_request("device", "15.2")) == "080112550a0a312e322e35322e343432122036356237303830373366633034383065613932613037373233336361383762641a250a1b1a190a0431352e321208694d616332312c311a07616172636836341206646576696365"
+    assert in_hex(login5_request(kept, "device", [], [])) == "0a2a0a2036356237303830373366633034383065613932613037373233336361383762641206646576696365a2063d0a07736f6d656f6e6512320008121e2c3c4e627890aac6e404264a7098c2ee1c4c7eb2e8205a96d414569ae02872be0c5cae0258b00a66c42486ea50b8"
+}

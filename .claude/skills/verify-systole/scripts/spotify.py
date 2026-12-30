@@ -5,6 +5,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+from inside import Inside
+
 
 def uri(n):
     return f"spotify:track:{n:022d}"
@@ -56,6 +58,8 @@ class Spotify:
         self.oembed, self.named = "yes", []
         # Who is signed in, or nobody once Spotify has ended the sign-in.
         self.who = "me"
+        # The servers behind Spotify's own lyrics, with an access point on a port of its own.
+        self.inside = Inside()
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), self.handler())
         self.server.daemon_threads = True
         self.address = f"http://127.0.0.1:{self.server.server_address[1]}"
@@ -76,6 +80,8 @@ class Spotify:
     def answer(self, how, path, query, body):
         """The status and the JSON for one request."""
         if path == "/api/token":
+            if "code=lyrics" in body:
+                return 200, dict(access_token="browser-token", refresh_token="unused", expires_in=3600, scope="streaming")
             if not self.who:
                 return 400, dict(error="invalid_grant")
             if "grant_type=refresh_token" in body or "code=yes" in body:
@@ -132,8 +138,13 @@ class Spotify:
             protocol_version = "HTTP/1.1"
 
             def serve(self):
-                body = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
+                body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
                 asked = urlparse(self.path)
+                with spotify.lock:
+                    lyrics = spotify.inside.answer(asked.path, self.headers, body)
+                if lyrics:
+                    return self.give(*lyrics)
+                body = body.decode()
                 if asked.path == "/soloist.tgz":
                     return self.give(200, "application/gzip", soloist())
                 if asked.path.endswith(".png"):

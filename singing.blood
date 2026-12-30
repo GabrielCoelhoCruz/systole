@@ -1,0 +1,507 @@
+/// Lyrics of Spotify's songs, from Spotify itself. Its tools for other apps have none, so this goes the way of Spotify's own apps: a
+/// second sign-in, which is off until somebody turns it on. It isn't official and can end any day. Nothing else in Systole uses it:
+/// songs play through Soloist, and the library and the search are the Web API's.
+///
+/// The browser's yes becomes a credential once, at an access point. That credential is kept in the keychain, in a place of its own.
+/// When lyrics are wanted, two token servers change it for tokens that stay in memory. No token is ever written down or shown, and a
+/// failure here ends in words on the lyrics page, never in the sound or the other sign-in.
+namespace systole
+
+/// The return address belongs to the program that Spotify thinks is asking, so its port can't be another.
+const LYRICS_PORT: u64 = 8898
+/// What these servers know this kind of program by.
+const LYRICS_AGENT: std.ffi.CStr = c"Spotify/124200290 OSX/0 (librespot-87687cb)"
+/// Puzzles of a token server before it counts as a no, and how hard one may be. Spotify sets about 16 bits, and 20 take under a second.
+const MOST_PUZZLES: i64 = 3
+const HARDEST: u32 = 20
+/// Seconds for all that is said to an access point.
+const MEETING: f64 = 15.0
+
+@derive(Copy) pub struct Silent {}
+@derive(Copy) pub struct Refused { pub code: u32 }
+
+fn lyrics_place() -> Obj needs { Rt } { keychain_place(c"Systole Spotify lyrics", c"credential") }
+fn has_lyrics_login(me: Obj) -> bool needs { Rt } { my(me, c"singAs").ok() }
+/// At launch. The keychain is only asked by those who turned this on.
+fn recall_lyrics_login(me: Obj) needs { Rt } { if saved(c"spotifyLyrics").ok() { let _ = keep(me, c"singAs", login_in(keychain_text(lyrics_place()))) } }
+fn login_in(text: Obj) -> Obj needs { Rt } {
+    if !text.ok() { return nil() }
+    let one = Rt.send_oio(cls(c"NSJSONSerialization"), Rt.sel(c"JSONObjectWithData:options:error:"), mi(text, c"dataUsingEncoding:", 4), 0, nil())
+    for name in [c"user", c"secret", c"device"] { if !text_of(at(one, name)) || gi(at(one, name), c"length") == 0 { return nil() } }
+    one
+}
+
+fn bytes_of(data: Obj) -> Vec<u8> needs { Rt } {
+    let n = gi(data, c"length").to_u64()
+    let out: Vec<u8> = Vec.filled(n, 0u8)
+    if n > 0 { Rt.copy_in(m(data, c"bytes").raw, mut out) }
+    out
+}
+fn data_of(bytes: [u8]) -> Obj needs { Rt } { Rt.data_bytes(cls(c"NSData"), Rt.sel(c"dataWithBytes:length:"), bytes) }
+fn blood_text(text: Obj) -> str needs { Rt } { std.text.from_utf8_lossy(bytes_of(mi(text, c"dataUsingEncoding:", 4))) }
+fn random_bytes(n: u64) -> Vec<u8> needs { Rt } {
+    let out: Vec<u8> = []
+    for _ in 0..n { out.push(Rt.random(256).to_u8()) }
+    out
+}
+
+// ---- Turning it on and off.
+
+fn sign_in_lyrics(me: Obj) needs { Rt } {
+    end_lyrics_turn(me)
+    let secret = random_text(64)
+    let state = ns(random_text(24))
+    let _ = keep(me, c"singVerifier", ns(secret))
+    let _ = keep(me, c"singState", state)
+    if !open_door(me, c"singDoor", LYRICS_PORT) {
+        lyrics_note(me, k(c"Port 8898 is in use, so Spotify can't answer. Close the app that uses it and try again."), true)
+        return
+    }
+    // The page is always shown, so nobody signs in by accident.
+    let address = join(site(c"spotifyAccounts", c"https://accounts.spotify.com"), k(c"/authorize?response_type=code&code_challenge_method=S256&redirect_uri=http%3A%2F%2F127.0.0.1%3A8898%2Flogin&scope=streaming&show_dialog=true&client_id="))
+    open_address(join(join(join(join(join(address, ns(LYRICS_CLIENT)), k(c"&code_challenge=")), challenge_of(secret)), k(c"&state=")), state))
+    lyrics_note(me, k(c"Allow it in your browser, and come back."), false)
+}
+/// From here on nothing that is still under way counts.
+fn end_lyrics_turn(me: Obj) needs { Rt } {
+    shut_door(me, c"singDoor")
+    keep_n(me, c"singTurn", my_n(me, c"singTurn") + 1)
+    keep_n(me, c"singBusy", 0)
+    for name in [c"singVerifier", c"singState", c"singToken", c"singClient", c"singRest"] { let _ = keep(me, name, nil()) }
+}
+/// Twice a second.
+fn tick_lyrics_door(me: Obj) needs { Rt } {
+    let (came, code) = knock(me, c"singDoor", c"singState")
+    if !came { return }
+    if !code.ok() {
+        lyrics_note(me, k(c"The sign-in was cancelled."), true)
+        return
+    }
+    let form = join(join(join(join(k(c"grant_type=authorization_code&redirect_uri=http%3A%2F%2F127.0.0.1%3A8898%2Flogin&client_id="), ns(LYRICS_CLIENT)), k(c"&code=")), escaped(code)), join(k(c"&code_verifier="), my(me, c"singVerifier")))
+    let _ = keep(me, c"singVerifier", nil())
+    ask_inside(me, join(site(c"spotifyAccounts", c"https://accounts.spotify.com"), k(c"/api/token")), mi(form, c"dataUsingEncoding:", 4), c"application/x-www-form-urlencoded", c"code")
+}
+/// The browser's yes is good for an access point, which gives the credential to keep. That takes a while, so it is done off the main thread.
+fn meet_point(me: Obj, token: Obj) needs { Rt } {
+    let job = json_of(c"token", token)
+    put(job, c"turn", num(my_n(me, c"singTurn")))
+    put(job, c"device", ns(std.enc.hex_str(random_bytes(20))))
+    put(job, c"host", k(c"ap.spotify.com"))
+    put(job, c"port", k(c"443"))
+    put(job, c"key", ns(SPOTIFY_KEY))
+    // A stand-in on this Mac signs with a key of its own.
+    let other = site(c"spotifyPoint", c"")
+    if gi(other, c"length") > 0 {
+        put(job, c"host", k(c"127.0.0.1"))
+        put(job, c"port", item(mo(other, c"componentsSeparatedByString:", k(c":")), 2))
+        put(job, c"key", saved(c"spotifyPointKey"))
+    }
+    if !my(me, c"meeting").ok() { let _ = keep(me, c"meeting", m(new(c"NSOperationQueue"), c"autorelease")) }
+    let _ = mo(my(me, c"meeting"), c"addOperation:", m(Rt.send_oso(m(cls(c"NSInvocationOperation"), c"alloc"), Rt.sel(c"initWithTarget:selector:object:"), me, Rt.sel(c"meet:"), job), c"autorelease"))
+}
+@c_fn("systole_meet")
+pub fn on_meet(this: Obj, cmd: Sel, job: Obj) needs { Rt } {
+    let news = json_of(c"turn", at(job, c"turn"))
+    try {
+        let c = credential_from(job)?
+        put(news, c"user", ns(c.user))
+        put(news, c"secret", mi(data_of(c.secret), c"base64EncodedStringWithOptions:", 0))
+        put(news, c"device", at(job, c"device"))
+    } catch {
+        Refused { code } => put(news, c"refused", num(code.to_i64())),
+        Garbled {} => put(news, c"garbled", num(1)),
+        Silent {} => put(news, c"silent", num(1)),
+    }
+    let _ = Rt.send_main(this, Rt.sel(c"performSelectorOnMainThread:withObject:waitUntilDone:"), Rt.sel(c"met:"), news, false)
+}
+@c_fn("systole_met")
+pub fn on_met(this: Obj, cmd: Sel, news: Obj) needs { Rt } {
+    if number(at(news, c"turn")).to_i64() != my_n(this, c"singTurn") { return }
+    let code = at(news, c"refused")
+    if !at(news, c"secret").ok() {
+        lyrics_note(this, if at(news, c"garbled").ok() { k(c"Spotify's answer to the sign-in isn't one that Systole knows.") } else if !code.ok() { k(c"Spotify didn't answer the sign-in. Try again in a moment.") } else if number(code) == 11.0 { k(c"Spotify says that this account needs Premium.") } else { join(join(k(c"Spotify didn't accept this sign-in (code "), number_word(number(code).to_i64())), k(c").")) }, true)
+        return
+    }
+    let one = dict()
+    for name in [c"user", c"secret", c"device"] { put(one, name, at(news, name)) }
+    let bytes = Rt.send_oio(cls(c"NSJSONSerialization"), Rt.sel(c"dataWithJSONObject:options:error:"), one, 0, nil())
+    let kept = keychain_put(lyrics_place(), bytes) == 0
+    if kept { save(c"spotifyLyrics", num(1)) }
+    let _ = keep(this, c"singAs", one)
+    forget_spotify_words(this)
+    lyrics_note(this, if kept { k(c"") } else { k(c"The sign-in couldn't be saved, so it lasts until you quit.") }, false)
+}
+fn drop_lyrics_login(me: Obj) needs { Rt } {
+    end_lyrics_turn(me)
+    let _ = Rt.keychain_delete(lyrics_place())
+    save(c"spotifyLyrics", nil())
+    let _ = keep(me, c"singAs", nil())
+    forget_spotify_words(me)
+}
+/// The song that plays is looked at anew: its lyrics can be had now, or no longer.
+fn forget_spotify_words(me: Obj) needs { Rt } {
+    if !has_start(my(me, c"wordsFor"), c"spotify:") { return }
+    for name in [c"words", c"wordsFor"] { let _ = keep(me, name, nil()) }
+    keep_n(me, c"line", -2)
+    if current(me).ok() { want_lyrics(me) }
+}
+
+// ---- The access point.
+
+fn credential_from(job: Obj) -> Credential needs { Rt } fails { Garbled, Refused, Silent } {
+    let until = Rt.media_time() + MEETING
+    let fd = dial(at(job, c"host"), at(job, c"port"))
+    if fd < 0 { fail Silent {} }
+    defer { let _ = Rt.close(fd) }
+    let (sender, receiver) = shake_hands(fd, blood_text(at(job, c"key")), until)?
+    let token = Credential { form: 3, secret: std.bytes.of_str(blood_text(at(job, c"token"))) }
+    let login = login_message(token, blood_text(at(job, c"device")))
+    // A packet: what it is, how long, the rest, and a seal over all of it. 0xab is a sign-in.
+    let out: Vec<u8> = [0xab, (login.len() >> 8).to_u8(), (login.len() & 255).to_u8()]
+    out.push_bytes(login)
+    sender.nonce(0)
+    sender.seal(mut out)
+    let seal: [u8; 4] = [0; 4]
+    sender.finish(mut seal)
+    out.push_bytes(seal)
+    send_all(fd, out)?
+    let head = hear(fd, 3, until)?
+    receiver.nonce(0)
+    receiver.unseal(mut head)
+    let body = hear(fd, head[1].to_u64() * 256 + head[2].to_u64(), until)?
+    receiver.unseal(mut body)
+    receiver.finish(mut seal)
+    if !std.bytes.eq(seal, hear(fd, 4, until)?) { fail Garbled {} }
+    if head[0] == 0xad { fail Refused { code: read_refusal(body)? } }
+    if head[0] != 0xac { fail Garbled {} }
+    read_welcome(body)?
+}
+/// Agrees on a key for each direction with an access point that proves it is Spotify's: the token goes to nobody else.
+fn shake_hands(fd: i32, key: str, until: f64) -> (Shannon, Shannon) needs { Rt } fails { Garbled, Refused, Silent } {
+    let secret = random_bytes(95)
+    let hello = hello_message(dh_public(secret), random_bytes(16))
+    // Everything that passes from here on is part of the keys.
+    let heard = std.bytes.Bytes.new()
+    heard.push_bytes(b"\x00\x04")
+    heard.push_u32_be((6 + hello.len()).to_u32())
+    heard.push_bytes(hello)
+    send_all(fd, heard)?
+    let head = hear(fd, 4, until)?
+    let size = std.bytes.load_u32_be(head, 0).to_u64()
+    if size < 4 || size > 65536 { fail Garbled {} }
+    let answer = hear(fd, size - 4, until)?
+    heard.push_bytes(head)
+    heard.push_bytes(answer)
+    let c = read_challenge(answer)?
+    if c.refused is .Some(code) { fail Refused { code } }
+    if c.upgrade || c.public.is_empty() || !rsa_verifies(key, c.public, c.signature) { fail Garbled {} }
+    let keys = LineKeys.derive(dh_shared(secret, c.public), heard)
+    let mine = answer_message(keys.answer)
+    let out = std.bytes.Bytes.new()
+    out.push_u32_be((4 + mine.len()).to_u32())
+    out.push_bytes(mine)
+    send_all(fd, out)?
+    (Shannon.new(keys.send), Shannon.new(keys.receive))
+}
+/// A line to the first address of this name that answers, or -1.
+fn dial(host: Obj, port: Obj) -> i32 needs { Rt } {
+    let hints = Rt.calloc(1, 48)
+    defer Rt.free(hints)
+    let slot = Rt.calloc(1, 8)
+    defer Rt.free(slot)
+    // 1 is a stream, as in `open_door`.
+    poke(hints + 8, 1, 4)
+    if Rt.find_host(m(host, c"UTF8String").raw, m(port, c"UTF8String").raw, hints, slot) != 0 { return -1 }
+    let first = peek(slot)
+    defer Rt.free_hosts(first)
+    let one = first
+    let tries: i64 = 0
+    while one != 0 && tries < 4 {
+        // An addrinfo: the family at 4, the length of the address at 16, the address at 32, the next one at 40.
+        let fd = Rt.socket((peek(one) >> 32).to_i32(), 1, 0)
+        if fd >= 0 {
+            let four = Rt.calloc(1, 4)
+            defer Rt.free(four)
+            // Four seconds to connect, and no signal when the other side has hung up.
+            poke(four, 4, 4)
+            let _ = Rt.socket_option(fd, 6, 32, four, 4)
+            let _ = Rt.socket_option(fd, 65535, 4130, four, 4)
+            if Rt.connect(fd, peek(one + 32), (peek(one + 16) & 4294967295).to_u32()) == 0 { return fd }
+            let _ = Rt.close(fd)
+        }
+        one = peek(one + 40)
+        tries += 1
+    }
+    -1
+}
+fn send_all(fd: i32, bytes: [u8]) needs { Rt } fails { Silent } {
+    let data = data_of(bytes)
+    if Rt.sendto(fd, m(data, c"bytes").raw, bytes.len(), 0) != bytes.len().to_i64() { fail Silent {} }
+}
+/// The next `n` bytes, all of them.
+fn hear(fd: i32, n: u64, until: f64) -> Vec<u8> needs { Rt } fails { Silent } {
+    let out: Vec<u8> = Vec.filled(n, 0u8)
+    if n == 0 { return out }
+    let room = Rt.calloc(1, n)
+    defer Rt.free(room)
+    let got: u64 = 0
+    while got < n {
+        let left = until - Rt.media_time()
+        if left <= 0.0 || !waiting(fd, (left * 1000.0).to_i32()) { fail Silent {} }
+        let more = Rt.recv(fd, room + got, n - got, 0)
+        if more <= 0 { fail Silent {} }
+        got += more.to_u64()
+    }
+    Rt.copy_in(room, mut out)
+    out
+}
+
+// ---- The tokens and the lyrics.
+
+fn ask_inside(me: Obj, address: Obj, body: Obj, kind: std.ffi.CStr, step: std.ffi.CStr) needs { Rt } {
+    let r = mo(cls(c"NSMutableURLRequest"), c"requestWithURL:", mo(cls(c"NSURL"), c"URLWithString:", address))
+    let _ = mb(r, c"setHTTPShouldHandleCookies:", false)
+    // 1 is "never a kept answer".
+    let _ = mi(r, c"setCachePolicy:", 1)
+    let _ = moo(r, c"setValue:forHTTPHeaderField:", k(LYRICS_AGENT), k(c"User-Agent"))
+    let _ = moo(r, c"setValue:forHTTPHeaderField:", if same(k(step), k(c"client")) || same(k(step), k(c"login")) { k(kind) } else { k(c"application/json") }, k(c"Accept"))
+    if my(me, c"singClient").ok() && !same(k(step), k(c"code")) { let _ = moo(r, c"setValue:forHTTPHeaderField:", my(me, c"singClient"), k(c"Client-Token")) }
+    if body.ok() {
+        let _ = mo(r, c"setHTTPMethod:", k(c"POST"))
+        let _ = moo(r, c"setValue:forHTTPHeaderField:", k(kind), k(c"Content-Type"))
+        let _ = mo(r, c"setHTTPBody:", body)
+    } else { let _ = moo(r, c"setValue:forHTTPHeaderField:", join(k(c"Bearer "), my(me, c"singToken")), k(c"Authorization")) }
+    fetch_request(me, r, join(join(join(k(c"lyrics "), k(step)), k(c" ")), number_word(my_n(me, c"singTurn"))))
+}
+fn post_inside(me: Obj, real: std.ffi.CStr, path: std.ffi.CStr, body: [u8], step: std.ffi.CStr) needs { Rt } {
+    ask_inside(me, join(site(c"spotifyInside", real), k(path)), data_of(body), c"application/x-protobuf", step)
+}
+fn ask_client(me: Obj, body: [u8]) needs { Rt } { post_inside(me, c"https://clienttoken.spotify.com", c"/v1/clienttoken", body, c"client") }
+fn ask_login(me: Obj, context: [u8], solved: Vec<(Vec<u8>, u64)>) needs { Rt } {
+    let who = my(me, c"singAs")
+    let secret = Rt.send_oi(m(cls(c"NSData"), c"alloc"), Rt.sel(c"initWithBase64EncodedString:options:"), at(who, c"secret"), 0)
+    let c = Credential { user: blood_text(at(who, c"user")), form: 1, secret: bytes_of(m(secret, c"autorelease")) }
+    post_inside(me, c"https://login5.spotify.com", c"/v3/login", login5_request(c, blood_text(at(who, c"device")), context, solved), c"login")
+}
+fn lasts(me: Obj, name: std.ffi.CStr, ends: std.ffi.CStr) -> bool needs { Rt } { my(me, name).ok() && number(my(me, ends)) > Rt.now() }
+
+/// Asks for the lyrics of the song in `wordsFor`, or first for the tokens that takes. `lyrics_heard` goes on from there.
+fn sing(me: Obj) needs { Rt } {
+    let id = my(me, c"wordsFor")
+    if !has_lyrics_login(me) {
+        say_words(me, k(c"Spotify's lyrics are off. You can turn them on in the Playback menu."))
+        return
+    }
+    if !fits_rule(id, c"spotify:track:[A-Za-z0-9]+") {
+        say_words(me, k(c"No timed lyrics for this song."))
+        return
+    }
+    if my_n(me, c"singBusy") == 1 { return }
+    let rest = my(me, c"singRest")
+    if rest.ok() && !due(rest) {
+        words_missing(me)
+        return
+    }
+    if lasts(me, c"singToken", c"singTokenEnds") {
+        let _ = keep(me, c"singSong", id)
+        ask_inside(me, join(join(site(c"spotifyInside", c"https://spclient.wg.spotify.com"), k(c"/color-lyrics/v2/track/")), item(mo(id, c"componentsSeparatedByString:", k(c":")), 2)), nil(), c"", c"song")
+        return
+    }
+    keep_n(me, c"singBusy", 1)
+    keep_n(me, c"singPuzzles", 0)
+    if lasts(me, c"singClient", c"singClientEnds") { ask_login(me, [], []) } else {
+        let _ = keep(me, c"singClient", nil())
+        let version = item(mo(m(m(cls(c"NSProcessInfo"), c"processInfo"), c"operatingSystemVersionString"), c"componentsSeparatedByString:", k(c" ")), 1)
+        ask_client(me, client_token_request(blood_text(at(my(me, c"singAs"), c"device")), if version.ok() { blood_text(version) } else { "15.0" }))
+    }
+}
+/// The lyrics didn't come. They are asked for again, later after each failure.
+fn words_missing(me: Obj) needs { Rt } {
+    if count(my(me, c"words")) > 0 { return }
+    put_off(my(me, c"wordsFor"))
+    say_words(me, k(c"The lyrics didn't arrive. Systole will ask again soon."))
+}
+/// These servers rest too, whichever song comes next: `pause` seconds if they said so.
+fn rest_inside(me: Obj, pause: f64) needs { Rt } {
+    keep_n(me, c"singBusy", 0)
+    if !my(me, c"singRest").ok() { let _ = keep(me, c"singRest", m(new(c"NSObject"), c"autorelease")) }
+    let rest = my(me, c"singRest")
+    put_off(rest)
+    let _ = keep(rest, c"askAt", amount(std.num.max(number(my(rest, c"askAt")), Rt.now() + pause)))
+    if has_start(my(me, c"wordsFor"), c"spotify:") { words_missing(me) }
+}
+/// An answer to one of the questions above. `what` has the step and the turn it was asked in.
+fn lyrics_heard(me: Obj, what: Obj, bytes: Obj, code: i64, answer: Obj) needs { Rt } {
+    let parts = mo(what, c"componentsSeparatedByString:", k(c" "))
+    if !same(item(parts, 2), number_word(my_n(me, c"singTurn"))) { return }
+    let step = item(parts, 1)
+    if same(step, k(c"code")) {
+        let token = at(json_in(bytes), c"access_token")
+        if code == 200 && text_of(token) { meet_point(me, token) } else { lyrics_note(me, if unanswered(code) { k(c"Spotify didn't answer the sign-in. Try again in a moment.") } else { k(c"Spotify didn't accept that sign-in. Try again.") }, true) }
+        return
+    }
+    if same(step, k(c"song")) {
+        song_heard(me, bytes, code, answer)
+        return
+    }
+    if code != 200 {
+        rest_inside(me, if code == 429 { pause_asked(answer) } else { 0.0 })
+        return
+    }
+    // An answer that can't be read, or a puzzle that is too hard, counts as none.
+    try {
+        if same(step, k(c"client")) { client_heard(me, read_client_token(bytes_of(bytes))?)? } else { login_heard(me, read_login5(bytes_of(bytes))?)? }
+    } catch { Garbled {} => rest_inside(me, 0.0) }
+}
+fn one_more_puzzle(me: Obj) needs { Rt } fails { Garbled } {
+    keep_n(me, c"singPuzzles", my_n(me, c"singPuzzles") + 1)
+    if my_n(me, c"singPuzzles") > MOST_PUZZLES { fail Garbled {} }
+}
+fn solution(context: [u8], p: Puzzle) -> [u8; 16] fails { Garbled } {
+    if p.bits > HARDEST { fail Garbled {} }
+    let .Some(x) = solve_hashcash(context, p.prefix, p.bits, 16_000_000) else { fail Garbled {} }
+    x
+}
+/// When a token of so many seconds is asked for again.
+fn ends_in(seconds: u64) -> Obj needs { Rt } { amount(Rt.now() + std.num.max(seconds.to_f64() - 60.0, 60.0)) }
+fn client_heard(me: Obj, a: ClientTokenAnswer) needs { Rt } fails { Garbled } {
+    if a.token.is_empty() {
+        let .Some(p) = a.puzzle else { fail Garbled {} }
+        one_more_puzzle(me)?
+        ask_client(me, client_token_answer(a.state, std.enc.hex_str_in(solution([], p)?, .Upper)))
+        return
+    }
+    let _ = keep(me, c"singClient", ns(a.token))
+    let _ = keep(me, c"singClientEnds", ends_in(a.lasts))
+    ask_login(me, [], [])
+}
+fn login_heard(me: Obj, a: Login5Answer) needs { Rt } fails { Garbled } {
+    if a.token.is_empty() {
+        // 1 is that the credential isn't good any more. It won't be again, so nobody asks with it.
+        if a.error is .Some(why) {
+            if why != 1 { fail Garbled {} }
+            drop_lyrics_login(me)
+            lyrics_note(me, k(c"Spotify ended the sign-in for lyrics. Choose Spotify's lyrics… to sign in again."), true)
+            return
+        }
+        if a.code || a.puzzles.is_empty() { fail Garbled {} }
+        one_more_puzzle(me)?
+        let solved: Vec<(Vec<u8>, u64)> = []
+        for p in a.puzzles {
+            let began = Rt.media_time()
+            let x = solution(a.context, p)?
+            solved.push((owned(x), ((Rt.media_time() - began) * 1000000000.0).to_u64()))
+        }
+        ask_login(me, a.context, solved)
+        return
+    }
+    keep_n(me, c"singBusy", 0)
+    let _ = keep(me, c"singToken", ns(a.token))
+    let _ = keep(me, c"singTokenEnds", ends_in(a.lasts))
+    // Whatever plays by now.
+    if wants_words(me) && has_start(my(me, c"wordsFor"), c"spotify:") && count(my(me, c"words")) == 0 { sing(me) }
+}
+fn json_in(bytes: Obj) -> Obj needs { Rt } { if bytes.ok() { Rt.send_oio(cls(c"NSJSONSerialization"), Rt.sel(c"JSONObjectWithData:options:error:"), bytes, 0, nil()) } else { nil() } }
+fn song_heard(me: Obj, bytes: Obj, code: i64, answer: Obj) needs { Rt } {
+    let lyrics = at(json_in(bytes), c"lyrics")
+    // 404 is a song without lyrics.
+    let ended = if code == 404 { Ended.Answered } else { how_it_ended(code, lyrics.ok()) }
+    if ended == Ended.Failed {
+        // A token that isn't taken is no use for the next song either.
+        if code == 401 { let _ = keep(me, c"singToken", nil()) }
+        rest_inside(me, if code == 429 { pause_asked(answer) } else { 0.0 })
+        return
+    }
+    let _ = keep(me, c"singRest", nil())
+    let id = my(me, c"wordsFor")
+    if !same(m(m(m(answer, c"URL"), c"path"), c"lastPathComponent"), item(mo(id, c"componentsSeparatedByString:", k(c":")), 2)) { return }
+    let _ = keep(id, c"askAt", nil())
+    let out = list()
+    let rows = at(lyrics, c"lines")
+    if same(at(lyrics, c"syncType"), k(c"LINE_SYNCED")) {
+        for i in 0..count(rows) {
+            let words = at(item(rows, i), c"words")
+            let begins = at(item(rows, i), c"startTimeMs")
+            if !text_of(words) || !text_of(begins) && !is_a(begins, c"NSNumber") { continue }
+            let line = json_of(c"at", amount(gf(begins, c"doubleValue") / 1000.0))
+            // Spotify writes a pause as a note, and Systole as nothing.
+            put(line, c"text", if same(words, k(c"♪")) { k(c"") } else { words })
+            let _ = mo(out, c"addObject:", line)
+        }
+    }
+    take_words(me, out)
+}
+
+// ---- The card. It says what this is before anybody signs in.
+
+fn is_lyrics_card_open(me: Obj) -> bool needs { Rt } { m(my(me, c"singShade"), c"superview").ok() }
+fn open_lyrics_card(me: Obj) needs { Rt } {
+    if is_demo() {
+        status(me, k(c"This is the demo. Open Systole without it to connect Spotify."))
+        return
+    }
+    open_window(me)
+    if is_lyrics_card_open(me) { return }
+    let _ = keep(me, c"singNote", nil())
+    let _ = keep(me, c"singShade", spacer())
+    fill(my(me, c"singShade"), m(my(me, c"window"), c"contentView"))
+    draw_lyrics_card(me)
+}
+fn close_lyrics_card(me: Obj) needs { Rt } {
+    let _ = m(my(me, c"singShade"), c"removeFromSuperview")
+    let _ = keep(me, c"singShade", nil())
+    let _ = mo(my(me, c"window"), c"makeFirstResponder:", nil())
+}
+/// Says something on the card, or where the app says things when the card is closed.
+fn lyrics_note(me: Obj, text: Obj, wrong: bool) needs { Rt } {
+    let _ = keep(me, c"singNote", text)
+    keep_n(me, c"singWrong", if wrong { 1 } else { 0 })
+    if is_lyrics_card_open(me) { draw_lyrics_card(me) } else if gi(text, c"length") > 0 { say_briefly(me, text) }
+}
+fn card_words(card: Obj, text: Obj, colour: Obj) needs { Rt } {
+    let about = mo(cls(c"NSTextField"), c"wrappingLabelWithString:", text)
+    let _ = mo(about, c"setTextColor:", colour)
+    let _ = mf(about, c"setPreferredMaxLayoutWidth:", 424.0)
+    add(card, about)
+}
+fn draw_lyrics_card(me: Obj) needs { Rt } {
+    let shade = my(me, c"singShade")
+    let old = m(m(shade, c"subviews"), c"copy")
+    for i in 0..count(old) { let _ = m(item(old, i), c"removeFromSuperview") }
+    let _ = m(old, c"release")
+    let cover_all = words(me, c"", 0)
+    paint(cover_all, mf(ink(), c"colorWithAlphaComponent:", 0.75), 0.0)
+    let _ = mb(cover_all, c"setAccessibilityElement:", false)
+    fill(cover_all, shade)
+    let card = card_in(me, shade, 480.0, 88.0)
+    let _ = mo(card, c"setAccessibilityLabel:", k(c"Spotify's lyrics"))
+    pad(card, 24.0, 28.0)
+    let on = has_lyrics_login(me)
+    let title = label(20.0, 0.4, foam())
+    write(title, if on { k(c"Spotify's lyrics are on") } else { k(c"Spotify's lyrics") })
+    add(card, title)
+    card_words(card, if on { k(c"Spotify's songs show the lyrics that Spotify has for them.") } else { k(c"To show the lyrics of Spotify's songs, Systole needs a second sign-in that isn't official: it may break Spotify's terms, it can stop any day, and the risk is your account's.") }, foam())
+    if !on { card_words(card, k(c"Everything else works without it."), mist()) }
+    if gi(my(me, c"singNote"), c"length") > 0 { card_words(card, my(me, c"singNote"), if my_n(me, c"singWrong") == 1 { flush() } else { foam() }) }
+    let row = stack(false, 10.0)
+    let go = chip(me, if on { k(c"Turn off") } else { k(c"Sign in anyway") }, if on { 192 } else { 191 })
+    if !on {
+        paint(go, red(), 15.0)
+        let _ = mo(go, c"setContentTintColor:", ink())
+    }
+    let later = chip(me, if on { k(c"Close") } else { k(c"Not now") }, 193)
+    let _ = mo(later, c"setKeyEquivalent:", k(c"\u{1b}"))
+    add(row, go)
+    add(row, later)
+    add(card, row)
+    fit_new(me, card)
+}
+fn lyrics_card_act(me: Obj, tag: i64) needs { Rt } {
+    if tag == 190 { open_lyrics_card(me) }
+    if tag == 191 { sign_in_lyrics(me) }
+    if tag == 192 {
+        drop_lyrics_login(me)
+        lyrics_note(me, k(c"Off. Systole forgot that sign-in."), false)
+    }
+    if tag == 193 { close_lyrics_card(me) }
+}

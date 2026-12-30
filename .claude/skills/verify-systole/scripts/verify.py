@@ -141,10 +141,12 @@ def make_songs(folder, tones, files):
 
 class Lyrics(http.server.BaseHTTPRequestHandler):
     """Stands in for lrclib.net: Harbour Lights has timed lyrics, no other song has."""
+    ASKED = []
     LINES = ["The harbour lights are coming on", "One for every boat still gone", "", "I count them twice, I count them slow, and leave the last one burning low", "Hold the line, hold the line", "Till the water gives you back", "Harbour lights, harbour lights", "Paint a road across the black", "Morning comes and none too soon", "Every boat beneath the moon"]
 
     def do_GET(self):
         title = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get("track_name", [""])[0]
+        self.ASKED.append(title)
         # Some have lines about the song, which are no lines of it.
         timed = "[ti:Harbour Lights]\n" + "\n".join(f"[00:{2 + i * 3:02}.00] {line}" for i, line in enumerate(self.LINES))
         body = json.dumps([dict(duration=30, syncedLyrics=timed)] if title == "Harbour Lights" else []).encode()
@@ -218,13 +220,16 @@ def drive(name, soloist, kept, web, tones, new):
         run("defaults", "write", ID, "soloistKey", "-int", "1")
     # Spotify's pages are a stand-in on this Mac, and the copy is signed in there. Its keychain is one in drive.m.
     spotify = Spotify() if web else None
-    for key in ("spotifyApi", "spotifyAccounts", "spotifyPages", "spotifyClient"):
+    for key in ("spotifyApi", "spotifyAccounts", "spotifyPages", "spotifyClient", "spotifyInside", "spotifyPoint", "spotifyPointKey", "spotifyLyrics"):
         subprocess.run(["defaults", "delete", ID, key], capture_output=True)
     around = surroundings(home)
     if web:
         run("defaults", "write", ID, "spotifyApi", spotify.address + "/v1")
         run("defaults", "write", ID, "spotifyAccounts", spotify.address)
         run("defaults", "write", ID, "spotifyPages", spotify.address)
+        run("defaults", "write", ID, "spotifyInside", spotify.address)
+        run("defaults", "write", ID, "spotifyPoint", f"http://127.0.0.1:{spotify.inside.port}")
+        run("defaults", "write", ID, "spotifyPointKey", spotify.inside.key)
         around.update(SYSTOLE_VERIFY_WEB=spotify.address)
         # With `--new` nothing of Spotify is set up yet.
         if not new:
@@ -246,6 +251,9 @@ def drive(name, soloist, kept, web, tones, new):
         elif verb == "account":
             # "account other" has somebody else signed in, and "account" alone ends the sign-in.
             spotify.who = rest
+        elif verb == "lyrics":
+            # "lyrics yes", "refused" by the access point, "ended" for the kept sign-in, "failing" or "none".
+            spotify.inside.how = rest
         else:
             return False
         return True
@@ -327,8 +335,16 @@ def drive(name, soloist, kept, web, tones, new):
                         break
                     time.sleep(0.2)
                 see([("ok " if good else "FAILED ") + line])
-            elif verb in ("plays", "oembed", "account"):
+            elif verb in ("plays", "oembed", "account", "lyrics"):
                 see([("ok " if web and at_spotify(verb, rest) else "FAILED ") + line])
+            elif verb == "inside":
+                # What the servers behind Spotify's own lyrics were asked, in order. "inside N" wants that many questions.
+                see(["  " + l for l in spotify.inside.log])
+                if rest:
+                    see([f"{'ok' if len(spotify.inside.log) == int(rest) else 'FAILED'} {line}: {len(spotify.inside.log)}"])
+            elif verb == "library":
+                # The songs that lrclib.net was asked for, which must be these, or none.
+                see([f"{'ok' if ' | '.join(Lyrics.ASKED) == rest else 'FAILED'} {line}: it was asked for {Lyrics.ASKED}"])
             elif verb == "named":
                 # What oEmbed was asked for, in order.
                 see(["  " + n for n in spotify.named])
@@ -362,9 +378,11 @@ def drive(name, soloist, kept, web, tones, new):
                     spotify.changed(which)
             elif verb in ("agree", "disagree"):
                 # The browser comes back from Spotify's sign-in with a yes or a no.
-                state = re.search(r"&state=(\w+)", "".join(tell("opened")))
+                page = "".join(tell("opened"))
+                state, port = re.search(r"&state=(\w+)", page), re.search(r"127\.0\.0\.1%3A(\d+)%2Flogin", page)[1]
+                yes = "code=lyrics" if "scope=streaming" in page else "code=yes"
                 try:
-                    with urllib.request.urlopen(f"http://127.0.0.1:8989/login?{'code=yes' if verb == 'agree' else 'error=access_denied'}&state={state[1]}", timeout=5) as page:
+                    with urllib.request.urlopen(f"http://127.0.0.1:{port}/login?{yes if verb == 'agree' else 'error=access_denied'}&state={state[1]}", timeout=5) as page:
                         see([f"ok {verb}: {page.status}"])
                 except urllib.error.HTTPError as e:
                     see([f"{'ok' if verb == 'disagree' else 'FAILED'} {verb}: {e.code}"])
