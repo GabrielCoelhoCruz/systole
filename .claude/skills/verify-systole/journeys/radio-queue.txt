@@ -1,0 +1,50 @@
+# Run with --spotify --soloist. Songs 1 to 6 are in Night drive.
+expect Night drive
+expect Spotify ready
+# A song picked in the queue leaves the radio that comes after it.
+press On this Mac
+expect 7 songs
+play Harbour Lights
+expect "Pause"
+row Paper Boats > Add to queue
+row Short One > Add to queue
+key ⌘K
+keys night drive
+key Return
+expect Tune 6
+row Tune 3 > Start radio
+expect The radio starts after your queue
+press Queue
+expect 2. Short One
+play Short One
+ordered play spotify:station:track:0000000000000000000003
+expect Phone Song 5300
+# A song that is in the queue plays once before its radio.
+key ⌘K
+keys night drive
+key Return
+expect Tune 6
+play Tune 1
+wait 1
+row Tune 2 > Add to queue
+press Queue
+row Tune 2 > Start radio
+ordered play spotify:station:track:0000000000000000000002
+wait 3
+expect 0. Phone Song 2
+expect 1. Phone Song 5201
+shot once
+# Previous while a radio starts: its song plays without it.
+phone radio silent
+wait 1
+key ⌘K
+keys night drive
+key Return
+expect Tune 6
+row Tune 5 > Start radio
+expect Starting the radio
+press Previous
+ordered play spotify:track:0000000000000000000005
+refuse Starting the radio
+expect "Pause"
+shot previous

@@ -398,8 +398,14 @@ static int look(void) {
         return 250;
     }
     if (device && last > opened) proved = true;
+    // A pause is silent too, and the next song takes a moment to load. So the wait starts when it plays again.
+    static bool played;
+    static uint64_t plays_from;
+    bool plays = want_plays;
+    if (plays && !played) plays_from = now;
+    played = plays;
     // It plays, and for seconds nothing came: permission is gone, or another program holds it. Better plain than silent.
-    if (through && want_plays && now > opened + 3 * SECOND && now > last + 3 * SECOND) proved = false;
+    if (through && plays && now > opened + 3 * SECOND && now > last + 3 * SECOND && now > plays_from + 3 * SECOND) proved = false;
     // Sound comes in, but the speaker takes none of it. Soloist plays by itself for a while before we try again.
     if (through && last > opened && now > opened + SECOND && now < last + SECOND / 2 && now > spoke + SECOND) plain_until = now + 10 * SECOND;
     bool play = shapes && proved && now > plain_until;

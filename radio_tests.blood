@@ -361,3 +361,125 @@ test "a card's own line works whatever plays" {
         assert on_fits(me, Rt.sel(c"validateMenuItem:"), line)
     }
 }
+
+test "a song picked in the queue leaves the radio that comes after it, and one from elsewhere doesn't" {
+    provide { Rt, KeysRt, StillRt } {
+        let me = radio_app()
+        defer empty_player(me)
+        play_next(me, songs_of(1))
+        play_next(me, songs_of(2))
+        start_radio(me, a_song(7))
+        keep_n(me, c"section", 3)
+        let _ = keep(me, c"rowsLarge", my(me, c"queue"))
+        choose(me, my(me, c"rowsLarge"), 1)
+        assert same(my(me, c"radioAfter"), station_of(7))
+        // The other one is still a song that somebody queued.
+        assert count(queued_by_hand(me)) == 1
+        choose(me, my(me, c"rowsLarge"), 2)
+        advance(me, true)
+        assert same(my(my(me, c"radio"), c"station"), station_of(7))
+        drop_radio(me)
+        keep_n(me, c"section", 2)
+        play_next(me, songs_of(1))
+        start_radio(me, a_song(7))
+        assert my(me, c"radioAfter").ok()
+        choose(me, rows_for([4]), 0)
+        assert !my(me, c"radioAfter").ok()
+    }
+}
+
+test "the radio of a song that is in the queue plays it once" {
+    provide { Rt, KeysRt, StillRt } {
+        let me = radio_app()
+        defer empty_player(me)
+        play_next(me, songs_of(1))
+        play_next(me, rows_for([7]))
+        start_radio(me, item(my(me, c"queue"), my_n(me, c"index") + 1))
+        assert count(my(me, c"queue")) == 2
+        assert same(at(current(me), c"id"), song_uri(7))
+        assert !same(at(item(my(me, c"queue"), 1), c"id"), song_uri(7))
+        // Alone in the queue, nothing has to play before the radio.
+        let alone = radio_app()
+        play_next(alone, rows_for([7]))
+        start_radio(alone, item(my(alone, c"queue"), my_n(alone, c"index") + 1))
+        assert my(alone, c"radio").ok()
+        empty_player(alone)
+    }
+}
+
+test "the radio of a song in the player's own queue plays it once, whatever the radio opens with" {
+    provide { Rt, KeysRt, StillRt } {
+        for opens in [900i64, 41] {
+            let me = radio_app()
+            follow_spotify(me)
+            soloist_says(me, there_are([41, 42]))
+            start_radio(me, item(my(me, c"queue"), 1))
+            soloist_says(me, plays_in(opens, station_of(41)))
+            let _ = said_now(me)
+            soloist_says(me, there_are([41, 42]))
+            // The two that are there are skipped.
+            assert given(me) == [41, 42]
+            let _ = said_now(me)
+            soloist_says(me, there_are([41, 42, 41, 42]))
+            let left: Vec<Vec<i64>> = [[42, 41, 42], [41, 42], [42]]
+            for some in left {
+                assert has_text(said_now(me), c"skip_next,")
+                soloist_says(me, there_are(some))
+            }
+            assert !my(me, c"radio").ok()
+            empty_player(me)
+        }
+    }
+}
+
+test "refused, a song from the player's queue doesn't come twice either" {
+    provide { Rt, KeysRt, StillRt } {
+        let me = radio_app()
+        defer empty_player(me)
+        follow_spotify(me)
+        soloist_says(me, there_are([41, 42]))
+        start_radio(me, item(my(me, c"queue"), 1))
+        soloist_says(me, json_of(c"type", k(c"error")))
+        assert count(my(me, c"queue")) == 2
+        assert same(at(item(my(me, c"queue"), 1), c"id"), song_uri(42))
+    }
+}
+
+test "a queued song that was liked is no queued song when Favourites play" {
+    provide { Rt, KeysRt, StillRt } {
+        // From its page, and from the search of the menu bar player.
+        for page in [true, false] {
+            let me = radio_app()
+            play_next(me, songs_of(1))
+            advance(me, false)
+            like(me, current(me))
+            let _ = Rt.send_oi(my(me, c"liked"), Rt.sel(c"insertObject:atIndex:"), tune(2), 0)
+            keep_n(me, c"section", 2)
+            let rows = keep(me, if page { c"rowsLarge" } else { c"rowsSmall" }, copy_list(my(me, c"liked")))
+            choose(me, rows, 0)
+            assert count(my(me, c"queue")) == 2
+            assert count(queued_by_hand(me)) == 0
+            start_radio(me, a_song(7))
+            assert my(me, c"radio").ok()
+            empty_player(me)
+        }
+    }
+}
+
+test "Previous while the radio starts plays the song without it" {
+    provide { Rt, KeysRt, StillRt } {
+        let me = radio_app()
+        defer empty_player(me)
+        follow_spotify(me)
+        soloist_says(me, there_are([41, 42]))
+        start_radio(me, a_song(7))
+        let _ = said_now(me)
+        back(me)
+        assert !my(me, c"radio").ok()
+        assert given(me) == [7]
+        assert has_text(said(me), c"set_volume,") && !has_text(said(me), c"set_volume,0,")
+        assert my_n(me, c"follow") == 0 && same(at(current(me), c"id"), song_uri(7))
+        // What somebody queued in the player follows, as when the radio is refused.
+        assert count(my(me, c"queue")) == 3
+    }
+}

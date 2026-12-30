@@ -145,7 +145,8 @@ class Lyrics(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         title = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get("track_name", [""])[0]
-        timed = "\n".join(f"[00:{2 + i * 3:02}.00] {line}" for i, line in enumerate(self.LINES))
+        # Some have lines about the song, which are no lines of it.
+        timed = "[ti:Harbour Lights]\n" + "\n".join(f"[00:{2 + i * 3:02}.00] {line}" for i, line in enumerate(self.LINES))
         body = json.dumps([dict(duration=30, syncedLyrics=timed)] if title == "Harbour Lights" else []).encode()
         self.send_response(200)
         self.send_header("Content-Length", str(len(body)))

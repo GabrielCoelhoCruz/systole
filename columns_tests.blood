@@ -203,3 +203,27 @@ test "Return in the filter plays the first song found, also before the list hear
         assert count(my(me, c"queue")) == 0
     }
 }
+
+test "whatever leads to a page closes the visualizer that covers it" {
+    provide { Rt } {
+        let me = page_app()
+        let song = spotify_tune(1)
+        for name in [c"singerId", c"singerName", c"albumId", c"albumName"] { put(song, name, k(name)) }
+        put(song, c"from", source(2, nil(), k(c"Favourites"), nil()))
+        let _ = mo(my(me, c"queue"), c"addObject:", song)
+        // Artist, album, where it plays from, Back and Forward. The second time the page is there already.
+        for tag in [57i64, 57, 58, 58, 59, 59, 37, 167] {
+            keep_n(me, c"stageOn", 1)
+            do_command(me, tag)
+            assert my_n(me, c"stageOn") == 0
+        }
+        // Without a page to go to it stays.
+        let _ = keep(me, c"ahead", nil())
+        let _ = keep(me, c"trail", list())
+        for tag in [37i64, 167] {
+            keep_n(me, c"stageOn", 1)
+            do_command(me, tag)
+            assert my_n(me, c"stageOn") == 1
+        }
+    }
+}

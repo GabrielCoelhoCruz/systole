@@ -8,6 +8,7 @@ and plays nothing, unless asked for `sound`. Systole starts it like the real one
   pair        somebody picks Systole as the device, after a setup with a new key
   relink      it ends, and the next one starts as another release with the same name
   sound       with --tones: a program of its own plays the tones, so quietly that it can hardly be heard
+  still       it makes no sound for now, as the real player in a pause, until `sound` again
   hush        that stops
   mix ID      Spotify's playlist with this ID starts there
   queue-song  somebody puts Phone Song 777 in the player's own queue
@@ -219,8 +220,13 @@ def phone():
                 line.state()
             elif word in ("finish", "relink"):
                 line.next(word == "relink")
+            elif word == "still":
+                sounding[-1].send_signal(signal.SIGSTOP)
             elif word == "sound":
-                sounding.append(subprocess.Popen(["/usr/bin/afplay", "-v", "0.02", home + "/tones.wav"]))
+                if sounding:
+                    sounding[-1].send_signal(signal.SIGCONT)
+                else:
+                    sounding.append(subprocess.Popen(["/usr/bin/afplay", "-v", "0.02", home + "/tones.wav"]))
             elif word == "hush":
                 hush()
         done = len(told)

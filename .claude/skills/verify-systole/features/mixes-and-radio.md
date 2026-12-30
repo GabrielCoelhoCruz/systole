@@ -21,7 +21,7 @@ The first row on Home keeps the playlists that Spotify made for this person. **S
 Preconditions: `--spotify --soloist`, and `expect Spotify ready` before the first song.
 
 - **Mixes.** `$v drive mixes --spotify --soloist < $j/mixes.txt`, then `mixes-2`, `mixes-3` and `mixes-signed-out`, each with `--home mixes`. `mixes-empty` starts with nothing.
-- **Radio.** `radio`, `radio-late` and `radio-end`.
+- **Radio.** `radio`, `radio-queue`, `radio-late` and `radio-end`.
 - **By hand.** Lines before the first command set what is there when the app starts: `plays weekly daily chart editorial gone` was played lately, `oembed yes`, `slow` or `failing`, `account NAME` is somebody else, and `account` alone ends the sign-in. They work later too. `named` lists what oEmbed was asked. `phone mix ID`, `phone queue-song` and `phone radio yes`, `refused`, `silent` or `late` are about the player. `ordered WORDS` wants an order to the player among all so far, `never WORDS` the opposite.
 
 ## Gotchas

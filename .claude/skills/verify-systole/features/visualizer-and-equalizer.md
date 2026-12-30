@@ -20,6 +20,7 @@ Preconditions: `--tones`.
 
 - **Looks.** `$v drive visualizer --tones < $j/visualizer.txt`, then look at the pictures: `rest` has flat lines, `ridges` hasn't.
 - **Words.** `$v demo words` has lyrics. A drive has no network, so there it shows the song's name.
+- **The page behind it.** `$v drive covered-page --spotify --soloist < $j/covered-page.txt`.
 - **Bands.** `$v drive equalizer --tones < $j/equalizer.txt`.
 - **Spotify's player.** `$v drive spotify-sound --soloist --tones < $j/spotify-sound.txt`. The stand-in plays the tones with `afplay`, so quietly that you can hardly hear it.
 

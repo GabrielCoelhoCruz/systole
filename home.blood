@@ -634,6 +634,11 @@ fn forget_pages(me: Obj) needs { Rt } {
 fn go_to(me: Obj, spot: Obj) needs { Rt } {
     for name in [c"openList", c"openTitle", c"openArt", c"openShelf", c"openNext"] { let _ = keep(me, name, mo(spot, c"objectForKey:", k(name))) }
 }
+/// The pages are under the visualizer and the lyrics.
+fn uncover(me: Obj) needs { Rt } {
+    open_stage(me, false)
+    open_words(me, false)
+}
 /// Goes to a page, remembering this one for Back.
 fn open_page(me: Obj, section: i64, id: Obj, title: Obj, art: Obj) needs { Rt } {
     leave_page(me)
@@ -654,8 +659,7 @@ fn can_go_back(me: Obj) -> bool needs { Rt } { my_n(me, c"section") == 4 || coun
 fn go_back(me: Obj) needs { Rt } {
     if !can_go_back(me) { return }
     leave_search(me)
-    // The page that changes is under the lyrics.
-    open_words(me, false)
+    uncover(me)
     note_page(me, c"ahead")
     if my_n(me, c"section") == 4 {
         // A search covers a page, which is still there.
@@ -673,7 +677,7 @@ fn go_forward(me: Obj) needs { Rt } {
     let next = item(my(me, c"ahead"), count(my(me, c"ahead")) - 1)
     if !next.ok() { return }
     leave_search(me)
-    open_words(me, false)
+    uncover(me)
     // The search that lies ahead covers this page again, so the way back doesn't have it twice.
     if gi(at(next, c"section"), c"integerValue") != 4 { note_page(me, c"trail") }
     let _ = m(my(me, c"ahead"), c"removeLastObject")
@@ -732,6 +736,7 @@ fn visit(me: Obj, track: Obj, artist: bool) needs { Rt } {
     if id.ok() {
         let section: i64 = if show.ok() { 13 } else if artist { 9 } else { 8 }
         open_window(me)
+        uncover(me)
         if my_n(me, c"section") == section && same(my(me, c"openList"), id) { return }
         open_page(me, section, id, at(track, if show.ok() { c"showName" } else if artist { c"singerName" } else { c"albumName" }), if artist && !show.ok() { nil() } else { at(track, c"art") })
         return
@@ -781,10 +786,11 @@ fn page_source(me: Obj) -> Obj needs { Rt } {
     let place = source(section, nil(), m(my(me, c"head"), c"stringValue"), nil())
     if section == 5 || section == 14 { own_source(me, place) } else if section == 0 || section == 1 || section == 2 { place } else { nil() }
 }
-/// A copy of a song that says where it was started, or no longer does.
+/// A copy of a song that says where it was started, or no longer does. Nobody queued the copy by hand.
 fn started_from(song: Obj, from: Obj) -> Obj needs { Rt } {
     let copy = m(m(song, c"mutableCopy"), c"autorelease")
     if from.ok() { put(copy, c"from", from) } else { let _ = mo(copy, c"removeObjectForKey:", k(c"from")) }
+    let _ = mo(copy, c"removeObjectForKey:", k(c"byHand"))
     copy
 }
 /// What another app is playing from, as Soloist tells it; nil when it has no name or no page here.
@@ -828,6 +834,7 @@ fn open_source(me: Obj) needs { Rt } {
     let section = gi(at(from, c"section"), c"integerValue")
     let id = at(from, c"id")
     open_window(me)
+    uncover(me)
     if my_n(me, c"section") == section && (!id.ok() || same(my(me, c"openList"), id)) { return }
     if id.ok() {
         // An album or a podcast has the cover of what plays.

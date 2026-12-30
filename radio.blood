@@ -51,6 +51,9 @@ fn start_radio(me: Obj, row: Obj) needs { Rt } {
     drop_early(me)
     let song = !at(row, c"singer").ok()
     let kept = queued_by_hand(me)
+    // It plays first, so its place in the queue goes.
+    let queued = if song { place(kept, at(row, c"id")) } else { -1 }
+    if queued >= 0 { let _ = mi(kept, c"removeObjectAtIndex:", queued) }
     if my_n(me, c"follow") == 0 && count(kept) > 0 {
         // Not all of them have to be Spotify's, so they play here first, and the radio starts when they end.
         let now = if song { started_from(row, nil()) } else if is_playing(me) { current(me) } else { nil() }
@@ -195,6 +198,10 @@ fn arrange_radio(me: Obj, there: Obj) needs { Rt } {
     let stay = copy_list(there)
     let ours = if my(one, c"handed").ok() { mo(stay, c"indexOfObject:", my(one, c"handed")).raw.to_i64() } else { -1 }
     if ours >= 0 && ours < count(stay) { let _ = mi(stay, c"removeObjectAtIndex:", ours) }
+    // The song itself can be in that queue as well, and plays once.
+    let twice = if song.ok() { mo(stay, c"indexOfObject:", at(song, c"id")).raw.to_i64() } else { -1 }
+    let queued = twice >= 0 && twice < count(stay)
+    if queued { let _ = mi(stay, c"removeObjectAtIndex:", twice) }
     // What the player dropped when the radio started comes back.
     let missing = list()
     let left = copy_list(stay)
@@ -203,7 +210,7 @@ fn arrange_radio(me: Obj, there: Obj) needs { Rt } {
         let where = mo(left, c"indexOfObject:", uri).raw.to_i64()
         if where >= 0 && where < count(left) { let _ = mi(left, c"removeObjectAtIndex:", where) } else { let _ = mo(missing, c"addObject:", uri) }
     }
-    let first = !song.ok() || same(at(my(one, c"opens"), c"uri"), at(song, c"id")) || is_release(my(one, c"opens"), song) == 1
+    let first = !song.ok() || !queued && (same(at(my(one, c"opens"), c"uri"), at(song, c"id")) || is_release(my(one, c"opens"), song) == 1)
     let add_these = list()
     if !first {
         let _ = mo(add_these, c"addObject:", at(song, c"id"))
@@ -244,12 +251,12 @@ fn radio_plays(me: Obj) needs { Rt } {
 fn radio_failed(me: Obj) needs { Rt } {
     let one = my(me, c"radio")
     let ended = my_n(one, c"ended") == 1
+    if song_alone(me) {
+        say_briefly(me, k(c"Spotify didn't start this radio, so the song plays without it."))
+        return
+    }
     drop_radio(me)
-    if my(one, c"song").ok() {
-        // What somebody queued in the player follows here.
-        enqueue(me, my(one, c"kept"), false)
-        start(me)
-    } else if ended {
+    if ended {
         if keep_going(me) {
             keep_n(me, c"index", my_n(me, c"index") + 1)
             start_or_wait(me)
@@ -260,7 +267,17 @@ fn radio_failed(me: Obj) needs { Rt } {
         refresh(me)
         say(me, c"get_state")
     } else { say(me, c"get_state") }
-    say_briefly(me, if my(one, c"song").ok() { k(c"Spotify didn't start this radio, so the song plays without it.") } else { k(c"Spotify didn't start this radio.") })
+    say_briefly(me, k(c"Spotify didn't start this radio."))
+}
+/// Gives up the radio, and plays the song that was asked for with it. False when there is no such song.
+fn song_alone(me: Obj) -> bool needs { Rt } {
+    let one = my(me, c"radio")
+    if !my(one, c"song").ok() { return false }
+    drop_radio(me)
+    // What somebody queued in the player follows here.
+    enqueue(me, my(one, c"kept"), false)
+    start(me)
+    true
 }
 /// Something else was asked for, or the radio didn't come. If it still comes, `late_radio` stops it.
 fn drop_radio(me: Obj) needs { Rt } {

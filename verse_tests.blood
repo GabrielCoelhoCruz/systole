@@ -129,3 +129,26 @@ test "any line fits, whatever its length" {
         }
     }
 }
+
+test "a song that has no cover gets the app's own colours, and not those of the song before" {
+    provide { Rt, StillRt } {
+        let own = main_colours([])
+        for how in 0..2i64 {
+            let me = sung_app(0)
+            // Where the last song's blue cover left it.
+            let blue: Vec<f32> = Vec.filled(18, 0.0)
+            for i in 0..18u64 { blue[i] = if i % 3 == 2 { 0.9 } else { 0.1 } }
+            let _ = Rt.floats_out(number_memory(me, c"stageInk", 18), blue, 72)
+            let _ = keep(me, c"stageArt", k(c"blue.jpg"))
+            // A song on this Mac without one has an empty address.
+            if how == 0 { put(current(me), c"art", k(c"")) }
+            let now = tint_stage(me, 60.0)
+            for i in 0..9u64 { assert (now[i] - own[i]).abs() < 0.01 }
+            // One whose cover is still to come keeps the last colours.
+            put(current(me), c"art", k(c"later.jpg"))
+            let _ = Rt.floats_out(number_memory(me, c"stageInk", 18), blue, 72)
+            assert tint_stage(me, 60.0)[2] > 0.8
+            let_go(me)
+        }
+    }
+}

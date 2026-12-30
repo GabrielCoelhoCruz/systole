@@ -522,3 +522,24 @@ test "Back after Show all keeps the newly visible song if rechecking it fails" {
         assert on_screen(me)[0] == 99
     }
 }
+
+test "a long pause or a refused token leaves the shelf as it was, now and at the next visit" {
+    provide { Rt } {
+        for code in [429i64, 401] {
+            let me = seen_artist(c"a")
+            visit_artist(me, c"a", c"A")
+            let before = shelf_ids(me)
+            let task = mo(my(me, c"net"), c"dataTaskWithURL:", mo(cls(c"NSURL"), c"URLWithString:", k(c"http://127.0.0.1:9/")))
+            let _ = mo(task, c"setTaskDescription:", at(take_question(me, c"strip "), c"what"))
+            let _ = keep(task, c"bytes", mi(k(c"{\"error\":{\"message\":\"no\"}}"), c"dataUsingEncoding:", 4))
+            if code == 429 { asks_for_pause(me, task, c"300") } else {
+                answers(task, code)
+                on_done(me, Rt.sel(c"done:"), nil(), task, nil())
+            }
+            assert before.len() == 10 && shelf_ids(me) == before
+            leave(me)
+            visit_artist(me, c"a", c"A")
+            assert shelf_ids(me) == before
+        }
+    }
+}

@@ -111,12 +111,13 @@ fn lyrics_arrived(me: Obj, id: Obj, json: Obj, code: i64) needs { Rt } {
     let out = list()
     let rows = mo(best, c"componentsSeparatedByString:", k(c"\n"))
     for i in 0..count(rows) {
-        // Each is "[01:23.45] words".
+        // Each is "[01:23.45] words". One like "[ti:The title]" tells about the song.
         let halves = mo(item(rows, i), c"componentsSeparatedByString:", k(c"]"))
         let clock = mo(item(halves, 0), c"componentsSeparatedByString:", k(c":"))
-        if count(halves) >= 2 && count(clock) == 2 && gi(item(clock, 0), c"length") > 1 {
+        let minutes = if count(clock) == 2 && gi(item(clock, 0), c"length") > 1 { mi(item(clock, 0), c"substringFromIndex:", 1) } else { nil() }
+        if count(halves) >= 2 && minutes.ok() && gi(mo(minutes, c"stringByTrimmingCharactersInSet:", m(cls(c"NSCharacterSet"), c"decimalDigitCharacterSet")), c"length") == 0 {
             let line = dict()
-            put(line, c"at", mf(cls(c"NSNumber"), c"numberWithDouble:", gf(mi(item(clock, 0), c"substringFromIndex:", 1), c"doubleValue") * 60.0 + gf(item(clock, 1), c"doubleValue")))
+            put(line, c"at", mf(cls(c"NSNumber"), c"numberWithDouble:", gf(minutes, c"doubleValue") * 60.0 + gf(item(clock, 1), c"doubleValue")))
             put(line, c"text", mo(item(halves, 1), c"stringByTrimmingCharactersInSet:", m(cls(c"NSCharacterSet"), c"whitespaceAndNewlineCharacterSet")))
             let _ = mo(out, c"addObject:", line)
         }

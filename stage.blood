@@ -84,11 +84,12 @@ fn cover_colours(image: Obj) -> Vec<f32> needs { Rt } {
 /// The colours go over into those of a new song's cover in about a second.
 fn tint_stage(me: Obj, dt: f32) -> Vec<f32> needs { Rt } {
     let address = at(current(me), c"art")
-    if !my(me, c"stageArt").ok() || !same(address, my(me, c"stageArt")) {
-        let image = if text_of(address) { mo(my(me, c"covers"), c"objectForKey:", address) } else { nil() }
-        // Until the cover is there, the last colours stay.
-        if image.ok() || !text_of(address) {
-            let _ = keep(me, c"stageArt", if text_of(address) { address } else { nil() })
+    let wanted = if text_of(address) { address } else { k(c"") }
+    if !same(wanted, my(me, c"stageArt")) {
+        let image = mo(my(me, c"covers"), c"objectForKey:", wanted)
+        // Until the cover is there, the last colours stay. A song without one has none to wait for.
+        if image.ok() || gi(wanted, c"length") == 0 {
+            let _ = keep(me, c"stageArt", wanted)
             let _ = Rt.floats_out(number_memory(me, c"stageInk", 18), if image.ok() { cover_colours(image) } else { main_colours([]) }, 36)
         }
     }
