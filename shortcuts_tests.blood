@@ -154,3 +154,35 @@ test "the command menu is as high as its rows, and never higher than the window"
         assert high + MENU_AROUND + one.0 > one.1 || high == 14.0 * one.0
     }
 }
+
+test "the command menu has only commands with something to do now" {
+    provide { Rt } {
+        let me = page_app()
+        let _ = keep(me, c"rowsLists", list())
+        keep_n(me, c"section", 10)
+        // A song of this Mac, played from a search.
+        let _ = mo(my(me, c"queue"), c"addObject:", tune(1))
+        for size in [3i64, -1, 0] {
+            keep_n(me, c"textSize", size)
+            let all = menu_rows(me, k(c""), false)
+            for name in [c"Find in this list", c"Back", c"Forward", c"Go to this song's artist", c"Go to this song's album", c"Go to where this plays from"] { assert place_named(all, name) < 0 }
+            assert (place_named(all, c"Larger text") < 0) == (size == 3)
+            assert (place_named(all, c"Smaller text") < 0) == (size == -1)
+            assert (place_named(all, c"Normal text size") < 0) == (size == 0)
+        }
+        let song = spotify_tune(1)
+        for name in [c"singerId", c"albumId"] { put(song, name, k(name)) }
+        put(song, c"from", source(2, nil(), k(c"Favourites"), nil()))
+        let _ = keep(me, c"queue", list())
+        let _ = mo(my(me, c"queue"), c"addObject:", song)
+        keep_n(me, c"section", 5)
+        for way in [c"trail", c"ahead"] {
+            let _ = keep(me, way, list())
+            let _ = mo(my(me, way), c"addObject:", dict())
+        }
+        let all = menu_rows(me, k(c""), false)
+        for name in [c"Find in this list", c"Back", c"Forward", c"Go to this song's artist", c"Go to this song's album", c"Go to where this plays from"] { assert place_named(all, name) >= 0 }
+        // The list of keys has them all the same.
+        assert place_named(menu_rows(menu_rows_app(), k(c""), true), c"Back") >= 0
+    }
+}

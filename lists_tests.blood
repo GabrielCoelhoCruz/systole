@@ -1273,3 +1273,30 @@ test "a list that is longer than Systole shows says so" {
         }
     }
 }
+
+test "a podcast episode that is liked isn't one of the liked songs, and keeps its heart" {
+    provide { Rt } {
+        let me = list_app()
+        open_at(me, 5, c"")
+        let _ = serve(me, up_to(180), c"")
+        let episode = json_of(c"id", k(c"spotify:episode:1"))
+        put(episode, c"title", number_word(999))
+        let _ = mo(my(me, c"queue"), c"addObject:", episode)
+        let _ = mo(my(me, c"queue"), c"addObject:", song(700))
+        let _ = moo(my(me, c"savedIds"), c"setObject:forKey:", num(1), at(episode, c"id"))
+        list_liked(me, at(episode, c"id"), true)
+        assert my_n(liked_list(me), c"total") == 180
+        // Together with a song, only the song goes in.
+        list_liked(me, join(at(episode, c"id"), join(k(c","), song_uri(700))), true)
+        let now: Vec<i64> = [700]
+        for i in 0..180i64 { now.push(i) }
+        open_at(me, 5, c"")
+        assert on_screen(me) == now
+        // More than a minute later Spotify's list comes again.
+        let _ = keep(me, c"likedAt", dict())
+        let _ = now.try_remove(1)
+        open_at(me, 5, c"")
+        let _ = serve(me, now, c"")
+        assert has(my(me, c"savedIds"), episode) || mo(my(me, c"savedIds"), c"objectForKey:", at(episode, c"id")).ok()
+    }
+}
